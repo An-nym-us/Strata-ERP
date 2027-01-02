@@ -18,10 +18,15 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <iostream>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -37,6 +42,8 @@ namespace Strata::Server
 		constexpr std::string_view AccountKeyPurpose = "certificate authority account key";
 		// How long one server has the turn to ask, and how long an answer to a challenge is shown at the most.
 		constexpr int64_t AskingMinutes = 15, ChallengeMinutes = 15;
+		// Of the server that shows the answers: the threads it always has, and how many it makes when that many are slow.
+		constexpr size_t MostUsualThreads = 4, MostSlowThreads = 256;
 		// After a failure none asks again for an hour, two after the second in a row, and so on up to a day: the authority
 		// counts failures. When it says itself how long to wait, that counts, up to a month.
 		constexpr int64_t FirstWaitMinutes = 60, LongestWaitMinutes = int64_t{24} * 60, LongestAskedWaitMinutes = int64_t{30} * 24 * 60;
@@ -79,14 +86,14 @@ namespace Strata::Server
 		std::optional<Acme::FAccount> TakeTurn(const Acme::FAcmePlace& Place)
 		{
 			const FInside Inside(Gate());
-			FSystemEnv System;
+			FSystemEnv System; // access: the server's own work, asked for by nobody
 			if (KeptStillDoes(System.Env, Place))
 			{
 				return std::nullopt;
 			}
 			const st_id Id = AccountRecord(System, Place);
-			Core::Owner(System.Env.Raw())->Store().LockRow("ir_acme_account", Id); // another server that asks waits here
-			const FRecordset Account = System.Env["ir.acme.account"].Browse({Id}).Sudo();
+			Core::Owner(System.Env.Raw())->Store().LockRow("ir_acme_account", Id);        // another server that asks waits here
+			const FRecordset Account = System.Env["ir.acme.account"].Browse({Id}).Sudo(); // access: as above
 			const FDatetimeValue Now = System.DatabaseNow();
 			// untested (> as >=): the same microsecond
 			if (Account.Get("asking_until").AsDatetime().Micros > Now.Micros)
@@ -103,7 +110,7 @@ namespace Strata::Server
 		void EndTurn(const Acme::FAcmePlace& Place, const Acme::FAccount& Account, const std::optional<Core::FCertificate>& Got, const std::string& Problem, int64_t AskedSeconds)
 		{
 			const FInside Inside(Gate());
-			FSystemEnv System;
+			FSystemEnv System; // access: the server's own work, asked for by nobody
 			const FRecordset Record = Base::Search(System.Env["ir.acme.account"], FDomain{{.Field = "directory", .OperatorCode = ST_EQ, .Value = Place.Directory}}.Limit(1)).Sudo();
 			const int64_t Failures = Got ? 0 : Record.Get("failures").AsInt() + 1;
 			const FValue Until = Got ? FValue() : FValue(Later(System.DatabaseNow(), MinutesToWaitAfter(Failures, AskedSeconds)));
@@ -128,8 +135,7 @@ namespace Strata::Server
 			void Publish(const std::string& Token, const std::string& Answer) override
 			{
 				const FInside Inside(Gate());
-				FSystemEnv System;
-				// access: Strata's own records, which only the server reads and writes
+				FSystemEnv System; // access: Strata's own records, which only the server reads and writes
 				Base::Create(System.Env["ir.acme.challenge"], System.Env.Vals({{"token", Token}, {"answer", Answer}, {"until", Later(System.DatabaseNow(), ChallengeMinutes)}}));
 				System.Env.Commit();
 			}
@@ -138,7 +144,7 @@ namespace Strata::Server
 			void Withdraw(const std::string& Token) override
 			{
 				const FInside Inside(Gate());
-				FSystemEnv System;
+				FSystemEnv System; // access: Strata's own records, as above
 				Base::Unlink(Base::Search(System.Env["ir.acme.challenge"], FDomain{{.Field = "token", .OperatorCode = ST_EQ, .Value = Token}} || FDomain{{.Field = "until", .OperatorCode = ST_LT, .Value = System.DatabaseNow()}}));
 				System.Env.Commit();
 			}
@@ -186,18 +192,106 @@ namespace Strata::Server
 		}
 	}
 
-	std::optional<std::string> ChallengeAnswer(const std::string& Token)
+	namespace
 	{
-		const FInside Inside(Gate());
-		const FSystemEnv System;
-		// access: what the authority is shown, which is no secret; only for a token asked about, and not after its time
-		const FRecordset Found = Base::Search(System.Env["ir.acme.challenge"], FDomain{{.Field = "token", .OperatorCode = ST_EQ, .Value = Token}, {.Field = "until", .OperatorCode = ST_GE, .Value = System.DatabaseNow()}}.Limit(1));
-		if (Found.IsEmpty())
+		using FAnswersByToken = std::map<std::string, std::string, std::less<>>;
+
+		// What the authority is to be shown, by the token it names, while it checks.
+		FAnswersByToken AnswersKept()
 		{
-			return std::nullopt;
+			const FInside Inside(Gate());
+			// access: what the authority is shown, which is no secret; only for a token asked about, and not after its time
+			const FSystemEnv System;
+			FAnswersByToken Out;
+			for (const FRecordset&& One : Base::Search(System.Env["ir.acme.challenge"], FDomain{{.Field = "until", .OperatorCode = ST_GE, .Value = System.DatabaseNow()}}))
+			{
+				Out.insert_or_assign(std::string(One.Get("token").AsStr()), std::string(One.Get("answer").AsStr()));
+			}
+			return Out;
 		}
-		return std::string(Found.Get("answer").AsStr());
-	}
+
+		// Finds a token's answer for whoever asks, who may be anybody. The database is asked by one of them at a time, ten times
+		// in a second at the most, for all who came before it was: so none is told that an answer is not there which another
+		// server kept just before the authority came.
+		class FAnswersShown
+		{
+		public:
+			FAnswersShown() = default;
+			FAnswersShown(const FAnswersShown&) = delete;
+			FAnswersShown& operator=(const FAnswersShown&) = delete;
+			FAnswersShown(FAnswersShown&&) = delete;
+			FAnswersShown& operator=(FAnswersShown&&) = delete;
+			~FAnswersShown() = default;
+
+			// None for a token nobody asked about. Throws when the database could not be asked.
+			std::optional<std::string> Of(const std::string& Token)
+			{
+				std::unique_lock<std::mutex> Lock(Mutex);
+				const uint64_t Wanted = Begun + 1; // the first reading that begins from now on
+				while (Ended < Wanted)
+				{
+					if (Ended == Begun)
+					{
+						++Begun;
+						const FClock::time_point At = Next;
+						Lock.unlock(); // the others wait for it below
+						FReading New = ReadAt(At);
+						Lock.lock();
+						Take(New);
+					}
+					else
+					{
+						HasEnded.wait(Lock);
+					}
+				}
+				if (Failure)
+				{
+					std::rethrow_exception(Failure);
+				}
+				const auto Found = Answers.find(Token);
+				return Found == Answers.end() ? std::nullopt : std::optional(Found->second);
+			}
+
+		private:
+			using FClock = std::chrono::steady_clock;
+
+			struct FReading
+			{
+				FAnswersByToken Answers{};
+				std::exception_ptr Why{}; // it could not be done
+			};
+			static FReading ReadAt(FClock::time_point At)
+			{
+				FReading Out;
+				try
+				{
+					std::this_thread::sleep_until(At);
+					Out.Answers = AnswersKept();
+				}
+				catch (...)
+				{
+					Out.Why = std::current_exception();
+				}
+				return Out;
+			}
+			// Under the lock.
+			void Take(FReading& New) noexcept
+			{
+				Answers.swap(New.Answers);
+				Failure = New.Why;
+				Next = FClock::now() + std::chrono::milliseconds(100); // untested: only how often a crowd has the database asked
+				Ended = Begun;
+				HasEnded.notify_all();
+			}
+
+			std::mutex Mutex{};
+			std::condition_variable HasEnded{};
+			uint64_t Begun = 0, Ended = 0; // readings: one is under way while they differ
+			FAnswersByToken Answers{};
+			std::exception_ptr Failure{}; // of the last one
+			FClock::time_point Next{};    // when it may be read again
+		};
+	} // namespace
 
 	struct FChallengeServer::FImpl
 	{
@@ -208,6 +302,7 @@ namespace Strata::Server
 		FImpl& operator=(FImpl&&) = delete;
 		~FImpl() = default;
 
+		FAnswersShown Shown{}; // goes after the server, whose threads ask it
 		httplib::Server Http{};
 		std::thread Thread{};
 		int Port = 0;
@@ -228,13 +323,18 @@ namespace Strata::Server
 		ListenAloneOn(Http);
 		// untested (always so): httplib's own is the same; said so that it never depends on that
 		Http.set_read_timeout(std::chrono::seconds(5));
+		// One request for a connection, and all of it in that time, so that nobody holds a thread by sending slowly (560).
+		Http.set_plain_reading_time(std::chrono::seconds(5));
+		Http.set_keep_alive_max_count(1);
+		Http.new_task_queue = [] // the library's own, with room for more who are slow and an end to how many wait
+		{ return std::make_unique<httplib::ThreadPool>(MostUsualThreads, MostSlowThreads, MostSlowThreads).release(); };
 		// Anybody may connect to it. Only the way that keeps connections goes on when there is no memory for one more (836).
 		Http.set_keep_alive_parking(true);
 		// No route takes a body: one of more than a byte is refused before it is read (0 would mean no limit at all).
 		Http.set_payload_max_length(1);
-		Http.Get(R"(/\.well-known/acme-challenge/([A-Za-z0-9_-]{1,128}))", [](const httplib::Request& Request, httplib::Response& Response)
+		Http.Get(R"(/\.well-known/acme-challenge/([A-Za-z0-9_-]{1,128}))", [&Shown = Impl->Shown](const httplib::Request& Request, httplib::Response& Response)
 		{
-			const std::optional<std::string> Answer = ChallengeAnswer(Request.matches.str(1));
+			const std::optional<std::string> Answer = Shown.Of(Request.matches.str(1));
 			Response.status = Answer ? 200 : 404;
 			Response.set_content(Answer.value_or(""), "text/plain");
 		});

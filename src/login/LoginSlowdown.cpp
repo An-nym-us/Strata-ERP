@@ -4,12 +4,17 @@
 #include "basics/Addresses.h"
 #include "basics/Crypto.h"
 #include "basics/KeptToTheEnd.h"
+#include "basics/WorkMeasure.h"
+#include "login/AuthParts.h"
+#include "records/Environment.h"
+#include "storage/Store.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -22,16 +27,57 @@ namespace Strata::Core::Auth
 {
 	namespace
 	{
-		constexpr double ForgetAfter = 15.0 * 60;
 		constexpr double SweepEvery = 60;
+		// An attempt is answered within moments of when it may start: one that is under way so many seconds after that was made at a
+		// server that is gone, and nobody waits for it any more.
+		constexpr double AttemptsLast = 120;
 
-		double RealNow() noexcept
-		{
-			return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-		}
 		void RealSleep(double Seconds)
 		{
 			std::this_thread::sleep_for(std::chrono::duration<double>(Seconds));
+		}
+
+		// Does something with the wrong passwords kept, in a short transaction of its own: what was counted stays, whatever
+		// becomes of the login it was for.
+		void WithCounted(const std::function<void(IStore&)>& Work)
+		{
+			const FWorkMeasure Own; // not a part of the request, which may have used up its time by now: a wrong password counts all the same
+			const FSystem System;
+			Work(Owner(System.Env.Raw())->Store());
+			System.Env.Commit();
+		}
+
+		// An attempt is over that was not wrong. What came of it stands also when that cannot be written: then it counts as under way
+		// until its time is over. `Key`: what it was an attempt at, and when it might start.
+		void EndAttempt(const FWrongKey& Key, bool bForget) noexcept
+		{
+			WithoutThrowing("an attempt to log in that is over still counts as under way", [&]
+			{ WithCounted([&](IStore& Store)
+			  { Store.EndAttempt(Key.Key, Key.At, bForget); }); });
+		}
+
+		// What an attempt is counted under, each as a SHA-256: what it is an attempt at; and, but for a known browser's, its network, and the site of an IPv6 one.
+		std::vector<FWrongKey> KeysOf(const std::string& Key, st_id Known, const std::string& Network, const std::string& From)
+		{
+			std::vector<FWrongKey> Out;
+			Out.push_back({.Key = Crypto::Sha256Hex(Key)});
+			const auto AddPlace = [&Out](const std::string& Place, double Share)
+			{ Out.push_back({.Key = Crypto::Sha256Hex("network\n" + Place), .PerSecond = Share / LongestWait, .Most = 2 * MostWrongFromOne * Share}); };
+			if (Known == 0)
+			{
+				AddPlace(Network, 1);
+				if (Network.ends_with("/64"))
+				{
+					AddPlace(SiteOfAddress(From), SiteShare);
+				}
+			}
+			return Out;
+		}
+
+		// How long an attempt that arrives now waits for the `Wrong` passwords left of its network or site.
+		double WaitForPlace(const FWrongKey& Place, double Wrong) noexcept
+		{
+			return std::min((Wrong + 1 - (Place.Most / 2)) / Place.PerSecond, LongestWait);
 		}
 	} // namespace
 
@@ -76,130 +122,86 @@ namespace Strata::Core::Auth
 		return WaitingOfKnown.size() + WaitingFrom.size();
 	}
 
-	namespace
-	{
-		double ShareOf(const std::string& Place) noexcept
-		{
-			return Place.ends_with("/48") ? SiteShare : 1;
-		}
-	} // namespace
-
-	std::vector<std::string> FGuessesByNetwork::PlacesOf(st_id Known, const std::string& From)
-	{
-		std::vector<std::string> Out;
-		if (Known != 0)
-		{
-			return Out;
-		}
-		Out.push_back(NetworkOfAddress(From));
-		if (Out.front().ends_with("/64"))
-		{
-			Out.push_back(SiteOfAddress(From));
-		}
-		return Out;
-	}
-
-	// How many wrong ones of a place are not worked off by now.
-	double FGuessesByNetwork::WrongNow(const std::pair<const std::string, FCame>& Place, double At) noexcept
-	{
-		return std::max(0.0, Place.second.Wrong - ((At - Place.second.At) * ShareOf(Place.first) / LongestWait));
-	}
-
-	double FGuessesByNetwork::WaitOf(const std::vector<std::string>& Places, double At) const
-	{
-		double Wait = 0;
-		for (const std::string& Place : Places)
-		{
-			if (const auto Found = ByPlace.find(Place); Found != ByPlace.end())
-			{
-				const double TooMany = WrongNow(*Found, At) + 1 - (MostWrongFromOne * ShareOf(Place));
-				Wait = std::max(Wait, TooMany * LongestWait / ShareOf(Place));
-			}
-		}
-		return std::min(Wait, LongestWait);
-	}
-
-	void FGuessesByNetwork::CountWrong(const std::vector<std::string>& Places, double At)
-	{
-		if (ByPlace.size() >= MostPlaces && At - Swept > SweepEvery) // untested (> as >=): the very second does not matter
-		{
-			Swept = At;
-			std::erase_if(ByPlace, [At](const auto& Place) noexcept
-			{ return WrongNow(Place, At) <= 0; });
-		}
-		for (const std::string& Place : Places)
-		{
-			auto& Came = *ByPlace.try_emplace(Place).first;
-			Came.second = {.Wrong = std::min(WrongNow(Came, At) + 1, 2 * MostWrongFromOne * ShareOf(Place)), .At = At};
-		}
-	}
-
-	void FGuessesByNetwork::Clear(size_t Most) noexcept
-	{
-		ByPlace.clear();
-		MostPlaces = Most;
-		Swept = 0;
-	}
-
 	FLoginSlowdown::FLoginSlowdown(std::function<double()> NowFunction, std::function<void(double)> SleepFunction)
-		: Now(std::move(NowFunction)), Sleep(std::move(SleepFunction))
+		: Now(std::move(NowFunction)), Sleep(SleepFunction ? std::move(SleepFunction) : RealSleep)
 	{
 	}
 
-	// What has been tried for `Key` so far. The caller holds Mutex. Failures are never dropped
-	// while their quarter of an hour runs, however many other logins are tried meanwhile: once
-	// the table holds KeysBeforeSweep it is read through, a minute apart at the least, and what is
-	// over goes. A key stays only while there is something to remember of it (CountAttempt): an
-	// attempt that ran no hash (busy, gone) or was right leaves nothing behind. What can be in it
-	// at once is so bounded by how many wrong passwords the server can check in a quarter of an
-	// hour, those waiting their turn, and what other servers tell (HearFromAnother).
-	std::shared_ptr<FLoginSlowdown::FAttempts> FLoginSlowdown::AttemptsFor(const std::string& Key, double At)
-	{
-		if (!Attempts.contains(Key) && Attempts.size() >= KeysBeforeSweep && At - Swept > SweepEvery) // untested (without "Attempts.size() >= KeysBeforeSweep"; > as >=): reading the table through sooner only takes longer
-		{
-			Swept = At;
-			// Never one that is being checked: it arrived a moment ago.
-			std::erase_if(Attempts, [At](const auto& Entry) noexcept
-			{
-				return At - Entry.second->Last > ForgetAfter; // untested (> as >=): the very second it is over does not matter
-			});
-		}
-		std::shared_ptr<FAttempts>& Tried = Attempts[Key];
-		if (!Tried)
-		{
-			Tried = std::make_shared<FAttempts>();
-		}
-		return Tried;
-	}
-
-	// An attempt arrives: what was tried before it, itself counted among it, and how long it has to `Wait` in the place
-	// taken for it. Nothing: there is no place. What it waits for its network is not counted to the login: the next one there,
-	// from elsewhere, does not wait for that.
-	std::shared_ptr<FLoginSlowdown::FAttempts> FLoginSlowdown::Arrive(const std::string& Key, const FSender& Who, double& Wait)
+	// The attempts on a key under way here, which this thread uses until it says Leave: they are kept for no longer than that.
+	FLoginSlowdown::FAttempts& FLoginSlowdown::Enter(const std::string& Key)
 	{
 		std::scoped_lock<std::mutex> const Lock(Mutex);
-		const double At = Now();
-		std::shared_ptr<FAttempts> Tried = AttemptsFor(Key, At);
-		if (At - Tried->Last > ForgetAfter)
-		{
-			Tried->Failures = Tried->Elsewhere = 0;
-		}
-		const int Before = Tried->Failures + Tried->Elsewhere + Tried->Inside;
-		const double Start = (Before != 0) ? std::max(At, Tried->Last + std::min(std::ldexp(1.0, std::clamp(Before, 1, 11) - 1), LongestWait)) : At;
-		Wait = std::max(Start - At, Networks.WaitOf(Who.Places, At));
-		if (Wait > 0 && !Places.Take(Who.Known, Who.Network))
-		{
-			ForgetIfIdle(Key, *Tried);
-			Tried = nullptr;
-			return Tried;
-		}
-		Tried->Last = Start;
-		++Tried->Inside;
+		FAttempts& Tried = Attempts[Key];
+		++Tried.Users;
 		return Tried;
 	}
 
-	// Waits `Wait` seconds in the place taken for it, and gives the place back.
-	void FLoginSlowdown::WaitOut(double Wait, const FSender& Who)
+	void FLoginSlowdown::Leave(const std::string& Key)
+	{
+		std::scoped_lock<std::mutex> const Lock(Mutex);
+		if (const auto Found = Attempts.find(Key); --Found->second.Users == 0)
+		{
+			Attempts.erase(Found);
+		}
+	}
+
+	// The moment it is, in seconds: by the database's clock, which is one for all its servers.
+	double FLoginSlowdown::ReadClock(IStore& Store)
+	{
+		std::function<double()> Own;
+		{
+			std::scoped_lock<std::mutex> const Lock(Mutex);
+			Own = Now;
+		}
+		return Own ? Own() : NumberCutTo<double>(Store.ClockMicros()) / 1e6;
+	}
+
+	// An attempt arrives: how long it has to `Wait`, in the `Place` taken for it, for what was tried before it and for the others
+	// under way, at any server. False: there is no place, and nothing is kept of it. What it waits for its network is not counted
+	// to the login: the next one there, from elsewhere, does not wait for that.
+	// review: what stands under the key is held before the clock is read, so that whoever arrives there next, at whichever server,
+	// comes later and finds this one; nobody at another key waits for that
+	bool FLoginSlowdown::Arrive(FSender& Who, double& Wait, std::optional<FHeldPlace>& Place)
+	{
+		const FWorkMeasure Own; // as in WithCounted
+		const FSystem System;
+		IStore& Store = Owner(System.Env.Raw())->Store();
+		FWrongKey& Login = Who.Keys.front();
+		Store.HoldWrongPasswords(Login.Key);
+		const double At = ReadClock(Store);
+		std::vector<FWrongKept> Kept = Store.LoadWrongPasswords(Who.Keys); // access: the login's own counting: nobody is shown any of it
+		const auto LeftOf = [&](size_t Index)
+		{
+			Who.Keys.at(Index).At = At;
+			return WrongLeft(Who.Keys.at(Index), Kept.at(Index));
+		};
+		std::vector<double>& UnderWay = Kept.front().UnderWay;
+		std::erase_if(UnderWay, [At](double Starts) noexcept
+		{ return At - Starts > AttemptsLast; });
+		const auto Others = static_cast<double>(UnderWay.size());
+		const double Before = LeftOf(0) + Others;
+		// The last wrong one, or the last attempt there was, whatever became of it. Never ahead, should the database's clock have been
+		// put back, or no further than those under way wait one behind the other.
+		const double Last = std::max(std::min(Kept.front().At, At), std::min(Kept.front().Starts, At + (Others * LongestWait)));
+		const double Start = (Before > 0) ? std::max(At, Last + std::min(std::ldexp(1.0, NumberCutTo<int>(std::min(Before, 11.0)) - 1), LongestWait)) : At;
+		Wait = Start - At;
+		for (size_t Index = 1; Index < Kept.size(); ++Index)
+		{
+			Wait = std::max(Wait, WaitForPlace(Who.Keys.at(Index), LeftOf(Index)));
+		}
+		if (Wait > 0 && !Place.emplace(Places, Who.Known, Who.Network).bMine)
+		{
+			return false; // the transaction is taken back
+		}
+		Login.At = Start;
+		UnderWay.push_back(Start);
+		Store.NoteAttempts(Login.Key, UnderWay, Start);
+		System.Env.Commit();
+		return true;
+	}
+
+	// Waits `Wait` seconds, in the place taken for it.
+	void FLoginSlowdown::WaitOut(double Wait)
 	{
 		const auto Tell = Telling.load();
 		if (Tell != nullptr) // untested (always so): only a server lets people log in, and it says this when it starts
@@ -211,107 +213,78 @@ namespace Strata::Core::Auth
 		{
 			Tell(false);
 		}
-		Places.GiveBack(Who.Known, Who.Network);
 	}
 
-	// An attempt on `Key` is over: it no longer waits inside, and its outcome is counted. A
-	// right one forgets the failures before it, here and those other servers told of. When
-	// nothing is left to remember the key goes, whatever the outcome: else a stranger whose
-	// attempts never reach the hash would grow the table for a quarter of an hour each.
-	void FLoginSlowdown::CountAttempt(const std::string& Key, FAttempts& Tried, EOutcome Outcome, const FSender& Who)
+	// An attempt is over: it is no longer under way, and its outcome is counted. A right one where the person is known forgets the
+	// failures before it at every server, and stays right when that goes wrong. Anywhere else strangers are counted under the same
+	// key: theirs stay, and nobody learns from a wait that ends that somebody logged in there. A wrong one that cannot be counted
+	// stays under way until its time is over: so the next one waits for it all the same.
+	void FLoginSlowdown::CountAttempt(EOutcome Outcome, FSender& Who)
 	{
-		std::scoped_lock<std::mutex> const Lock(Mutex);
-		const bool bOk = Outcome == EOutcome::Right;
-		--Tried.Inside;
-		Tried.Failures = bOk ? 0 : Tried.Failures + (Outcome == EOutcome::Wrong ? 1 : 0);
-		Tried.Elsewhere = bOk ? 0 : Tried.Elsewhere; // the owner is in: what others said of the key is over as well
 		if (Outcome == EOutcome::Wrong)
 		{
-			Networks.CountWrong(Who.Places, Now());
+			CountWrong(Who);
+			return;
 		}
-		ForgetIfIdle(Key, Tried);
+		EndAttempt(Who.Keys.front(), Outcome == EOutcome::Right && Who.Known != 0);
 	}
 
-	void FLoginSlowdown::ForgetIfIdle(const std::string& Key, const FAttempts& Tried) noexcept
+	// A wrong password counts for what it was tried at from when that attempt could start, as the next one waits from there, and
+	// for its network from now on. Once a minute those that are too old to count are forgotten.
+	void FLoginSlowdown::CountWrong(FSender& Who)
 	{
-		if ((Tried.Failures == 0) && (Tried.Elsewhere == 0) && (Tried.Inside == 0)) // untested (without "!Tried.Inside"): needs an attempt to end while another on the key still waits its turn
+		double At = 0;
+		WithCounted([&](IStore& Store)
 		{
-			Attempts.erase(Key);
+			At = ReadClock(Store);
+			for (size_t Index = 1; Index < Who.Keys.size(); ++Index)
+			{
+				Who.Keys.at(Index).At = At;
+			}
+			Store.CountWrongPasswords(Who.Keys);
+		});
+		if (std::abs(At - Swept) > SweepEvery) // untested (> as >=): the very second does not matter
+		{
+			Swept = At;
+			WithoutThrowing("old wrong passwords were not forgotten", [At]
+			{ WithCounted([At](IStore& Store)
+			  { Store.ForgetWrongPasswords(At - WrongPasswordsLast); }); });
 		}
 	}
 
-	std::optional<EOutcome> FLoginSlowdown::Check(const std::string& GivenKey, st_id Known, const std::string& From, const std::function<EOutcome()>& CheckPassword)
+	std::optional<EOutcome> FLoginSlowdown::Check(const std::string& Key, st_id Known, const std::string& From, const std::function<EOutcome()>& CheckPassword)
 	{
-		const std::string Key = Crypto::Sha256Hex(GivenKey); // as the other servers are told of it
+		const std::string Network = NetworkOfAddress(From); // addresses of one computer, or one network, count together
+		FSender Who{.Known = Known, .Network = Network, .Keys = KeysOf(Key, Known, Network, From)};
+		const auto Leaves = [this, &Key](const FAttempts* /*Tried*/) noexcept
+		{ WithoutThrowing("an attempt to log in was not taken off the list", [&]
+		  { Leave(Key); }); };
+		const std::unique_ptr<FAttempts, decltype(Leaves)> Tried(&Enter(Key), Leaves);
 		double Wait = 0;
-		const FSender Who{.Known = Known, .Network = NetworkOfAddress(From), .Places = FGuessesByNetwork::PlacesOf(Known, From)}; // addresses of one computer, or one network, count together
-		const std::shared_ptr<FAttempts> Tried = Arrive(Key, Who, Wait);
-		if (!Tried)
+		std::optional<FHeldPlace> Place;
+		if (!Arrive(Who, Wait, Place))
 		{
 			return std::nullopt;
 		}
 		if (Wait > 0)
 		{
-			WaitOut(Wait, Who);
+			WaitOut(Wait);
 		}
+		Place.reset();
 		EOutcome Outcome = EOutcome::Wrong;
 		try
 		{
 			std::scoped_lock<std::mutex> const Turn(Tried->Turns);
 			Outcome = CheckPassword();
 		}
-		catch (...) // the hash could not run, or the database failed under it
+		catch (...) // the hash could not run, or the database failed under it: that is what is told
 		{
-			CountAttempt(Key, *Tried, EOutcome::Wrong, Who); // a check that could not be made counts as one that failed
+			WithoutThrowing("a password that could not be checked was not counted", [&]
+			{ CountAttempt(EOutcome::Wrong, Who); }); // as one that was wrong
 			throw;
 		}
-		CountAttempt(Key, *Tried, Outcome, Who);
-		if (Outcome != EOutcome::Half)
-		{
-			std::function<void(const std::string&, bool)> Tell;
-			{
-				std::scoped_lock<std::mutex> const Lock(OthersMutex);
-				Tell = TellOthers;
-			}
-			if (Tell)
-			{
-				Tell(Key, Outcome == EOutcome::Right);
-			}
-		}
+		CountAttempt(Outcome, Who);
 		return Outcome;
-	}
-
-	void FLoginSlowdown::TellOthersBy(std::function<void(const std::string& KeyHash, bool bRight)> Tell)
-	{
-		std::scoped_lock<std::mutex> const Lock(OthersMutex);
-		TellOthers = std::move(Tell);
-	}
-
-	void FLoginSlowdown::HearFromAnother(const std::string& KeyHash, bool bRight)
-	{
-		std::scoped_lock<std::mutex> const Lock(Mutex);
-		// Room for twice what a sweep waits for: past that, what others say of keys new here is let go (a lost message)
-		if (!Attempts.contains(KeyHash) && (bRight || Attempts.size() >= 2 * KeysBeforeSweep))
-		{
-			return;
-		}
-		const double At = Now();
-		const std::shared_ptr<FAttempts> Tried = AttemptsFor(KeyHash, At);
-		if (At - Tried->Last > ForgetAfter)
-		{
-			Tried->Failures = Tried->Elsewhere = 0;
-		}
-		if (bRight)
-		{
-			Tried->Elsewhere = 0;
-			if ((Tried->Failures == 0) && (Tried->Inside == 0))
-			{
-				Attempts.erase(KeyHash);
-			}
-			return;
-		}
-		++Tried->Elsewhere;
-		Tried->Last = std::max(Tried->Last, At); // the next one here waits from the failure there
 	}
 
 	void FLoginSlowdown::TellOfWaits(void (*Tell)(bool)) noexcept
@@ -319,27 +292,16 @@ namespace Strata::Core::Auth
 		Telling = Tell;
 	}
 
-	void FLoginSlowdown::SetClock(std::function<double()> NowFunction, std::function<void(double)> SleepFunction, size_t Most)
+	void FLoginSlowdown::SetClock(std::function<double()> NowFunction, std::function<void(double)> SleepFunction)
 	{
-		std::scoped_lock<std::mutex> const Lock(Mutex);
-		Now = NowFunction ? std::move(NowFunction) : RealNow;
-		Sleep = SleepFunction ? std::move(SleepFunction) : RealSleep;
-		KeysBeforeSweep = Most;
+		{
+			std::scoped_lock<std::mutex> const Lock(Mutex);
+			Now = std::move(NowFunction);
+			Sleep = SleepFunction ? std::move(SleepFunction) : RealSleep;
+		}
 		Swept = 0;
-		Attempts.clear();
-		Networks.Clear(Most);
-	}
-
-	size_t FLoginSlowdown::SlowedKeys()
-	{
-		std::scoped_lock<std::mutex> const Lock(Mutex);
-		return Attempts.size();
-	}
-
-	size_t FLoginSlowdown::SlowedNetworks()
-	{
-		std::scoped_lock<std::mutex> const Lock(Mutex);
-		return Networks.Num();
+		WithCounted([](IStore& Store)
+		{ Store.ForgetWrongPasswords(std::numeric_limits<double>::max()); });
 	}
 
 	size_t FLoginSlowdown::HoldersOfPlaces()
@@ -347,9 +309,15 @@ namespace Strata::Core::Auth
 		return Places.Holders();
 	}
 
+	size_t FLoginSlowdown::KeysUnderWay()
+	{
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		return Attempts.size();
+	}
+
 	FLoginSlowdown& Slowdown()
 	{
-		static TKeptToTheEnd<FLoginSlowdown> const One(RealNow, RealSleep);
-		return *One; // counts of wrong tries
+		static TKeptToTheEnd<FLoginSlowdown> const One;
+		return *One; // who waits, and functions of the tests' that are taken back
 	}
 } // namespace Strata::Core::Auth

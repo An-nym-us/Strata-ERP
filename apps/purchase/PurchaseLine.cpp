@@ -1,4 +1,5 @@
 // The lines of a purchase order: what a chosen product brings with it, what a line comes to, and when it may be changed.
+#include "FormFilled.h"
 #include "PurchaseNeeds.h"
 #include "PurchasePrices.h"
 #include "purchase/Purchase.h"
@@ -7,6 +8,7 @@
 #include "Strata/Base.h"
 #include "Strata/Model.h"
 
+#include <stock/Stock.h>
 #include <stock/StockTasks.h>
 
 #include <algorithm>
@@ -20,29 +22,10 @@ using namespace Strata;
 
 #define LOCTEXT_NAMESPACE "Purchase"
 
+constinit thread_local bool Purchase::FFormFilled::bOn = false;
+
 namespace
 {
-	thread_local bool bFormTyped = false;
-
-	// While it lives, a form is being filled in: what is put into a line then is not kept, so no order is asked or waited for
-	// and no receipt follows. Only the methods of a form set it; no request can.
-	class FFormFilled
-	{
-	public:
-		FFormFilled() noexcept
-		{
-			bFormTyped = true;
-		}
-		~FFormFilled()
-		{
-			bFormTyped = false;
-		}
-		FFormFilled(const FFormFilled&) = delete;
-		FFormFilled& operator=(const FFormFilled&) = delete;
-		FFormFilled(FFormFilled&&) = delete;
-		FFormFilled& operator=(FFormFilled&&) = delete;
-	};
-
 	// What a line needs to know of its order to be priced.
 	struct FOrderAround
 	{
@@ -51,10 +34,11 @@ namespace
 		FRecordset Currency;
 		FDatetimeValue Begun{};
 		FDateValue PricedOn = Begun.Date();
+		st_id Id = 0; // 0: not saved yet
 	};
 	FOrderAround AroundOf(const FRecordset& Order)
 	{
-		return {.Vendor = Order.Related("partner_id"), .Company = Order.Related("company_id"), .Currency = Order.Related("currency_id"), .Begun = Order.Get("date_order").AsDatetime()};
+		return {.Vendor = Order.Related("partner_id"), .Company = Order.Related("company_id"), .Currency = Order.Related("currency_id"), .Begun = Order.Get("date_order").AsDatetime(), .Id = Order.Id()};
 	}
 	// The same for what is put on a draft because it is needed: whose deadline is past is bought at the prices of today.
 	FOrderAround AroundNeeded(const FRecordset& Order)
@@ -91,13 +75,14 @@ namespace
 		return {.Vendor = Named(Env, "order_vendor", "res.partner", Order.Related("partner_id")),
 		        .Company = Company,
 		        .Currency = Named(Env, "order_currency", "res.currency", Order.IsEmpty() ? Company.Related("currency_id") : Order.Related("currency_id")),
-		        .Begun = Order.IsEmpty() || !Env.Context("order_date").IsNull() ? BegunIn(Env) : Order.Get("date_order").AsDatetime()};
+		        .Begun = Order.IsEmpty() || !Env.Context("order_date").IsNull() ? BegunIn(Env) : Order.Get("date_order").AsDatetime(),
+		        .Id = Order.Id()};
 	}
 
 	// What the vendors' prices are asked for a quantity of a product on this order.
 	Purchase::FPriceAsked AskedOn(const FOrderAround& Order, const FRecordset& Product, const FRecordset& Unit, double Quantity)
 	{
-		return {.Product = Product, .Unit = Unit.IsEmpty() ? Product.Related("uom_id") : Unit, .Quantity = Quantity, .Vendor = Order.Vendor, .Company = Order.Company, .Day = Order.PricedOn};
+		return {.Product = Product, .Unit = Unit.IsEmpty() ? Product.Related("uom_id") : Unit, .Quantity = std::abs(Quantity), .Vendor = Order.Vendor, .Company = Order.Company, .Day = Order.PricedOn, .Order = Order.Id};
 	}
 	FRecordset PriceOn(const FOrderAround& Order, const Purchase::FPriceAsked& Asked)
 	{
@@ -232,6 +217,20 @@ namespace
 	{
 		return {.Quantity = Line.Get("product_qty").AsFloat(), .Price = Line.Get("price_unit").AsFloat()};
 	}
+	// Refuses a received quantity somebody typed of goods: those are counted by their receipts. A form may send what stands
+	// there; a new line has nothing yet.
+	void RequireTypedOfServices(const FRecordset& Lines, const FValue& Typed, bool bNew)
+	{
+		const auto IsOther = [&](const FRecordset& Line)
+		{
+			const double There = bNew ? 0.0 : Line.Get("qty_received").AsFloat();
+			return Purchase::IsOfGoods(Line) && std::abs(Typed.AsFloat() - There) > Purchase::QuantityStep / 2;
+		};
+		if (!Lines.Filtered(IsOther).IsEmpty())
+		{
+			throw FError(LOCTEXT("ReceivedOfGoods", "What was received is typed for services alone: goods are counted by their receipts."));
+		}
+	}
 	// Tells below a placed order what one of its lines asks for now instead of `Before`, and at what price.
 	void NoteChange(const FRecordset& Line, const FOrdered& Before)
 	{
@@ -269,6 +268,10 @@ namespace
 			{
 				Purchase::FollowDays(Line);
 			}
+			if (Vals.Has("date_promised"))
+			{
+				Purchase::FollowPromise(Line);
+			}
 		}
 	}
 } // namespace
@@ -286,6 +289,12 @@ void Purchase::AddToLine(const FRecordset& Line, double More)
 		Values.Set("discount", Price.Get("discount"));
 	}
 	Base::Write(Line, Values);
+}
+
+void Purchase::GiveLineTo(const FRecordset& Line, const FRecordset& Order)
+{
+	const Purchase::FFormFilled Unasked; // a line stays with its order, whoever else writes it
+	Base::Write(Line, Line.Env().Vals({{"order_id", FValue::Ref(Order.Id())}}));
 }
 
 FRecordset Purchase::AddNeededLine(const FRecordset& Order, FVals Values)
@@ -345,6 +354,7 @@ void FPurchaseOrderLine::CheckProduct_Implementation()
 	for (const FRecordset& Line : *this)
 	{
 		const FRecordset Product = Line.Sudo().Related("product_id");
+		Product.Call(Stock::CheckMayBeOrdered);
 		if (!Product.Get("purchase_ok").AsBool() || Product.Get("type").AsStr() == "combo")
 		{
 			throw FError(FLocText::Format(LOCTEXT("NotBought", "{0} is not a product that is bought: see \"Can be Purchased\" on the product."), std::string(Product.Get("name").AsStr())));
@@ -354,7 +364,7 @@ void FPurchaseOrderLine::CheckProduct_Implementation()
 
 void FPurchaseOrderLine::OnchangeProduct_Implementation()
 {
-	const FFormFilled Typing;
+	const Purchase::FFormFilled Typing;
 	for (const FPurchaseOrderLine& Line : *this)
 	{
 		const FRecordset Product = Line.Related("product_id");
@@ -379,7 +389,7 @@ void FPurchaseOrderLine::OnchangeProduct_Implementation()
 
 void FPurchaseOrderLine::OnchangeQuantity_Implementation()
 {
-	const FFormFilled Typing;
+	const Purchase::FFormFilled Typing;
 	for (const FPurchaseOrderLine& Line : *this)
 	{
 		const FRecordset Product = Line.Related("product_id");
@@ -405,15 +415,24 @@ FRecordset FPurchaseOrderLine::OnCreate_Implementation(FSuper Super, FVals Vals)
 		}
 	}
 	const FRecordset Order = Env()["purchase.order"].Browse(Vals.Get("order_id").IsNull() ? std::vector<st_id>{} : std::vector<st_id>{Vals.Get("order_id").AsInt()});
+	KeepForLines(Order);
+	if (!Order.IsEmpty() && !Vals.Get("product_id").IsNull())
+	{
+		FillLine(Env(), AroundOf(Order), Vals);
+	}
+	if (!Order.IsEmpty() && Purchase::IsRequest(Order) && !Vals.Has("qty_received") && Env().Context("default_qty_received").IsNull())
+	{
+		return Super(Vals); // nothing is left to ask or to do, so it needs no step of its own: many lines are saved together
+	}
 	FRecordset Made;
 	Env().Atomic([&]
 	{
-		KeepForLines(Order);
-		if (!Order.IsEmpty() && !Vals.Get("product_id").IsNull())
+		if (Purchase::IsPlaced(Order) && !Vals.Has("date_promised"))
 		{
-			FillLine(Env(), AroundOf(Order), Vals);
+			Vals.Set("date_promised", Vals.Get("date_planned"));
 		}
 		Made = Super(Vals);
+		RequireTypedOfServices(Made, Made.Get("qty_received"), true);
 		if (Purchase::IsPlaced(Order))
 		{
 			Purchase::ExpectGoods(Made);
@@ -425,12 +444,16 @@ FRecordset FPurchaseOrderLine::OnCreate_Implementation(FSuper Super, FVals Vals)
 
 bool FPurchaseOrderLine::OnWrite_Implementation(FSuper Super, FVals Vals)
 {
-	// What the line received is written by CountReceived alone, of a locked order too: no request may carry it.
-	if (bFormTyped || Vals.Has("qty_received"))
+	// What came of goods is written by CountReceived alone, as the system, of a locked order too.
+	if (Purchase::FFormFilled::IsOn() || (Vals.Has("qty_received") && IsSudo()))
 	{
 		return Super(Vals);
 	}
 	CheckAccess(EPerm::Write);
+	if (Vals.Has("qty_received"))
+	{
+		RequireTypedOfServices(*this, Vals.Get("qty_received"), false);
+	}
 	bool bDone = false;
 	Env().Atomic([&]
 	{
@@ -464,6 +487,14 @@ bool FPurchaseOrderLine::OnWrite_Implementation(FSuper Super, FVals Vals)
 		}
 	});
 	return bDone;
+}
+
+void FPurchaseOrderLine::ComputeReceivedMethod_Implementation()
+{
+	for (const FPurchaseOrderLine& Line : *this)
+	{
+		Line.QtyReceivedMethod = Purchase::IsOfGoods(Line) ? "stock_moves" : "manual";
+	}
 }
 
 bool FPurchaseOrderLine::OnUnlink_Implementation(FSuper Super)

@@ -14,6 +14,12 @@
                 <group name="into" groups="stock.group_tracking_lot" invisible="not line_ids">
                     <field name="result_package_id" placeholder="A new package" domain="[('id', 'in', package_choice_ids)]"/>
                     <field name="package_type_id" placeholder="Any" invisible="result_package_id"/>
+                    <field name="package_capacity" invisible="result_package_id"/>
+                </group>
+                <field name="place_choice_ids" invisible="1"/>
+                <field name="has_several_places" invisible="1"/>
+                <group name="to" invisible="not has_several_places">
+                    <field name="location_dest_id" required="has_several_places" domain="[('id', 'in', place_choice_ids)]"/>
                 </group>
                 <p class="muted" invisible="not line_ids">Say how much of each item goes in. Zero leaves it out.</p>
                 <p invisible="not hint"><field name="hint" readonly="1" nolabel="1"/></p>
@@ -26,8 +32,8 @@
                 <field name="line_ids" invisible="not line_ids">
                     <list editable="bottom" create="0" delete="0">
                         <field name="product_id" readonly="1"/>
-                        <field name="lot_id" groups="stock.group_production_lot" readonly="1"/>
-                        <field name="lot_name" groups="stock.group_production_lot" readonly="1"/>
+                        <field name="lot_id" groups="stock.group_production_lot" readonly="1" invisible="not lot_id"/>
+                        <field name="lot_name" groups="stock.group_production_lot" readonly="1" invisible="not lot_name"/>
                         <field name="quantity_left" readonly="1"/>
                         <field name="quantity"/>
                         <field name="uom_id" groups="stock.group_uom" readonly="1"/>
@@ -40,7 +46,7 @@
                             <button name="action_take_out_and_pack_on" string="Take Out Again" type="object"/>
                         </header>
                         <field name="product_id"/>
-                        <field name="lot_id" groups="stock.group_production_lot"/>
+                        <field name="lot_id" groups="stock.group_production_lot" invisible="not lot_id"/>
                         <field name="quantity"/>
                         <field name="uom_id" groups="stock.group_uom"/>
                         <field name="packed_into"/>
@@ -61,52 +67,40 @@
         <field name="inherit_id" ref="view_picking_form"/>
         <field name="arch" type="xml">
             <xpath expr="//page[@name='additional_info']" position="before">
-                <page string="Packing" name="packing" invisible="not shows_packing or state in ('draft', 'cancel')">
+                <page string="Packing" name="packing" invisible="not shows_packing or state == 'cancel'">
                     <field name="shows_packing" invisible="1"/>
+                    <!-- Chosen before the transfer is confirmed too: what stands in them becomes its goods. -->
+                    <group name="whole_packages" groups="stock.group_tracking_lot">
+                        <field name="package_ids" widget="many2many_tags" readonly="state in ('done', 'cancel')" placeholder="Add packages to move whole"/>
+                    </group>
                     <p class="muted" invisible="not packing_summary"><field name="packing_summary" readonly="1" nolabel="1"/></p>
                     <p class="muted" invisible="packing_summary">No goods are held back or picked yet.</p>
-                    <notebook name="packing_pages">
-                        <page string="Left to Pack" name="left_to_pack" invisible="state == 'done'">
-                            <p class="muted" invisible="left_to_pack_ids or not packing_summary">Everything on this transfer is packed.</p>
-                            <field name="left_to_pack_ids" readonly="1" invisible="not left_to_pack_ids">
-                                <list create="0" edit="0" delete="0">
-                                    <field name="product_id"/>
-                                    <field name="lot_id" groups="stock.group_production_lot"/>
-                                    <field name="lot_name" groups="stock.group_production_lot"/>
-                                    <field name="quantity"/>
-                                    <field name="uom_id" groups="stock.group_uom"/>
-                                    <field name="packed_share"/>
-                                </list>
-                            </field>
-                        </page>
-                        <page string="All Items" name="all_items">
-                            <field name="packing_line_ids" readonly="1">
-                                <list create="0" edit="0" delete="0">
-                                    <header>
-                                        <button name="action_take_out_of_pack" string="Take Out Again" type="object" invisible="parent.state == 'done'"/>
-                                    </header>
-                                    <field name="product_id"/>
-                                    <field name="lot_id" groups="stock.group_production_lot"/>
-                                    <field name="lot_name" groups="stock.group_production_lot"/>
-                                    <field name="quantity"/>
-                                    <field name="uom_id" groups="stock.group_uom"/>
-                                    <field name="packed_into"/>
-                                    <field name="packed_share"/>
-                                </list>
-                            </field>
-                        </page>
-                    </notebook>
+                    <field name="packing_line_ids" readonly="1">
+                        <list create="0" edit="0" delete="0">
+                            <header>
+                                <button name="action_take_out_of_pack" string="Take Out Again" type="object" invisible="parent.state == 'done'"/>
+                            </header>
+                            <field name="product_id"/>
+                            <field name="lot_id" groups="stock.group_production_lot" invisible="not lot_id"/>
+                            <field name="lot_name" groups="stock.group_production_lot" invisible="not lot_name"/>
+                            <field name="quantity"/>
+                            <field name="uom_id" groups="stock.group_uom"/>
+                            <field name="packed_into"/>
+                            <field name="packed_share"/>
+                        </list>
+                    </field>
                     <separator string="Packages" groups="stock.group_tracking_lot" invisible="not packing_package_ids"/>
                     <field name="packing_package_ids" groups="stock.group_tracking_lot" readonly="1" invisible="not packing_package_ids">
                         <list create="0" edit="0" delete="0">
                             <header>
-                                <button name="action_put_in_pack" string="Put in Pack" type="object" invisible="parent.state == 'done'"/>
+                                <button name="action_put_in_pack" string="Nest" type="object" invisible="parent.state == 'done'" help="Puts the packages chosen into one bigger package."/>
                             </header>
                             <field name="name"/>
                             <field name="package_type_id"/>
                             <field name="content_description"/>
                             <field name="weight"/>
-                            <field name="parent_package_id"/>
+                            <field name="parent_package_id" string="In"/>
+                            <field name="package_dest_id"/>
                         </list>
                     </field>
                 </page>

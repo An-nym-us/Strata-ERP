@@ -379,18 +379,13 @@ namespace
 				const st_id Receipt = World.Announce(Env, 10);
 				MoveOf(Env, Receipt).Call(Stock::FinishMoves, false);
 				const FRecordset Inspection = MoveOf(Env, Receipt).Related("move_dest_ids");
-				const auto Accept = [](const FRecordset& Transfer)
-				{
-					Transfer.CallDynamic("action_accept_all");
-					Transfer.Call(Stock::ValidateTransfer);
-				};
 				Base::Write(Inspection.Related("move_line_ids"), Env.Vals({{"quantity", FValue(6.0)}}));
-				Accept(Inspection.Related("picking_id"));
+				Inspection.Related("picking_id").Call(Stock::ValidateTransfer);
 				Inspection.Related("move_dest_ids").Call(Stock::UnreserveMoves);
 				const FRecordset Back = Env["stock.picking"].Browse({FReturnWorld::Returned(Env, Inspection.Related("picking_id").Id(), 2, false)});
 				const FRecordset Rest = Base::Search(Env["stock.picking"], FDomain{{.Field = "backorder_id", .OperatorCode = ST_EQ, .Value = Inspection.Get("picking_id")}});
 				CHECK_EQ(Rest.Num(), 1U);
-				Accept(Rest);
+				Rest.Call(Stock::ValidateTransfer);
 				CHECK_EQ(StateOf(Back), "assigned");
 				CHECK_EQ(NumberOf(Back.Related("move_ids"), "product_uom_qty"), 2.0);
 				CheckStockHolds(Env);

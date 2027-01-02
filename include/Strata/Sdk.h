@@ -18,6 +18,7 @@
 #include "sdk/SdkChecks.h"     // IWYU pragma: export
 #include "sdk/SdkDates.h"      // IWYU pragma: export
 #include "sdk/SdkDeclare.h"    // IWYU pragma: export
+#include "sdk/SdkDeclared.h"   // IWYU pragma: export
 #include "sdk/SdkEnv.h"        // IWYU pragma: export
 #include "sdk/SdkFixed.h"      // IWYU pragma: export
 #include "sdk/SdkLetters.h"    // IWYU pragma: export

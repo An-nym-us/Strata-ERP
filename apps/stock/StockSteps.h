@@ -4,8 +4,6 @@
 
 #include "StockMoves.h"
 
-#define LOCTEXT_NAMESPACE "Stock"
-
 namespace Stock
 {
 	// A need is a draft move into the place that needs the goods (location_dest_id), of so much, by then, with its document,
@@ -52,6 +50,9 @@ struct FStepsMove : Strata::TExtend<FStepsMove, FStockMove>
 	{
 		return Values;
 	}
+	// What two moves of one transfer have in common when one is made of them: other apps add their own (StockJoin.cpp).
+	STRATA_METHOD("_alike_key", AlikeKey)
+	std::string AlikeKey_Implementation();
 	// What the move that takes this one's goods on is made with (a push rule's step): other apps add what it carries on.
 	STRATA_METHOD("_next_step_values", NextStepValues)
 	Strata::FVals NextStepValues_Implementation(Strata::FVals Values) noexcept(false)
@@ -88,9 +89,6 @@ struct FStepsPicking : Strata::TExtend<FStepsPicking, FStockPicking>
 	// Opens the transfer that takes on what this one brought, or the list of them.
 	STRATA_METHOD("action_next_transfer", ActionNextTransfer)
 	Strata::FVals ActionNextTransfer_Implementation();
-	// Every line of an inspection not yet decided on is accepted.
-	STRATA_METHOD("action_accept_all", ActionAcceptAll)
-	bool ActionAcceptAll_Implementation();
 };
 
 // class StockWarehouse(models.Model):
@@ -109,8 +107,8 @@ struct FStepsWarehouse : Strata::TExtend<FStepsWarehouse, FStockWarehouse>
 	Strata::FRecordset MakeChainsOnCreate_Implementation(Strata::FSuper Super, Strata::FVals Vals);
 	STRATA_METHOD("write", FollowChainsOnWrite)
 	bool FollowChainsOnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals);
-	// The same for these warehouses, or for every one there is when none is named: run when Inventory is installed or upgraded
-	// (data/stock_route_data.xml). A delivery route from before version 1.2, whose steps were all made at once, gets the rules of now.
+	// The same for every warehouse there is, once: when Inventory is installed, or upgraded from a version before 1.2, which had no
+	// such rules (data/stock_route_data.xml). A delivery route of then, whose steps were all made at once, gets the rules of now.
 	STRATA_METHOD("_apply_chain_routes", ApplyChainRoutes)
 	void ApplyChainRoutes_Implementation();
 };
@@ -122,5 +120,3 @@ struct FStepsCompany : Strata::TExtend<FStepsCompany, Strata::FResCompany>
 	STRATA_MODEL_CLASS(FStepsCompany)
 	Strata::FMany2one InternalTransitLocationId = Many2one("internal_transit_location_id", "stock.location").String("Internal Transit Location").Copy(false).Readonly().OnDelete(Strata::Restrict).Help("Where goods are while they go from one of the company's warehouses to another.");
 };
-
-#undef LOCTEXT_NAMESPACE

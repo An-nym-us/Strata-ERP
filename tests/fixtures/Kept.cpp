@@ -318,7 +318,8 @@ namespace
 		return Out + "; numbers on from " + std::to_string(First.NextNumberBeside("number", 5));
 	}
 
-	// What interface 19 brought: of the records a model keeps with each of its own, some are for people inside the company alone.
+	// What interface 19 brought: of the records a model keeps with each of its own, some are for people inside the company alone;
+	// and code asks how a model and a field are declared.
 	std::string Nineteen(FEnv Env)
 	{
 		const FRecordset Role = Base::Create(Env["res.groups"], Env.Vals({{"name", "Kept guests"}}));
@@ -333,7 +334,9 @@ namespace
 		const st_id Internal = Env.Ref("base.group_user").Id();
 		Base::Write(Guest, Env.Vals({{"group_ids", FValue::Ids(&Internal, 1, ST_IDS_ADD)}}));
 		Env.Commit();
-		return Out + Seen() + " for a colleague";
+		const FDeclaredField Kind = Env.DeclaredField("kept.remark", "kind").value_or(FDeclaredField{});
+		const FDeclaredModel Remark = Env.DeclaredModel(Remarks.Model()).value_or(FDeclaredModel{});
+		return Out + Seen() + " for a colleague; its kind has " + std::to_string(Kind.Choices.size()) + " choices, " + (Remark.bThrough && Remark.May(EPerm::All) ? "and it is reached through its topic" : "and it is told of otherwise") + (Env.DeclaredField("kept.remark", "nothing") ? ", with a field nobody declared" : "");
 	}
 } // namespace
 

@@ -273,3 +273,9 @@ KeepRootRoles KeepSystemAndPublicRoles
 FAppWarning FAppNote
 AllWarnings AllNotes
 DeclareAgain DeclareMethod
+FArgon2idTurn FHashTurn
+Argon2idTurns HashTurns
+Argon2idAtOnce HashesAtOnce
+Argon2idMostAtOnce MostHashesAtOnce
+GArgon2idRunning GHashesRunning
+GArgon2idMost GMostHashes

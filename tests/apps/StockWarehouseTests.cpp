@@ -101,7 +101,7 @@ namespace
 				CHECK_EQ(std::string(Wh.Of("in_type_id").Get("code").AsStr()), "incoming");
 				CHECK_EQ(Wh.Of("in_type_id").Related("return_picking_type_id").Id(), Wh.Of("out_type_id").Id());
 				CHECK_EQ(Wh.Of("out_type_id").Related("return_picking_type_id").Id(), Wh.Of("in_type_id").Id());
-				CHECK(Wh.Of("pack_type_id").Get("package_required").AsBool());
+				CHECK(!Wh.Of("pack_type_id").Get("package_required").AsBool()); // as Odoo: who wants every line packed says so
 				CHECK_EQ(Wh.NameHeldBy("reception_route_id"), "Hub: Receive in 1 step");
 				CHECK_EQ(Wh.NameHeldBy("delivery_route_id"), "Hub: Deliver in 1 step");
 				// A warehouse begins with one step each way: goods come straight into stock and go straight out.
@@ -151,6 +151,155 @@ namespace
 	st_id MakeCompany(const FEnv& Env, const char* Name)
 	{
 		return Base::Create(Env["res.company"], Env.Vals({{"name", Name}, {"currency_id", FValue::Ref(Env.Ref("base.USD").Id())}})).Id();
+	}
+
+	// Rules somebody added or changed on a warehouse's routes, and what a change of the warehouse leaves of them.
+	struct FRouteOfPeople
+	{
+		FEnv Env;
+		FRecordset Warehouse;
+
+		FRouteOfPeople(FEnv& InEnv, st_id Id)
+			: Env(InEnv), Warehouse(InEnv["stock.warehouse"].Browse({Id}))
+		{
+		}
+		FRecordset RulesOf(const FRecordset& Route) const
+		{
+			return Base::Search(Env["stock.rule"], FDomain{{.Field = "route_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Route.Id())}, {.Field = "warehouse_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Warehouse.Id())}}.WithArchived());
+		}
+		// A rule of somebody's own, which comes before those of the steps, from the stock to a place of its own.
+		FRecordset Add(const FRecordset& Route, const char* Name) const
+		{
+			const FRecordset Place = Base::Create(Env["stock.location"], Env.Vals({{"name", Name}, {"usage", "internal"}, {"company_id", Warehouse.Get("company_id")}, {"location_id", Warehouse.Get("view_location_id")}}));
+			return Base::Create(Env["stock.rule"], Env.Vals({{"name", Name}, {"action", "pull"}, {"sequence", -1}, {"route_id", FValue::Ref(Route.Id())}, {"warehouse_id", FValue::Ref(Warehouse.Id())}, {"company_id", Warehouse.Get("company_id")}, {"location_src_id", Warehouse.Get("lot_stock_id")}, {"location_dest_id", FValue::Ref(Place.Id())}, {"picking_type_id", Warehouse.Get("int_type_id")}}));
+		}
+		void Write(const char* Field, const FValue& Value) const
+		{
+			Base::Write(Warehouse, Env.Vals({{Field, Value}}));
+		}
+	};
+	std::string GivenName(const FRecordset& Record)
+	{
+		return std::string(Record.Get("name").AsStr());
+	}
+	bool InUse(const FRecordset& Record)
+	{
+		return Record.Get("active").AsBool();
+	}
+
+	void RoutesOfPeopleTests()
+	{
+		Run("stock: a new name or code of a warehouse only renames its routes and rules, and people's own rules and settings stay", []
+		{
+			const FLocationWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const FRouteOfPeople House(Env, WarehousesOf(Env, World.Company).Id());
+				House.Write("name", "North");
+				House.Write("code", "NO");
+				const FRecordset Delivery = House.Warehouse.Related("delivery_route_id");
+				const FRecordset Reception = House.Warehouse.Related("reception_route_id");
+				const FRecordset Made = House.RulesOf(Delivery);
+				CHECK_EQ(Made.Num(), 1U);
+				CHECK_EQ(GivenName(Made).substr(0, 4), "NO: ");
+				Base::Write(Made, Env.Vals({{"delay", 3}, {"procure_method", "make_to_order"}}));
+				Base::Write(Reception, Env.Vals({{"name", "How we receive"}}));
+				const FRecordset Own = House.Add(Delivery, "To the shop");
+				const FRecordset ToOrder = House.Add(Env.Ref("stock.route_warehouse0_mto"), "Ordered for the shop");
+				const std::string Rest = GivenName(Made).substr(4);
+
+				House.Write("name", "North: old");
+				House.Write("code", "N2");
+				CHECK_EQ(GivenName(Delivery), "North: old: Deliver in 1 step");
+				CHECK_EQ(GivenName(Reception), "How we receive");
+				CHECK_EQ(GivenName(Made), "N2: " + Rest);
+				CHECK_EQ(Made.Get("delay").AsInt(), 3);
+				CHECK_EQ(std::string(Made.Get("procure_method").AsStr()), "make_to_order");
+				CHECK_EQ(House.RulesOf(Delivery).Num(), 2U);
+				CHECK(InUse(Own) && InUse(ToOrder));
+				CHECK_EQ(GivenName(Own), "To the shop");
+				CHECK_EQ(GivenName(ToOrder), "Ordered for the shop");
+				CHECK_EQ(ToOrder.Related("picking_type_id").Id(), House.Warehouse.Related("int_type_id").Id());
+
+				// A name and other steps at once: the steps say the whole name.
+				Base::Write(House.Warehouse, Env.Vals({{"name", "North"}, {"delivery_steps", "pick_ship"}}));
+				CHECK_EQ(GivenName(Delivery), "North: Deliver in 2 steps");
+			});
+		});
+
+		Run("stock: other steps of a warehouse archive the rules that no longer fit and delete none; the former steps bring theirs back as they were", []
+		{
+			const FLocationWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const FRouteOfPeople House(Env, WarehousesOf(Env, World.Company).Id());
+				const FRecordset Delivery = House.Warehouse.Related("delivery_route_id");
+				House.Write("delivery_steps", "pick_ship");
+				const FRecordset Steps = House.RulesOf(Delivery).Filtered(InUse);
+				CHECK_EQ(Steps.Num(), 2U);
+				Base::Write(Steps, Env.Vals({{"delay", 4}}));
+				const FRecordset Own = House.Add(Delivery, "To the shop");
+				House.Write("reception_steps", "two_steps"); // the other route is not touched
+				CHECK(InUse(Own));
+
+				const FRecordset OfArrivals = House.Add(House.Warehouse.Related("reception_route_id"), "To the yard");
+				House.Write("delivery_steps", "ship_only");
+				CHECK(InUse(OfArrivals)); // nor this one now
+				CHECK_EQ(GivenName(House.Warehouse.Related("reception_route_id")), GivenName(House.Warehouse) + ": Receive in 2 steps");
+				CHECK_EQ(Own.Exists().Num(), 1U);
+				CHECK(!InUse(Own));
+				CHECK_EQ(House.RulesOf(Delivery).Filtered(InUse).Num(), 1U);
+
+				House.Write("delivery_steps", "pick_ship");
+				const FRecordset Again = House.RulesOf(Delivery).Filtered(InUse);
+				CHECK_EQ(Again.Num(), 2U);
+				for (const FRecordset&& Rule : Again)
+				{
+					CHECK(Steps.Contains(Rule.Id()));
+					CHECK_EQ(Rule.Get("delay").AsInt(), 4);
+				}
+				CHECK(!InUse(Own));
+			});
+		});
+
+		Run("stock: a route between two warehouses keeps its own name, switch and rules until one is no longer supplied from the other", []
+		{
+			const FLocationWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Near = WarehousesOf(Env, World.Company)[0];
+				const FRecordset Far = Base::Create(Env["stock.warehouse"], Env.Vals({{"name", "Far"}, {"code", "FA"}, {"company_id", FValue::Ref(World.Company)}}));
+				const FRouteOfPeople House(Env, Near.Id());
+				House.Write("name", "Near");
+				House.Write("resupply_wh_ids", FValue::Ids({Far.Id()}));
+				const FRecordset Route = Base::Search(Env["stock.route"], FDomain{{.Field = "supplied_wh_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Near.Id())}});
+				CHECK_EQ(GivenName(Route), "Near: supplied from Far");
+				const FRecordset Own = House.Add(Route, "To the shop");
+				Base::Write(Far, Env.Vals({{"name", "Away"}}));
+				House.Write("name", "Here");
+				CHECK_EQ(GivenName(Route), "Here: supplied from Away");
+
+				Base::Write(Route, Env.Vals({{"active", false}, {"name", "By boat"}})); // as somebody wants it
+				Base::Write(Far, Env.Vals({{"name", "Far"}, {"delivery_steps", "pick_ship"}}));
+				House.Write("reception_steps", "two_steps");
+				CHECK_EQ(GivenName(Route), "By boat");
+				CHECK(!InUse(Route));
+				CHECK(InUse(Own));
+				const FRecordset First = FRouteOfPeople(Env, Far.Id()).RulesOf(Route);
+				CHECK_EQ(First.Num(), 1U);
+				CHECK_EQ(First.Related("picking_type_id").Id(), Far.Related("pick_type_id").Id()); // it follows the steps all the same
+				CHECK(!First.Get("location_dest_from_rule").AsBool());
+
+				const FRecordset Address = Base::Create(Env["res.partner"], Env.Vals({{"name", "The new gate"}}));
+				House.Write("partner_id", FValue::Ref(Address.Id()));
+				CHECK_EQ(First.Related("partner_address_id").Id(), Address.Id());
+
+				House.Write("resupply_wh_ids", FValue::Ids(std::vector<st_id>{}));
+				House.Write("resupply_wh_ids", FValue::Ids({Far.Id()}));
+				CHECK(InUse(Route));
+				CHECK(InUse(Own));
+			});
+		});
 	}
 
 	void FromTheStartTests()
@@ -452,6 +601,7 @@ namespace
 	{
 		MadeWithTests();
 		FromTheStartTests();
+		RoutesOfPeopleTests();
 		CompanyGoneTests();
 		StepTests();
 		SightTests();

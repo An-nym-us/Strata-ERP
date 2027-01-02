@@ -44,7 +44,7 @@ export function shownIn(file, name, tools, { places, files, names } = SHOWN) {
 
 // Which line of the list lets a line of a build's log be, or undefined. gcc ends the name of one that has levels with "=".
 export function shownKind(line, list = SHOWN) {
-  const cl = /^(.*?)\(\d+(?:,\d+)*\) ?: warning C(\d{4,5}): /u.exec(line)
+  const cl = /^(.*?)(?:\(\d+(?:,\d+)*\))? ?: warning C(\d{4,5}): /u.exec(line) // without a line where cl speaks of code it made at the end
   const other = cl ? null : /^(.*?):\d+(?::\d+)?: warning: .*\[-W([^\]\s]+)\]\s*$/u.exec(line) ?? /^(.*?)\(\d+,\d+\): warning: .*\[-W([^\]\s]+)\]\s*$/u.exec(line)
   const said = cl ?? other
   return said ? shownIn(said[1], said[2].replace(/[=]$/u, ''), cl ? ['cl'] : ['clang', 'gcc'], list) : undefined

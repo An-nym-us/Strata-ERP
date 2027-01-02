@@ -59,11 +59,14 @@ namespace Strata::Core
 			return Taking;
 		}
 
-		// Of two apps the one set up later.
+		// Of two apps the one set up later. By name: what an app declared in records stands in a definition of its own.
 		FAppDef* LaterOf(const FRegistry& Registry, FAppDef* One, FAppDef* Other)
 		{
 			const std::vector<const FAppDef*>& Apps = Registry.AllApps();
-			return std::ranges::find(Apps, One) > std::ranges::find(Apps, Other) ? One : Other;
+			const auto PlaceOf = [&Apps](const FAppDef* App)
+			{ return std::ranges::find(Apps, RequirePointed(App).Name, [](const FAppDef* Each) noexcept -> const std::string&
+			  { return Each->Name; }); };
+			return PlaceOf(One) > PlaceOf(Other) ? One : Other;
 		}
 
 		// Gives the new model the options of the one it is shaped like, but for what is that one's alone.
@@ -107,8 +110,10 @@ namespace Strata::Core
 			{
 				throw FError("field '" + NameToText(List.From->Definition->Name) + "." + NameToText(List.Field->Name) + "': OwnTable() belongs on a one2many of an abstract model, which says what its records look like");
 			}
+			const FModelDef& Bringing = RequirePointed(BroughtBy(Registry, Inheritance, List));
 			FModelDef Definition;
-			Definition.App = LaterOf(Registry, BroughtBy(Registry, Inheritance, List)->App, List.From->Definition->App); // it comes and goes with the later of the two
+			Definition.App = LaterOf(Registry, Bringing.App, List.From->Definition->App); // it comes and goes with the later of the two
+			Definition.bFromRecords = Bringing.bFromRecords;
 			Definition.Name = MakePermanentName(OwnTableOf(List.Owner, Wanted));
 			Definition.Inherit = {Shape->Name};
 			TakeOptions(Definition, *Shape, Inheritance.OrderOf(Shape));
@@ -136,7 +141,11 @@ namespace Strata::Core
 					const FFieldDef& Field = Node.Definition->Fields.at(At);
 					if (IsTrue(GivenTo(Field, AttributeNames().OwnTable)))
 					{
-						Add(Made.emplace_back(ModelOfList(*this, Inheritance, {.Owner = Owner, .Order = &Order, .From = &Node, .Field = &Field})));
+						const FModelDef& Definition = Made.emplace_back(ModelOfList(*this, Inheritance, {.Owner = Owner, .Order = &Order, .From = &Node, .Field = &Field}));
+						Add(Definition);
+						FModelClass& Table = RequirePointed(Get(Definition.Name));
+						Table.ShapedLike = Definition.Inherit.front();
+						Table.ListedBy = RequirePointed(Node.Definition->App).Name;
 					}
 				}
 			}

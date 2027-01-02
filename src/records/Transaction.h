@@ -5,6 +5,7 @@
 #include "records/Connections.h"
 #include "storage/Store.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <set>
@@ -31,6 +32,12 @@ namespace Strata::Core
 		FTransaction& operator=(FTransaction&&) = delete;
 		~FTransaction() = default;
 
+		// Its work only reads, and is asked of a database that is only read from where there is one (FConnections::ReadFrom).
+		// Said before the first use of storage, by whoever does the work again on the main one when any of it goes wrong.
+		void OnlyRead() noexcept
+		{
+			bOnlyReads = true;
+		}
 		// The connection, with the transaction open on it: both start at the first use of storage and last until End().
 		IStore& Store();
 		[[nodiscard]] bool IsOpen() const noexcept
@@ -53,6 +60,8 @@ namespace Strata::Core
 			}
 			return Noted;
 		}
+		// Asks what is noted by now, so that rights another server took away meanwhile are gone for what comes next (602).
+		void AskChangesAgain();
 		// Commits it, or takes back all of it, and hands the connection back for other environments to use.
 		void End(bool bKeep);
 		// From now on, in this transaction and those after it, a statement that takes longer is stopped (IStore::LimitTime).
@@ -62,6 +71,14 @@ namespace Strata::Core
 
 		// Sets a savepoint and gives its number, never 0.
 		uint32_t SetSavepoint();
+		// A number as for a savepoint, which the database is not told of (FMadeTogether::bInOneGo): it ends as one does, and
+		// nobody goes back to it.
+		uint32_t MarkStep();
+		// Whether this open one is such a mark.
+		[[nodiscard]] bool IsStepOnly(uint32_t Number) const noexcept
+		{
+			return std::ranges::find(Steps, Number) != Steps.end();
+		}
 		// The number of the one set last, open or not; 0: none was. Whatever is done now is undone by going back to that one or
 		// to one before it.
 		[[nodiscard]] uint32_t LatestSavepoint() const noexcept
@@ -114,6 +131,8 @@ namespace Strata::Core
 		std::unique_ptr<IStore> Connection{};
 		int TimeLimit = 0; // milliseconds a statement may take; 0: no limit
 		uint32_t LastSavepoint = 0;
+		bool bOnlyReads = false; // which connections its own is taken from, and given back to
+		bool bTakenBack = false; // of work that only reads: some of it was, or could not be kept, so that none of it counts
 		bool bOpen = false;
 		bool bLent = false;
 		bool bBorrowed = false;
@@ -121,6 +140,7 @@ namespace Strata::Core
 		uint64_t TablesThen = 0; // how often tables had gone when the connection was taken (FConnections)
 		std::string Noted{};
 		std::vector<uint32_t> Savepoints{}; // the open ones, oldest first
+		std::vector<uint32_t> Steps{};      // those of them the database does not know
 		std::set<int> HeldBytesGroups{};
 		std::vector<std::unordered_set<st_id>> There{}; // by the model's place in the registry
 	};

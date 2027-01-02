@@ -63,7 +63,7 @@ namespace Strata::Server::Session
 	{
 		FDatetimeValue Expires{0};
 		const std::string Until = TextOf(Given, "expiration");
-		// untested: whether a key that expires this very microsecond is made; it is no one's either way
+		// untested (>= as >): whether a key that expires this very microsecond is made; it is no one's either way
 		const bool bGood = Until.empty() || (FDatetimeValue::Parse(Until, Expires) && Expires.Micros >= FDatetimeValue::Now().Micros);
 		return bGood ? std::optional(Expires.Micros) : std::nullopt;
 	}

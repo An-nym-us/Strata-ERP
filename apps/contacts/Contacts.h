@@ -24,7 +24,7 @@ struct FResPartnerTag : Strata::TModel<FResPartnerTag>
 
 	Strata::FChar Name = Char("name").Required();
 	// Tags and contacts are linked many-to-many; each side lists the other.
-	Strata::FMany2many PartnerIds = Many2many("partner_ids", "res.partner");
+	Strata::FMany2many PartnerIds = Many2many("partner_ids", "res.partner").String("Partners");
 };
 
 // class ResPartner(models.Model):

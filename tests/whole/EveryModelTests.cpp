@@ -17,6 +17,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -74,6 +75,52 @@ namespace
 			}
 			CHECK(Seen > 25);
 		});
+	}
+
+	// Whether they are told of this field and that it may be set, so that a refusal is for the model; so for every field of a
+	// model they are not told of.
+	bool MayBeSet(const FRemote& Told, const std::string& Name)
+	{
+		return Told.Status != 200 || std::ranges::any_of(Told.Body["fields"], [&](const FJsonDoc& Field)
+		{ return Field["name"] == Name && !Field.value("readonly", false); });
+	}
+
+	// What the rows of rights let this user do, as model and operation: read from the rows alone, not asked of the code that
+	// is tested (584).
+	std::set<std::pair<std::string, std::string>> GivenByRows(const std::string& Login)
+	{
+		std::set<std::pair<std::string, std::string>> Out;
+		AsSystem([&](FEnv& Env)
+		{
+			std::set<st_id> Roles;
+			std::vector<st_id> New = Base::Search(Env["res.users"], FDomain{{.Field = "login", .OperatorCode = ST_EQ, .Value = Login}}).Related("group_ids").Ids();
+			while (!New.empty())
+			{
+				const st_id Role = New.back();
+				New.pop_back();
+				if (Roles.insert(Role).second)
+				{
+					const std::vector<st_id> Within = Env["res.groups"].Browse({Role}).Related("implied_ids").Ids();
+					New.insert(New.end(), Within.begin(), Within.end());
+				}
+			}
+			for (const FRecordset&& Row : Base::Search(Env["ir.model.access"], FDomain{{.Field = "mode", .OperatorCode = ST_EQ, .Value = "allow"}}))
+			{
+				const FRecordset Role = Row.Related("group_id");
+				if (!Role.IsEmpty() && !Roles.contains(Role.Id()))
+				{
+					continue;
+				}
+				for (const char* Operation : {"create", "write", "unlink"})
+				{
+					if (Row.Get((std::string("perm_") + Operation).c_str()).AsBool())
+					{
+						Out.emplace(std::string(Row.Related("model_id").Get("model").AsStr()), Operation);
+					}
+				}
+			}
+		});
+		return Out;
 	}
 
 	void EveryModelTests()
@@ -307,19 +354,25 @@ namespace
 			});
 			for (const FWhoAsks& One : World.People)
 			{
+				const std::set<std::pair<std::string, std::string>> Given = GivenByRows(One.Name);
 				const std::map<std::string, std::string> Before = WholeDatabase();
 				size_t Tried = 0;
 				for (const FModelFacts& Model : Models)
 				{
 					const FRemote Told = AskAs(One.Who, "GET", "/api/models/" + Model.Name);
 					const FJsonDoc May = Told.Status == 200 ? Told.Body["may"] : FJsonDoc{{"create", false}, {"write", false}, {"unlink", false}};
+					for (const char* Operation : {"create", "write", "unlink"})
+					{ // an administrator may do what no row gives to anybody; what is reached through another record has no rows
+						Hold(May[Operation] == false || Model.bThroughAnother || One.Name == "admin" || Given.contains({Model.Name, Operation}), One.Name + " " + Model.Name, std::string("is said to be theirs to ") + Operation + ", and no row of rights says so");
+					}
 					const FJsonDoc Id = IdList({Last[Model.Name]});
 					const FJsonDoc Nothing = FJsonDoc::object();
 					const auto Refuse = [&](const std::string& Action, const FJsonDoc& Body)
 					{
 						++Tried;
 						const FRemote Got = On(One.Who, Model.Name, Action, Body);
-						Hold(Got.Status >= 400 && Got.Status < 500, One.Name + " " + Model.Name + "/" + Action, "may not, and is answered " + std::to_string(Got.Status) + " " + Got.Body.dump());
+						// For what they may not do, and not for a value that is wrong; a model they are not told of is not there.
+						Hold(Got.Status == (Told.Status == 200 ? 403 : 404), One.Name + " " + Model.Name + "/" + Action, "may not, and is answered " + std::to_string(Got.Status) + " " + Got.Body.dump());
 					};
 					if (May["create"] == false)
 					{
@@ -332,7 +385,7 @@ namespace
 					{
 						for (const FModelFacts::FFieldFacts& Field : Model.Fields)
 						{
-							if (Field.Type == ST_F_CHAR && Field.bStored)
+							if (Field.Type == ST_F_CHAR && Field.bStored && MayBeSet(Told, Field.Name))
 							{
 								Refuse("write", {{"ids", Id}, {"values", {{Field.Name, "taken over"}}}});
 								Refuse("call/write", {{"ids", Id}, {"args", FJsonDoc::array({{{Field.Name, "taken over"}}})}});
@@ -544,7 +597,8 @@ namespace
 
 	// The check of what a method reads does not look at who asks: a name left out stays unseen when nobody reads the field where
 	// there is something to read, as two of Inventory's packages did (744). So every one is read, on records that are linked to
-	// each other.
+	// each other, and then once more with every switch of the settings on: behind one of them a contact's price list read its
+	// country unnamed, which only the walk through every screen noticed.
 	void DependsTests()
 	{
 		Run("every model: what is worked out reads only what it says it depends on, for the system and for people, on records that hold something (744)", []
@@ -559,14 +613,20 @@ namespace
 				}
 				Hold(Read > 100, Who, "only " + std::to_string(Read) + " values were read: the test would notice little");
 			};
-			Ask(Host::NewEnv(), "the system");
-			for (const char* Login : {"admin", "duo"})
+			const auto AskEverybody = [&](const std::string& When)
 			{
-				st_id Id = 0;
-				AsSystem([&](FEnv& Env)
-				{ Id = Base::Search(Env["res.users"], FDomain{{.Field = "login", .OperatorCode = ST_EQ, .Value = Login}}).Id(); });
-				Ask(Host::NewEnvAs(Id), Login);
-			}
+				Ask(Host::NewEnv(), "the system" + When);
+				for (const char* Login : {"admin", "duo"})
+				{
+					st_id Id = 0;
+					AsSystem([&](FEnv& Env)
+					{ Id = Base::Search(Env["res.users"], FDomain{{.Field = "login", .OperatorCode = ST_EQ, .Value = Login}}).Id(); });
+					Ask(Host::NewEnvAs(Id), Login + When);
+				}
+			};
+			AskEverybody("");
+			SwitchEverythingOn();
+			AskEverybody(", with every switch on");
 		});
 	}
 
@@ -633,6 +693,165 @@ namespace
 		});
 	}
 
+	// What a screen's view says its buttons call: the methods of the record's model.
+	std::set<std::string> ButtonsIn(const std::string& Arch)
+	{
+		std::set<std::string> Out;
+		const std::string Names = " name=\"";
+		for (size_t At = Arch.find("<button "); At != std::string::npos; At = Arch.find("<button ", At + 1))
+		{
+			const std::string Button = Arch.substr(At, Arch.find('>', At) - At);
+			const size_t Name = Button.find(Names);
+			if (Name != std::string::npos && Has(Button, " type=\"object\""))
+			{
+				const size_t From = Name + Names.size();
+				Out.insert(Button.substr(From, Button.find('"', From) - From));
+			}
+		}
+		return Out;
+	}
+
+	// Somebody who asks for each change of a record twice with the stamp it was read with, as a form does that heard nothing.
+	struct FAsksTwice
+	{
+		Server::FHeaders Who;
+		std::set<std::string> Done{};    // what changed something the first time, as "sale.order/copy"
+		std::set<std::string> Nothing{}; // and what did not
+		std::set<std::string> Refused{};
+
+		// The value of one plain field of the record, to be saved as it is.
+		[[nodiscard]] FJsonDoc OneValue(const std::string& Model, st_id Id) const
+		{
+			const FJsonDoc Told = AskAs(Who, "GET", "/api/models/" + Model).Body;
+			for (const FJsonDoc& Field : Told.value("fields", FJsonDoc::array()))
+			{
+				static constexpr auto Plain = FixedSet<std::string_view>({"boolean", "char", "float", "integer", "text"});
+				const std::string Name = Field.at("name").get<std::string>();
+				if (Name != "id" && Plain.contains(Field.at("type").get<std::string>()) && !Field.value("readonly", false) && !Field.value("computed", false))
+				{
+					const FRemote Got = On(Who, Model, "read", {{"ids", {Id}}, {"fields", {Name}}});
+					return Got.Status == 200 && !Got.Body.at("records").empty() ? FJsonDoc{{Name, Got.Body.at("records").at(0).at(Name)}} : FJsonDoc();
+				}
+			}
+			return {};
+		}
+		// Every change a form offers for this record but its deletion: what is asked, and with what.
+		[[nodiscard]] std::vector<std::pair<std::string, FJsonDoc>> ChangesOf(const std::string& Model, st_id Id) const
+		{
+			std::vector<std::pair<std::string, FJsonDoc>> Out;
+			Out.emplace_back("copy", FJsonDoc::object());
+			if (const FJsonDoc Value = OneValue(Model, Id); !Value.is_null())
+			{
+				Out.emplace_back("write", FJsonDoc{{"values", Value}});
+			}
+			const FRemote Views = On(Who, Model, "get_views", ParseJson(R"({"views": [[false, "form"], [false, "list"]]})"));
+			if (Views.Status != 200)
+			{
+				return Out;
+			}
+			for (const char* Kind : {"form", "list"})
+			{
+				for (const std::string& Method : ButtonsIn(Views.Body.at("views").at(Kind).at("arch").get<std::string>()))
+				{
+					Out.emplace_back("call/" + Method, FJsonDoc::object());
+				}
+			}
+			for (const FJsonDoc& Bound : Views.Body.at("actions"))
+			{
+				Out.emplace_back("run_action", FJsonDoc{{"action", Bound.at("id")}});
+			}
+			return Out;
+		}
+		// The stamp of the record as an answer gives it, in a list; of one that is gone none.
+		[[nodiscard]] FRemote ReadStamp(const std::string& Model, st_id Id)
+		{
+			const FJsonDoc Body{{"ids", {Id}}, {"fields", FJsonDoc::array()}, {"stamps", true}};
+			FRemote Out = On(Who, Model, "read", Body);
+			if (Out.Status == 401)
+			{ // their own login was among what was changed
+				Who = LogIn("admin", AdminPw);
+				Out = On(Who, Model, "read", Body);
+			}
+			return Out;
+		}
+		void Twice(const std::string& Model, st_id Id, const std::string& Action, FJsonDoc Body)
+		{
+			const std::string Where = Model + "/" + Action;
+			const FRemote Read = ReadStamp(Model, Id);
+			if (Read.Status != 200 || Read.Body.at("stamps").at(0) == 0)
+			{
+				return; // it went with another
+			}
+			Body["ids"] = FJsonDoc::array({Id});
+			Body["stamps"] = Read.Body.at("stamps");
+			const FRemote First = On(Who, Model, Action, Body);
+			Hold(First.Status < 500 && First.Status != 400, Where, "the first time: " + First.Body.dump());
+			if (First.Status != 200)
+			{
+				Refused.insert(Where);
+				return;
+			}
+			const FRemote Second = On(Who, Model, Action, Body);
+			if (Second.Status != 200)
+			{ // it ended before anything was done
+				Hold(Second.Status == 401 || (Second.Status == 409 && Second.Body.at("error").at("name") == "OutOfDate"), Where, "the same once more: " + Second.Body.dump());
+				Done.insert(Where);
+				return;
+			}
+			const std::map<std::string, std::string> Before = WholeDatabase();
+			CHECK_EQ(On(Who, Model, Action, Body).Status, 200);
+			const std::string Changed = Differences(Before, WholeDatabase());
+			Hold(Changed.empty(), Where, "it did something each time it was asked with the same stamp: " + Changed);
+			Nothing.insert(Where);
+		}
+		// A button on a copy of the record where it can be copied: as it was before any other button.
+		void TwiceOnCopy(const std::string& Model, st_id Id, const std::string& Action, const FJsonDoc& Body)
+		{
+			const FRemote Copy = Action == "copy" ? FRemote{} : On(Who, Model, "copy", {{"ids", {Id}}});
+			Twice(Model, Copy.Status == 200 ? Copy.Body.at("ids").at(0).get<st_id>() : Id, Action, Body);
+		}
+	};
+
+	void SentTwiceTests()
+	{
+		Run("every model: each change a form offers, sent twice with the stamp the record was read with, is done once", []
+		{
+			const FEveryWorld World;
+			// Other machines are reached by these, and not waited for here; the last makes ten thousand records.
+			static constexpr auto Outside = FixedSet<std::string_view>({"call/test_smtp_connection", "call/test_connection", "call/send_test_letter", "call/fill_ten_thousand"});
+			CHECK_EQ(World.People.back().Name, std::string("admin"));
+			FAsksTwice Asks{.Who = World.People.back().Who};
+			const std::vector<FModelFacts> Models = EveryModel();
+			for (const bool bDeletes : {false, true}) // last, as the others need what is deleted
+			{
+				for (const FModelFacts& Model : Models)
+				{
+					const FRemote Found = On(Asks.Who, Model.Name, "search", {{"active_test", false}, {"limit", 2}, {"order", "id desc"}});
+					for (const st_id Id : Found.Status == 200 ? IdsOf(Found.Body.at("ids")) : std::set<st_id>())
+					{
+						if (bDeletes)
+						{
+							Asks.Twice(Model.Name, Id, "unlink", FJsonDoc::object());
+							continue;
+						}
+						for (const auto& [Action, Body] : Asks.ChangesOf(Model.Name, Id))
+						{
+							if (!Outside.contains(Action))
+							{
+								Asks.TwiceOnCopy(Model.Name, Id, Action, Body);
+							}
+						}
+					}
+				}
+			}
+			for (const char* Named : {"res.partner/write", "res.partner/copy", "res.partner/unlink", "sale.order/call/confirm", "sale.order/copy", "stock.picking/call/action_confirm"})
+			{ // a few by name: a world or a view that lost them would be walked past
+				Hold(Asks.Done.contains(Named), Named, "changed nothing the first time");
+			}
+			Hold(Asks.Done.size() > 200, "sent twice", std::to_string(Asks.Done.size()) + " did something, " + std::to_string(Asks.Nothing.size()) + " nothing, " + std::to_string(Asks.Refused.size()) + " were refused");
+		});
+	}
+
 	void WholeEveryModelTestsEach()
 	{
 		EveryPathTests();
@@ -640,6 +859,7 @@ namespace
 		CompanyWallTests();
 		DependsTests();
 		RoleWallTests();
+		SentTwiceTests();
 	}
 } // namespace
 

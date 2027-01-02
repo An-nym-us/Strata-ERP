@@ -1,7 +1,7 @@
 {
   "name": "sale",
-  "version": "1.1",
+  "version": "1.4",
   "summary": "Sales orders, their deliveries and customer credit",
   "depends": ["contacts", "stock"],
-  "data": ["security/sale_security.xml", "security/ir.model.access.csv", "data/sale_data.xml", "views/sale_views.xml"]
+  "data": ["security/sale_security.xml", "security/ir.model.access.csv", "data/sale_data.xml", "views/discount_views.xml", "views/pricelist_views.xml", "views/sale_views.xml"]
 }

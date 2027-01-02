@@ -1,6 +1,7 @@
 // Reading values out of the texts of cells (CellValues.h), as people and their programs write them in each country.
 #include "Strata/Sdk.h"
 #include "basics/OutsideJson.h"
+#include "basics/Text.h"
 #include "basics/Values.h"
 #include "exchange/CellValues.h"
 #include "exchange/Exchange.h"
@@ -32,6 +33,13 @@ namespace Strata::Server::Exchange
 		constexpr int64_t HourMicros = int64_t{3600} * 1000000;
 
 		// Whether a cell says one of these words, in English or in the language of the work.
+		// What a refusal says of a cell: its beginning, as a file may hold millions of letters in one, and hundreds of such cells.
+		std::string Beginning(const std::string& Said)
+		{
+			constexpr size_t Most = 80;
+			return Said.size() <= Most ? Said : std::string(CutAtLetter(Said, Most)) + "...";
+		}
+
 		bool IsOneOfTheseWords(const std::string& Said, std::initializer_list<const char*> Words, std::initializer_list<FLocText> Ours)
 		{
 			return std::ranges::any_of(Words, [&](const char* Word)
@@ -50,7 +58,7 @@ namespace Strata::Server::Exchange
 			{
 				return false;
 			}
-			throw FError(FLocText::Format(LOCTEXT("NotYesNo", "'{0}' is neither yes nor no"), Said));
+			throw FError(FLocText::Format(LOCTEXT("NotYesNo", "'{0}' is neither yes nor no"), Beginning(Said)));
 		}
 
 		// The choice of a selection field a cell names: by what is kept, or by what is shown, in English or the language of the work.
@@ -63,7 +71,7 @@ namespace Strata::Server::Exchange
 					return Choice;
 				}
 			}
-			throw FError(FLocText::Format(LOCTEXT("NoChoice", "'{0}' is not one of the choices"), Said));
+			throw FError(FLocText::Format(LOCTEXT("NoChoice", "'{0}' is not one of the choices"), Beginning(Said)));
 		}
 
 		FJson JsonOf(const std::string& Said)
@@ -71,7 +79,7 @@ namespace Strata::Server::Exchange
 			FJson Document = ReadOutsideJson(Said);
 			if (Document.is_discarded())
 			{
-				throw FError(FLocText::Format(LOCTEXT("NotJson", "'{0}' is not JSON"), Said.substr(0, 80)));
+				throw FError(FLocText::Format(LOCTEXT("NotJson", "'{0}' is not JSON"), Beginning(Said)));
 			}
 			return Document;
 		}
@@ -100,6 +108,11 @@ namespace Strata::Server::Exchange
 	// or the end (two in between, as in India), so that 2,5 is never taken for 25.
 	double FCellValues::Number(const std::string& Said, bool bPlain) const
 	{
+		constexpr size_t Longest = 1000; // the longest number there is has 309 digits, and a sign of three bytes between each three
+		if (Said.size() > Longest)
+		{ // parting the thousands takes longer by the square of the length (538)
+			throw FError(FLocText::Format(LOCTEXT("NotNumber", "'{0}' is not a number"), Beginning(Said)));
+		}
 		std::string Digits = Said;
 		const char Point = bPlain ? '.' : Decimal.at(0);
 		for (const std::string_view Gap : {"\xC2\xA0", "\xE2\x80\xAF", "'", Point == '.' ? "," : "."}) // the first two: the no-break spaces Excel and Windows write
@@ -123,7 +136,7 @@ namespace Strata::Server::Exchange
 		double Value = 0;
 		if (!bRight || !ReadNumber(Digits, Value).bWholeText || !std::isfinite(Value))
 		{
-			throw FError(FLocText::Format(LOCTEXT("NotNumber", "'{0}' is not a number"), Said));
+			throw FError(FLocText::Format(LOCTEXT("NotNumber", "'{0}' is not a number"), Beginning(Said)));
 		}
 		return Value;
 	}
@@ -156,7 +169,7 @@ namespace Strata::Server::Exchange
 				return FDateValue::Of(Year, Month, Number).ToString();
 			}
 		}
-		throw FError(FLocText::Format(LOCTEXT("NotDate", "'{0}' is not a date"), Said));
+		throw FError(FLocText::Format(LOCTEXT("NotDate", "'{0}' is not a date"), Beginning(Said)));
 	}
 
 	// The same with a time after it, made UTC: "9:30", "9:30 PM", "09:30:00", on the person's clock, or
@@ -186,7 +199,7 @@ namespace Strata::Server::Exchange
 		const int64_t Hour = (((At.Micros / HourMicros) % 24) + 24) % 24;
 		if (!bRight || (bHalf && (Hour < 1 || Hour > 12)))
 		{
-			throw FError(FLocText::Format(LOCTEXT("NotMoment", "'{0}' is not a date and time"), Said));
+			throw FError(FLocText::Format(LOCTEXT("NotMoment", "'{0}' is not a date and time"), Beginning(Said)));
 		}
 		At.Micros += bHalf ? (int64_t{bLate ? 12 : 0} - (Hour == 12 ? 12 : 0)) * HourMicros : 0;
 		At.Micros -= Off.starts_with('-') ? -Shift.Micros : Shift.Micros;
@@ -202,7 +215,7 @@ namespace Strata::Server::Exchange
 		const double Value = Number(Said, bPlain);
 		if (!(std::fabs(Value) <= 9007199254740992.0) || Value > std::floor(Value)) // past 2 to the 53rd a number in a sheet is no longer exact
 		{
-			throw FError(FLocText::Format(LOCTEXT("NotWhole", "'{0}' is not a whole number"), Said));
+			throw FError(FLocText::Format(LOCTEXT("NotWhole", "'{0}' is not a whole number"), Beginning(Said)));
 		}
 		return static_cast<int64_t>(Value);
 	}

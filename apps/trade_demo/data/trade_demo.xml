@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<odoo>
-    <!-- Makes the samples when the app is first set up on a database without orders to vendors (TradeDemo.cpp). -->
-    <function model="stock.warehouse" name="_make_samples"/>
-</odoo>

@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -134,6 +135,19 @@ namespace Strata::Host
 		int64_t Count = 0;
 	};
 	bool WhatUninstallDeletes(const std::string& App, std::vector<FDeletedRecords>& Deleted, std::string& ErrorText);
+	// What earlier versions of an app kept and the version set up now has no field or model for: the values of a field, or, with
+	// `Field` "", the records of a model. It stays until DeleteKept is asked, or the app is uninstalled; a version that has the
+	// field again finds it.
+	struct FKeptData
+	{
+		std::string App, Model, Field, Description;
+		int64_t Count = 0; // of the records, or links, that hold something
+	};
+	bool WhatIsKept(const std::string& App, std::vector<FKeptData>& Kept, std::string& ErrorText);
+	std::set<std::string> AppsThatKeepData();
+	// Deletes for good what this app's earlier versions left of a field, or of a model (`Field` ""). There is no way back but a
+	// backup. Refused for what an installed app has now.
+	bool DeleteKept(const std::string& App, const std::string& Model, const std::string& Field, std::string& ErrorText);
 	// Loads the data files of installed apps again, and runs the migration steps
 	// of any whose stored version is older than the one mounted. Every installed app that
 	// inherits one of them (depends on it, straight or through another app; all of them do on
@@ -181,8 +195,11 @@ namespace Strata::Host
 	// key) if its source is still `Source`, or else `Source`.
 	std::string Translate(const std::string& Lang, const std::string& Namespace, const std::string& Key, const std::string& Source);
 	// A picture a mounted app ships ("sale", "static/icon.svg"), as a data: address a page can show. Empty when
-	// it ships none of that name, or one that is neither .svg nor .png.
+	// it ships none of that name, or one that is neither .svg nor .png. "static/icon.svg,#1d7a5f" is the .svg with that colour
+	// in place of currentColor; what is no colour (IsPictureColor) changes nothing, and a .png has its own.
 	std::string Picture(const std::string& App, const std::string& Name);
+	// Whether a text is a colour a picture can be given: # and six hex digits.
+	bool IsPictureColor(std::string_view Text) noexcept;
 	std::vector<std::string> Languages(); // those the mounted apps have texts for
 	// The texts the models of an installed app show people, for a translator:
 	// field labels and help, selection choices, model descriptions.

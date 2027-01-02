@@ -25,3 +25,6 @@ export function broughtAlong(app, apps) {
 
 // Whether what was typed names the app: its own name, in small or capital letters.
 export const namesApp = (typed, name) => typed.trim().toLowerCase() === name.toLowerCase()
+
+// The name that is typed before what is left of a field, or of a whole model, is deleted.
+export const leftName = (left) => left.field || left.model

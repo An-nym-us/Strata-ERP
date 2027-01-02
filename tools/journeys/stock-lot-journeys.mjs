@@ -1,6 +1,7 @@
 // A lot in a real browser (tools/journeys/journeys.mjs), from its receipt to its customer.
 import { valueInCode } from '../lib.mjs'
 import { actionsOf } from './journeys.mjs'
+import { pressing } from './stock-package-journeys.mjs'
 
 // ---- a lot from its receipt to its customer ----
 //
@@ -71,7 +72,8 @@ export async function followLots({ page, boss, ask, until }) {
   await shows(delivery)
 
   page.at('stock at a date')
-  await page.go(`/a/${actionOf('Reporting / Stock at a Date')}`)
+  await page.go(`/a/${actionOf('Reporting / Stock on Hand')}`)
+  await pressing(page, until)('At a Date', '.cp .btn')
   await page.look('.form-body')
   const show = `[...document.querySelectorAll('.f-header .btn')].find((one) => one.textContent.trim() === 'Show')`
   await until('the button Show', () => page.run(`!!${show} && !${show}.disabled`))

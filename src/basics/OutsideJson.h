@@ -7,7 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -87,7 +91,39 @@ namespace Strata::Core
 		return OfWay + Taken + (MoreOfOne * Longest);
 	}
 
-	// The whole number a value is, when an int64_t holds it. nlohmann's own word for "whole" is also true of numbers from 2^63 on,
-	// and its get() makes negative ones of them.
+	// The whole number a value is, when an int64_t holds it (Strata::WholeNumberIn).
 	std::optional<int64_t> WholeNumberIn(const nlohmann::ordered_json& Value);
+
+	// A list Strata keeps as JSON in a text field, of whole numbers or of texts; of nothing kept an empty one. None when the text is
+	// no such list: a restore, an import or another program can leave any text in the database, and get() throws at it.
+	template <typename T>
+	std::optional<std::vector<T>> KeptList(std::string_view Text)
+	{
+		std::optional<std::vector<T>> Out(std::in_place);
+		if (Text.empty())
+		{
+			return Out;
+		}
+		const nlohmann::ordered_json Read = ReadOutsideJson(Text);
+		const bool bList = Read.is_array() && std::ranges::all_of(Read, [](const nlohmann::ordered_json& One)
+		{
+			if constexpr (std::is_same_v<T, std::string>)
+			{
+				return One.is_string();
+			}
+			else
+			{
+				return WholeNumberIn(One).has_value();
+			}
+		});
+		if (bList)
+		{
+			*Out = Read.get<std::vector<T>>();
+		}
+		else
+		{
+			Out.reset();
+		}
+		return Out;
+	}
 } // namespace Strata::Core

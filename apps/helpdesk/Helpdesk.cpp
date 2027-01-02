@@ -92,7 +92,9 @@ FRecordset FHelpdeskTicket::OnCreate_Implementation(FSuper Super, FVals Vals)
 	const FRecordset Made = Super(Vals);
 	if (!Env().Context("made_of_letter").AsBool())
 	{
-		Cast<FHelpdeskTicket>(Made).TellCustomer("");
+		// A step of its own begins with what follows from the ticket being made: whose it is, and the address the letter goes to.
+		Env().Atomic([&]
+		{ Cast<FHelpdeskTicket>(Made).TellCustomer(""); });
 	}
 	return Made;
 }
@@ -205,7 +207,7 @@ void FHelpdeskTicket::TellCustomer(std::string_view Answers) const
 	const FRecordset Stage = Ticket.Related("stage_id");
 	const FRecordset Template = Ticket.Mapped("stage_id.template_id");
 	const FRecordset Customer = Ticket.Related("partner_id");
-	if (Template.IsEmpty())
+	if (Template.IsEmpty() || Env().Context("tracking_disable").AsBool()) // an import, as in Odoo: a file of old tickets thanks nobody
 	{
 		return;
 	}

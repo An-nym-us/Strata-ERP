@@ -1,7 +1,7 @@
 // Unit tests of what a screen searches for (search.js): what it starts with, what stands as chips, what each press does to the
 // conditions, and that the address says all of it, so that back, forward and a copied address find it again.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import { reactive } from 'vue'
 import { createApp } from './drawing.js'
 import { loadModule, moduleOf } from './component.js'
@@ -17,7 +17,7 @@ setFormats({ tz: 'UTC' })
 
 const { useSearch } = await loadModule(new URL('../src/search/search.js', import.meta.url), {
   'vue-router': moduleOf('export const useRoute = () => globalThis.__route\nexport const useRouter = () => globalThis.__router'),
-  '../server/live.js': moduleOf('export const useLive = () => ({ ask: async () => ({}), begin() {}, follow() {} })'),
+  '../server/live.js': moduleOf('export const useLive = () => ({ ask: async () => ({}), begin() {}, overtake() { globalThis.__overtaken = (globalThis.__overtaken || 0) + 1 }, follow() {} })'),
 })
 
 const fields = {
@@ -37,7 +37,8 @@ const SEARCH = `<search>
 </search>`
 
 // The search of a screen at `query`, and every time it asked for its records. `router.push` changes the address as the browser does.
-function screenAt(query = {}, { context = {}, saved = null, domain = [], kind = 'list' } = {}) {
+// `list`: what its list says of itself.
+function screenAt(query = {}, { context = {}, saved = null, domain = [], kind = 'list', list = '', busy = () => false } = {}) {
   const loads = []
   const route = reactive({ name: 'action', params: { action: '5', trail: [] }, query, fullPath: '/a/5?0' })
   const went = []
@@ -52,13 +53,13 @@ function screenAt(query = {}, { context = {}, saved = null, domain = [], kind = 
   // The window's address is the router's, always.
   Object.defineProperty(globalThis.window.location, 'hash', { configurable: true, get: () => `#${route.fullPath}` })
   state.searches['sale.order'] = saved
-  const screens = { fields, search: parseXml(SEARCH), list: parseXml('<list><field name="name"/><field name="day"/></list>') }
+  const screens = { fields, search: parseXml(SEARCH), list: parseXml(`<list ${list}><field name="name"/><field name="day"/></list>`) }
   const action = { id: 5, res_model: 'sale.order', kinds: ['list', 'graph'], domain, context, names: {} }
   let search = null
   const app = createApp({
     setup() {
       search = useSearch({ action, screens, trail: { action: 5, record: '', links: [], from: null }, kind })
-      search.follow(() => loads.push(search.domain()))
+      search.follow(() => loads.push(search.domain()), { busy })
       return () => null
     },
   })
@@ -158,6 +159,65 @@ test('search: one kept to start with stands in place of what the action starts w
   counted.leave()
 })
 
+test('search: a list groups at first as its view says, and stays without it once that is taken off, also when it is opened again', () => {
+  const list = 'default_group_by="partner_id, day:week, gone"'
+  const by = (screen) => screen.search.groupings.value.map((one) => [one.field, one.by])
+  const first = screenAt({}, { list })
+  assert.deepEqual(by(first), [['partner_id', ''], ['day', 'week']])
+  first.search.toggleFilter('mine')
+  assert.deepEqual([by(first).length, first.route.query.g], [2, undefined], 'the address says nothing of what the list does by itself')
+  first.search.facets.value.find((one) => one.kind === 'group').drop()
+  assert.deepEqual([by(first), first.route.query], [[], { f: 'mine', g: '-' }])
+  first.leave()
+  const { query } = first.route
+  const again = screenAt(query, { list })
+  assert.deepEqual([by(again), wordsOn(again.search).map(([kind]) => kind)], [[], ['filter']])
+  again.search.toggleGroup('field:partner_id')
+  assert.deepEqual(by(again), [['partner_id', '']])
+  again.leave()
+  // The other views of the action know nothing of it, neither that it is there nor that it was taken off.
+  for (const said of [{}, query]) {
+    const chart = screenAt(said, { list, kind: 'graph' })
+    assert.deepEqual([by(chart), chart.search.view.group], [[], ''])
+    chart.leave()
+  }
+  const turned = screenAt({}, { list })
+  turned.search.switchTo('graph')
+  assert.deepEqual(turned.route.query, { v: 'graph' })
+  turned.leave()
+})
+
+test('search: a grouping the person chose is told to the other views, also where the list does the same by itself', () => {
+  const list = 'default_group_by="partner_id"'
+  const came = screenAt({ g: 'by_customer' }, { list }) // from a board that was grouped so, by the search's own entry for that field
+  came.search.switchTo('graph')
+  assert.deepEqual(came.route.query, { v: 'graph', g: 'by_customer' })
+  came.leave()
+  const chose = screenAt({ g: '-' }, { list })
+  chose.search.toggleGroup('by_customer')
+  assert.equal(chose.route.query.g, 'by_customer')
+  chose.leave()
+})
+
+test('search: a grouping the action starts with, or a search kept to start with, stands in place of the list\'s own', () => {
+  const list = 'default_group_by="partner_id"'
+  const by = (options, query = {}) => {
+    const { search, leave } = screenAt(query, { list, ...options })
+    leave()
+    return search.groupings.value.map((one) => one.field)
+  }
+  assert.deepEqual(by({ context: { search_default_by_day: 1 } }), ['day'])
+  assert.deepEqual(by({ context: { search_default_mine: 1 } }), ['partner_id'])
+  assert.deepEqual(by({ context: { search_default_mine: 1 } }, { f: '-' }), ['partner_id'])
+  assert.deepEqual(by({ context: { search_default_mine: 1 } }, { g: '-' }), [])
+  assert.deepEqual(by({ saved: [{ ...KEPT, groups: [] }] }), [], 'a kept search stands whole, and it has none')
+  assert.deepEqual(by({ saved: [KEPT] }, { d: '[["id","in",[1,2]]]', dn: 'Found' }), ['partner_id'])
+  const { search, leave } = screenAt({}, { list, saved: [KEPT] })
+  search.useSaved(KEPT) // pressed again it is gone, and the list is as it is by itself
+  assert.deepEqual(search.groupings.value.map((one) => one.field), ['partner_id'])
+  leave()
+})
+
 test('search: a time is set beside the one before it, and a bar of either opens its own records', () => {
   const { search, went, leave } = screenAt()
   assert.equal(search.compared(), null)
@@ -216,3 +276,143 @@ test('search: an address typed wrong or of a field that is gone searches for not
   assert.deepEqual([search.domain(), search.groupings.value, search.facets.value.filter((one) => one.kind !== 'within')], [[], [], []])
   leave()
 })
+
+// ---- what is only typed (typing.js) ----------------------------------------------------------------------
+
+const { PAUSE } = await import('../src/search/typing.js')
+// Types a text and lets the pause go by, or `after` milliseconds of it.
+async function typeIn(search, text, after = PAUSE) {
+  search.typed.text = text
+  await nextTurn()
+  mock.timers.tick(after)
+}
+const withTimers = (work) => async () => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    await work()
+  } finally {
+    mock.timers.reset()
+  }
+}
+const NAMED = (text) => ['|', ['name', 'ilike', text], ['ref', 'ilike', text]]
+
+test('typing: a pause after the last letter asks what Enter would ask, once, and nothing of it is in the address', withTimers(async () => {
+  const { search, loads, went, leave } = screenAt()
+  await typeIn(search, 'a')
+  assert.deepEqual(loads, [], 'one letter says too little')
+  await typeIn(search, 'ad', PAUSE - 1)
+  assert.deepEqual(loads, [])
+  await typeIn(search, 'ada', PAUSE - 1)
+  assert.deepEqual(loads, [], 'it waits anew after each letter')
+  mock.timers.tick(1)
+  assert.deepEqual(loads, [NAMED('ada')])
+  await typeIn(search, ' ada ') // the same once more
+  assert.equal(loads.length, 1)
+  assert.deepEqual([went, search.facets.value, search.toKeep().domain], [[], [], []])
+  search.keep('replace') // the list, scrolled, notes its place
+  assert.deepEqual(went, [])
+  search.addWord({ f: 'name', v: 'ada' }) // Enter: the same records, by a chip
+  await nextTurn()
+  mock.timers.tick(PAUSE)
+  assert.deepEqual([loads.length, loads[1], search.typed.text, went.length], [2, NAMED('ada'), '', 1])
+  leave()
+}))
+
+test('typing: a digit is enough, a single letter after others brings the list back, and so does an empty field', withTimers(async () => {
+  const { search, loads, leave } = screenAt()
+  await typeIn(search, '5')
+  assert.deepEqual(loads.at(-1), NAMED('5'))
+  await typeIn(search, 'ab')
+  assert.deepEqual(loads.at(-1), NAMED('ab'))
+  await typeIn(search, 'a')
+  assert.deepEqual(loads.at(-1), [])
+  await typeIn(search, 'ab')
+  await typeIn(search, '', 0) // at once
+  assert.deepEqual([loads.length, loads.at(-1)], [5, []])
+  await typeIn(search, '   ')
+  assert.equal(loads.length, 5)
+  leave()
+}))
+
+test('typing: an emptied field brings the list back with its place, its order and its chips', withTimers(async () => {
+  const { search, loads, route, leave } = screenAt({ f: 'mine', o: 'name desc', p: '160', a: '44' })
+  await typeIn(search, 'ada')
+  assert.deepEqual([search.view.offset, search.view.top, search.view.order], [0, 0, 'name desc'])
+  assert.deepEqual(loads.at(-1), [['ref', '=', 'me'], ...NAMED('ada')])
+  Object.assign(search.view, { offset: 30, top: 7 }) // scrolled in what was found
+  search.keep('replace')
+  assert.deepEqual([route.query.p, route.query.a], ['160', '44'])
+  await typeIn(search, 'adam')
+  await typeIn(search, '')
+  assert.deepEqual([search.view.offset, search.view.top, search.view.order, loads.at(-1)], [160, 44, 'name desc', [['ref', '=', 'me']]])
+  Object.assign(search.view, { offset: 240, top: 50 }) // gone on from there, and typed once more
+  await typeIn(search, 'eve')
+  await typeIn(search, '')
+  assert.deepEqual([search.view.offset, search.view.top], [240, 50])
+  leave()
+}))
+
+test('typing: a filter or an order chosen meanwhile stays, and the list then begins at its start', withTimers(async () => {
+  const { search, loads, route, leave } = screenAt({ p: '160', x: '161-200' })
+  await typeIn(search, 'ada')
+  assert.equal(search.view.range, '')
+  search.toggleFilter('mine')
+  assert.deepEqual(loads.at(-1), [['ref', '=', 'me'], ...NAMED('ada')])
+  search.orderBy('name')
+  assert.deepEqual([route.query.o, route.query.f, route.query.p, route.query.x], ['name', 'mine', undefined, undefined])
+  await typeIn(search, '')
+  assert.deepEqual([search.view.offset, search.view.range, search.view.order, loads.at(-1)], [0, '', 'name', [['ref', '=', 'me']]])
+  leave()
+}))
+
+test('typing: places a list shows come back too, and end with another search, filter or order', withTimers(async () => {
+  const { search, leave } = screenAt({ x: '100-500', p: '99' })
+  assert.equal(search.view.range, '100-500')
+  await typeIn(search, 'ada')
+  assert.equal(search.view.range, '')
+  await typeIn(search, '')
+  assert.deepEqual([search.view.range, search.view.offset], ['100-500', 99])
+  const changes = [() => search.toggleFilter('late'), () => search.orderBy('name'), () => search.addWord({ f: 'name', v: 'x' }), () => search.toggleGroup('by_customer')]
+  changes.forEach((change) => {
+    Object.assign(search.view, { range: '100-500', offset: 99 })
+    change()
+    assert.deepEqual([search.view.range, search.view.offset], ['', 0])
+  })
+  leave()
+}))
+
+test('typing: nothing is asked while a row is typed in, and it is once that is done', withTimers(async () => {
+  let isBusy = true
+  const { search, loads, leave } = screenAt({}, { busy: () => isBusy })
+  await typeIn(search, 'ada')
+  mock.timers.tick(PAUSE * 3)
+  assert.deepEqual(loads, [])
+  isBusy = false
+  mock.timers.tick(PAUSE)
+  assert.deepEqual(loads, [NAMED('ada')])
+  leave()
+}))
+
+test('typing: a held pause, another address, another view and a screen that is left ask nothing more', withTimers(async () => {
+  const { search, loads, route, leave } = screenAt({ f: 'mine' })
+  await typeIn(search, 'ada', 0)
+  search.typing.hold()
+  mock.timers.tick(PAUSE)
+  assert.deepEqual(loads, [])
+  await typeIn(search, 'adam')
+  Object.assign(route, { query: { f: 'late', p: '80' }, fullPath: '/a/5?back' })
+  await nextTurn()
+  mock.timers.tick(PAUSE)
+  assert.deepEqual([loads.length, loads.at(-1), search.typed.text, search.view.offset], [2, [['ref', '=', 'late']], '', 80])
+  await typeIn(search, 'eve', 0)
+  leave()
+  mock.timers.tick(PAUSE)
+  assert.equal(loads.length, 2)
+  // A chart is not drawn anew for every letter.
+  const chart = screenAt({}, { kind: 'graph' })
+  globalThis.__overtaken = 0
+  await typeIn(chart.search, 'ada')
+  chart.search.toggleFilter('mine')
+  assert.deepEqual([chart.loads, globalThis.__overtaken], [[[['ref', '=', 'me']]], 0])
+  chart.leave()
+}))

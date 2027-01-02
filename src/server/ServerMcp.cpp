@@ -7,6 +7,7 @@
 #include "access/Access.h"
 #include "access/AgentLimits.h"
 #include "basics/Values.h"
+#include "basics/WithoutThrowing.h"
 #include "login/Agents.h"
 #include "login/Auth.h"
 #include "models/ModelClass.h"
@@ -19,6 +20,7 @@
 #include "server/ServerRequest.h"
 #include "server/ServerRpc.h"
 #include "server/Session.h"
+#include "storage/PostgresConnection.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -268,10 +270,8 @@ namespace Strata::Server
 		}
 
 		// Does what the tool does and writes it down, all in one transaction.
-		FJson RunTool(const Core::Auth::FWho& Who, const FTool& Tool, const FJson& Given, FDeed& Deed)
+		FJson RunTool(FRequest& ClientRequest, const Core::Auth::FWho& Who, const FTool& Tool, const FJson& Given, FDeed& Deed)
 		{
-			RequireTaken(Tool, Given);
-			FRequest ClientRequest(Who);
 			if (Tool.Action != nullptr)
 			{
 				const FJson Asked = ForAction(Tool, Given);
@@ -328,19 +328,23 @@ namespace Strata::Server
 			FRpcError Why{.Code = 0, .Message = ""};
 			const bool bDone = RpcGuard([&]
 			{
+				RequireTaken(*Found, Given);
+				const auto Work = [&](FRequest& ClientRequest)
+				{ Out = RunTool(ClientRequest, Who, *Found, Given, Deed); };
 				DoAgainOnClash([&]
-				{ Out = RunTool(Who, *Found, Given, Deed); });
+				{ WorkInRequest(Who, false, Work); });
 				if (Found->OnlyLooks())
 				{
 					Core::Auth::Agents::NoteLook(*Who.Agent, Deed);
 				}
 			}, Why);
-			if (!bDone)
+			if (!bDone && Why.Message != Core::ConnectionLost) // after which nobody knows whether it was done
 			{
 				Deed.bRefused = true;
-				Core::Auth::Agents::NoteLook(*Who.Agent, Deed);
+				Core::WithoutThrowing("noting what an agent was refused", [&]
+				{ Core::Auth::Agents::NoteLook(*Who.Agent, Deed); });
 			}
-			return {{"content", FJson::array({{{"type", "text"}, {"text", bDone ? Out.dump() : Why.Message}}})}, {"isError", !bDone}};
+			return {{"content", FJson::array({{{"type", "text"}, {"text", bDone ? TextOfDone(Out) : Why.Message}}})}, {"isError", !bDone}};
 		}
 
 		// initialize: the version of the protocol both know, and what the agent should know before it begins.
@@ -414,7 +418,7 @@ namespace Strata::Server
 		FRpcError Why{.Code = 0, .Message = ""};
 		const bool bDone = RpcGuard([&]
 		{ Result = AnswerMethod(Who, TextIn(Message, "method"), Message.value("params", FJson::object())); }, Why);
-		Out = Reply(RpcReply(Message["id"], std::move(Result), bDone ? nullptr : &Why));
+		Out = ReplyOfDone(RpcReply(Message["id"], std::move(Result), bDone ? nullptr : &Why));
 		Share.Answered(Out);
 		return Out;
 	}

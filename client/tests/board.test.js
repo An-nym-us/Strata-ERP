@@ -121,6 +121,7 @@ test('a board takes its parts from the view', () => {
   const bare = boardParts(parseXml('<kanban/>'), FIELDS)
   assert.equal(bare.card.children[0].attrs.name, 'name')
   assert.deepEqual([bare.progress, bare.menu, bare.color, bare.opens], [null, null, '', ''])
+  assert.deepEqual(['', 'can_open="1"', 'can_open="0"', 'can_open="false"'].map((said) => boardParts(parseXml(`<kanban ${said}/>`), FIELDS).canOpen), [true, true, false, false])
 })
 
 test('a board has a column for every group, as it was left', () => {

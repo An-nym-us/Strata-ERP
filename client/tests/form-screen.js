@@ -16,7 +16,7 @@ export const componentFile = new URL('../src/forms/FormView.vue', import.meta.ur
 
 const FormView = await loadComponent(componentFile, {
   'vue-router': moduleOf(`
-    export const RouterLink = {}
+    export const RouterLink = { render: () => null }
     export function useRoute() { return globalThis.__form.route }
     export function useRouter() { return globalThis.__form.router }
     export function onBeforeRouteLeave(guard) { globalThis.__form.leave = guard }
@@ -37,13 +37,14 @@ const FormView = await loadComponent(componentFile, {
       try { return await work() } catch (problem) { globalThis.__form.notices.push(problem.message || String(problem)); return undefined }
     }
     export async function loadAction() {}
-    export function flashSaved() {}
+    export function flashSaved() { globalThis.__form.saved += 1 }
+    export function forgetCurrencies() {}
     export function forgetPictures() {}
     export function notify(text, kind = 'error') { globalThis.__form.notices.push(text); state.message = { kind, text } }
     export function rememberName() {}
     export async function selfMayHaveChanged() {}
     export function showWarning() {}
-    export function sure() { return Promise.resolve(true) }
+    export function sure(question) { globalThis.__form.asked.push(question); return Promise.resolve(globalThis.__form.isSure) }
   `),
   '../shared/texts.js': moduleOf(`
     export function t(source, ...args) {
@@ -54,7 +55,7 @@ const FormView = await loadComponent(componentFile, {
   './overflow.js': moduleOf('export const IN_BAR = 2; export const mainFirst = (nodes) => nodes; export function formOverflow(held) { return [held] }'),
   '../chatter/sign-in.js': moduleOf("export function pageIn() { return '' } export function leaveFor() {}"),
   '../documents/printing.js': moduleOf('export function print() {} export function printing() { return { title: "Print", items: [] } }'),
-  '../shared/actions.js': moduleOf('export function boundTo() { return [] } export function followAction() {} export function linkedAction() {} export function openAction() {} export function runServerAction() {}'),
+  '../shared/actions.js': moduleOf('export function boundTo() { return [] } export async function followAction(next, how) { if (!next) { await how.reload() } } export function linkedAction() {} export function openAction() {} export function runServerAction() {}'),
 })
 
 FormView.render = templateOf(componentFile)
@@ -71,6 +72,9 @@ export async function mountForm(props, server, query = {}) {
   globalThis.__form = {
     model: server.model,
     notices: [],
+    asked: [], // what the person was asked to say yes to, which they do where `isSure`
+    isSure: true,
+    saved: 0, // how often they were told that it was saved
     route: { query, path: '/f' },
     router: { replace: async (to) => pushed.push(to), push: async (to) => pushed.push(to) },
   }

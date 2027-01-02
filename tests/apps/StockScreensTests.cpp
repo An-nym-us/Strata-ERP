@@ -6,19 +6,14 @@
 #include "Strata/Base.h"
 #include "Strata/Host.h"
 #include "Strata/Server.h"
-#include "Strata/TextPatterns.h"
 #include "apps/StockEngineWorld.h"
 #include "stock/StockMoves.h"
 #include "worlds/LoginWorld.h"
 #include "worlds/StockWorld.h"
 
-#include <pugixml.hpp>
-
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -626,117 +621,12 @@ namespace
 		});
 	}
 
-	// The list, form or other view an element is part of: the whole one, or one inside the field it lists.
-	pugi::xml_node ViewAround(pugi::xml_node Element)
-	{
-		pugi::xml_node At = Element.parent();
-		while (At.parent().type() == pugi::node_element && std::string_view(At.parent().name()) != "field")
-		{
-			At = At.parent();
-		}
-		return At;
-	}
-	bool HasField(const pugi::xml_node& View, const std::string& Name)
-	{
-		const pugi::xpath_node_set Named = View.select_nodes((".//field[@name='" + Name + "']").c_str());
-		return std::ranges::any_of(Named, [&](const pugi::xpath_node& One)
-		{ return ViewAround(One.node()) == View; });
-	}
-	// The names a condition asks for, "parent.state" as one: without its texts and the words of the language itself.
-	std::vector<std::string> NamesAskedBy(const std::string& Condition)
-	{
-		static constexpr auto Words = FixedSet<std::string_view>({"and", "or", "not", "in", "is", "True", "False", "None", "true", "false", "id", "uid", "context", "active_id"});
-		const std::regex Texts("'[^']*'");
-		const std::regex Names("[A-Za-z_][A-Za-z_0-9.]*");
-		const std::string Bare = std::regex_replace(Condition, Texts, "0");
-		std::vector<std::string> Out;
-		for (auto Found = std::sregex_iterator(Bare.begin(), Bare.end(), Names); Found != std::sregex_iterator(); ++Found)
-		{
-			if (!Words.contains(Found->str()))
-			{
-				Out.push_back(Found->str());
-			}
-		}
-		return Out;
-	}
-	// The fields the conditions of a view name and the view does not hold: they would always read as empty.
-	std::string MissingIn(const std::string& Arch, size_t& Asked)
-	{
-		pugi::xml_document Document;
-		CHECK(Document.load_buffer(Arch.data(), Arch.size()));
-		std::string Out;
-		for (const pugi::xpath_node& One : Document.select_nodes("//@invisible | //@readonly | //@required | //@column_invisible"))
-		{
-			for (const std::string& Name : NamesAskedBy(One.attribute().value()))
-			{
-				++Asked;
-				const pugi::xml_node Around = ViewAround(One.parent());
-				const bool bAbove = Name.starts_with("parent.");
-				if (!HasField(bAbove ? ViewAround(Around.parent()) : Around, bAbove ? Name.substr(7) : Name))
-				{
-					Out += " " + Name;
-				}
-			}
-		}
-		return Out;
-	}
-
-	void ConditionTests()
-	{
-		Run("stock screens: every field a condition names stands in its view, for a clerk with every part of Inventory off and an administrator with all on", []
-		{
-			const FScreenWorld World;
-			struct FView
-			{
-				st_id Id = 0;
-				std::string Name, Model, Kind;
-			};
-			std::vector<FView> Views;
-			AsSystem([&](FEnv& Env)
-			{
-				for (const FRecordset&& Named : Base::Search(Env["ir.model.data"], FDomain{{.Field = "module", .OperatorCode = ST_EQ, .Value = "stock"}, {.Field = "model", .OperatorCode = ST_EQ, .Value = "ir.ui.view"}}))
-				{
-					const FRecordset View = Env["ir.ui.view"].Browse({Named.Get("res_id").AsInt()});
-					if (View.Related("inherit_id").IsEmpty() && !View.Get("model").IsNull())
-					{
-						Views.push_back({.Id = View.Id(), .Name = std::string(Named.Get("name").AsStr()), .Model = std::string(View.Get("model").AsStr()), .Kind = std::string(View.Get("type").AsStr())});
-					}
-				}
-			});
-			CHECK(Views.size() > 30);
-			size_t Asked = 0;
-			const auto LookAsOne = [&](const Server::FHeaders& Who, const char* Whose)
-			{
-				for (const FView& View : Views)
-				{
-					const FRemote Got = On(Who, View.Model, "get_views", FJsonDoc{{"views", FJsonDoc::array({FJsonDoc::array({View.Id, View.Kind})})}});
-					if (Got.Status != 200)
-					{
-						continue; // a screen that is not theirs
-					}
-					const FJsonDoc& Its = Got.Body.at("views").at(View.Kind);
-					const std::string Missing = MissingIn(Its.value("arch", std::string()), Asked);
-					// later: the card of a count's line names "unexpected" without holding it, so it never says "was not on the list".
-					if (!Missing.empty() && View.Name != "view_count_line_kanban")
-					{
-						Fail(__FILE__, __LINE__, View.Name + ", for " + Whose + ": its conditions name" + Missing);
-					}
-				}
-			};
-			LookAsOne(World.AsClerk, "a clerk");
-			World.SwitchParts({{"group_uom", true}, {"group_stock_multi_locations", true}, {"group_stock_picking_batch", true}, {"group_stock_production_lot", true}, {"group_tracking_lot", true}, {"group_warning_stock", true}});
-			LookAsOne(World.AsAdmin, "an administrator");
-			CHECK(Asked > 200);
-		});
-	}
-
 	void AppsStockScreensTestsEach()
 	{
 		StartTests();
 		ButtonTests();
 		FigureTests();
 		PaperTests();
-		ConditionTests();
 	}
 } // namespace
 

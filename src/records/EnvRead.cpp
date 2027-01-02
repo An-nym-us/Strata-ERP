@@ -35,10 +35,18 @@ namespace Strata::Core
 
 	// A read of one row brings its neighbours along, but not a whole table: this many rows at most.
 	constexpr size_t PrefetchRows = 50000;
+	// A value nobody keeps is worked out for so many records at once, as in Odoo.
+	constexpr size_t ComputedTogether = 1000;
 	// So many linked records come along with the first one that is followed.
 	constexpr size_t LinkedAtOnce = 10000;
 	// And this much text of theirs: a record with a longer one is read when its turn comes.
 	constexpr uint64_t PrefetchText = uint64_t{16} << 20U;
+
+	bool LooksAtOthers(const std::vector<FStoreTerm>& Terms)
+	{
+		return std::ranges::any_of(Terms, [](const FStoreTerm& Term)
+		{ return Term.Link || LooksAtOthers(Term.Parts); }); // untested (always so): whether the rules allow a record is then only asked again more often
+	}
 
 	namespace
 	{
@@ -48,15 +56,25 @@ namespace Strata::Core
 			if (Cache->SeenEpoch != Env->Access.Epoch())
 			{
 				std::ranges::fill(Cache->Seen, uint8_t{0});
+				Cache->bSeenAsked = false;
 				Cache->SeenEpoch = Env->Access.Epoch();
 			}
 		}
 
-		// Whether a condition looks at other records than the one it is asked of.
-		bool LooksAtOthers(const std::vector<FStoreTerm>& Terms)
+		// The rows after these that were not asked about yet: whoever asks a second time, with nothing changed in between, goes
+		// through the lists of many records one by one. Only what storage finds of them is remembered; of the rest nothing is said.
+		std::vector<st_id> UnaskedAfter(const FCache& Cache, const std::vector<uint32_t>& Rows)
 		{
-			return std::ranges::any_of(Terms, [](const FStoreTerm& Term)
-			{ return Term.Link || LooksAtOthers(Term.Parts); }); // untested (always so): whether the rules allow a record is then only asked again more often
+			std::vector<st_id> Beside;
+			const uint32_t Last = Rows.empty() ? 0 : *std::ranges::max_element(Rows);
+			for (uint32_t Row = Last + 1; Row < Cache.Ids.size() && Beside.size() < ComputedTogether; ++Row)
+			{
+				if (Cache.Seen.at(Row) == 0 && Cache.Gone.at(Row) == 0U && Cache.Ids.at(Row) < FirstDraftId)
+				{
+					Beside.push_back(Cache.Ids.at(Row));
+				}
+			}
+			return Beside;
 		}
 
 		// For a user whose reading of the model the record rules narrow: drops the rows they may not
@@ -72,6 +90,7 @@ namespace Strata::Core
 			if (Cache.SeenChanges != Env.ChangeCount() && LooksAtOthers(Terms)) // untested (without "LooksAtOthers(Terms)"): as above
 			{                                                                   // a record such a rule looks at (the order of a line) may be the one that changed
 				std::ranges::fill(Cache.Seen, uint8_t{0});
+				Cache.bSeenAsked = false;
 			}
 			Cache.SeenChanges = Env.ChangeCount(); // untested: as above
 			FStoreTerm Among;
@@ -91,6 +110,10 @@ namespace Strata::Core
 			}
 			if (!Among.Ids.empty())
 			{
+				if (std::exchange(Cache.bSeenAsked, true)) // untested (always so, never so): only the number of questions to storage differs
+				{
+					std::ranges::copy(UnaskedAfter(Cache, Rows), std::back_inserter(Among.Ids));
+				}
 				Terms.push_back(std::move(Among));
 				// speed: a query of its own before the read that follows it. The rules could go into
 				// that read (SearchRead) so that a load under rules is one query, not two.
@@ -136,7 +159,9 @@ namespace Strata::Core
 		}
 		for (uint32_t Index = 0; Index < Records.n; ++Index)
 		{
-			Cache->Unasked.at(Detail::RowsOf(Records).at(Index)) = 1;
+			const uint32_t Row = Detail::RowsOf(Records).at(Index);
+			RequirePointed(Cache).Unasked.at(Row) = 1;
+			RequirePointed(Cache).AskForEachValue(Row);
 		}
 	}
 
@@ -651,7 +676,7 @@ namespace Strata::Core
 				{
 					if (!Data.at(Index).empty())
 					{
-						Cache->NoteStamp(Rows.at(Index), Data.at(Index).back());
+						Cache->NoteStamp(Rows.at(Index), Data.at(Index).back(), Env->Transaction.LatestSavepoint());
 						Data.at(Index).pop_back(); // untested: a value after the last column asked for is never looked at
 					}
 				}
@@ -738,13 +763,19 @@ namespace Strata::Core
 					std::vector<uint32_t> Asked = Kept;
 					KeepReadable(Env, Cache, Asked);
 				}
+				uint8_t Left = 0;
 				for (const uint32_t Row : Kept)
 				{
 					const bool bTheirs = !bRuled || Cache->Seen.at(Row) == 1;
+					if (bTheirs && (Cache->Gone.at(Row) != 0U || Cache->Unasked.at(Row) != 0U))
+					{ // theirs as far as the rules go, but it is gone, or they wrote it unseen: CellGet() says so at every read (596)
+						Left = 1;
+						continue;
+					}
 					uint8_t& State = Cache->States.at(Slot).at(Row);
 					State = bTheirs ? StateItself(State) : uint8_t{0};
 				}
-				Cache->HoldsKept.at(Slot) = 0;
+				Cache->HoldsKept.at(Slot) = Left;
 				return true;
 			}
 			catch (const std::exception& Exception)
@@ -779,35 +810,33 @@ namespace Strata::Core
 		}
 	}
 
+	bool IsReadableBy(FEnv* Env, FCache* Cache, uint32_t Row)
+	{
+		if (!IsOperationAllowed(Env, Cache->ModelClass, ST_PERM_READ))
+		{
+			return false;
+		}
+		if (!HasRecordRules(Env, Cache->ModelClass, ST_PERM_READ))
+		{
+			return true;
+		}
+		Flush(Env);
+		SyncSeen(Env, Cache);
+		// untested (always so): only faster: what was answered already is not asked again, nor its neighbours looked through
+		if (Cache->Seen.at(Row) == 0 || Cache->SeenChanges != RequirePointed(Env).ChangeCount())
+		{
+			std::vector<uint32_t> Rows{Row};
+			for (uint32_t Next = Row + 1; Next < Cache->Ids.size() && Rows.size() < PrefetchRows; ++Next)
+			{
+				Rows.push_back(Next); // untested: only fewer questions to storage; each row is asked about when its turn comes
+			}
+			KeepReadable(Env, Cache, Rows);
+		}
+		return Cache->Seen.at(Row) == 1;
+	}
+
 	namespace
 	{
-		// Whether a checked user may read a row, with no refusal left pending when they may not. Asked of storage for every row
-		// of the cache from this one on that was not asked about yet, as a load brings its neighbours along.
-		bool IsReadableBy(FEnv* Env, FCache* Cache, uint32_t Row)
-		{
-			if (!IsOperationAllowed(Env, Cache->ModelClass, ST_PERM_READ))
-			{
-				return false;
-			}
-			if (!HasRecordRules(Env, Cache->ModelClass, ST_PERM_READ))
-			{
-				return true;
-			}
-			Flush(Env);
-			SyncSeen(Env, Cache);
-			// untested (always so): only faster: what was answered already is not asked again, nor its neighbours looked through
-			if (Cache->Seen.at(Row) == 0 || Cache->SeenChanges != RequirePointed(Env).ChangeCount())
-			{
-				std::vector<uint32_t> Rows{Row};
-				for (uint32_t Next = Row + 1; Next < Cache->Ids.size() && Rows.size() < PrefetchRows; ++Next)
-				{
-					Rows.push_back(Next); // untested: only fewer questions to storage; each row is asked about when its turn comes
-				}
-				KeepReadable(Env, Cache, Rows);
-			}
-			return Cache->Seen.at(Row) == 1;
-		}
-
 		// Puts what a link or a list of this record leads to in the cache of `Linked`, and with it what those read along with it
 		// lead to, so that one question to storage answers for all of them, as in Odoo.
 		// review: only their numbers are put there; whether the user may read them is asked when they are read
@@ -1024,7 +1053,7 @@ namespace Strata::Core
 				{
 					BringLinked(Holder, Row, Field, LinkedCache);
 				}
-				return ReadListed(Env, Field, All); // speed: where rules may hide some, each list is a question of its own
+				return ReadListed(Env, Field, All);
 			}
 			return st_rs{.cache = &LinkedCache.Abi, .rows = nullptr, .n = 0, .reserved = 0};
 		}
@@ -1076,6 +1105,58 @@ namespace Strata::Core
 
 	namespace
 	{
+		// The record of the row and those after it in memory that have no value of the field either and that the user may read, as
+		// many as Odoo works out together: whoever reads the field of one record goes on, mostly, to read it of the next.
+		std::vector<st_id> WithThoseAfter(FEnv* Env, FCache* Cache, uint32_t Row, uint32_t Slot)
+		{
+			std::vector<uint32_t> Rows;
+			for (uint32_t Next = Row + 1; !RequirePointed(Env).bDraft && Next < Cache->Ids.size() && Rows.size() + 1 < ComputedTogether; ++Next)
+			{
+				if (Cache->States.at(Slot).at(Next) == 0 && Cache->Gone.at(Next) == 0U)
+				{
+					Rows.push_back(Next);
+				}
+			}
+			if (!Rows.empty() && !RequirePointed(Env).bAsSystem && HasRecordRules(Env, Cache->ModelClass, ST_PERM_READ))
+			{
+				KeepReadable(Env, Cache, Rows);
+			}
+			std::vector<st_id> Ids{Cache->Ids.at(Row)};
+			for (const uint32_t Next : Rows)
+			{
+				Ids.push_back(Cache->Ids.at(Next));
+			}
+			return Ids;
+		}
+
+		// Works out a value nobody keeps for a record, and for those after it along with it. Where it is refused for one of
+		// those, it is worked out for this record alone: what is wrong with another is not this one's fault. The same where
+		// working out another made this one's be forgotten: by asking storage, which first sends what waits, or in another company.
+		void WorkOutUnstored(FEnv* Env, FCache* Cache, uint32_t Row, uint32_t Slot)
+		{
+			const std::vector<st_id> Together = Cache->OneByOne.contains(Slot) ? std::vector<st_id>{Cache->Ids.at(Row)} : WithThoseAfter(Env, Cache, Row, Slot);
+			if (Together.size() > 1)
+			{
+				try
+				{
+					Recompute(Env, Cache->ModelClass, Slot, Together);
+					if (Cache->States.at(Slot).at(Row) != 0)
+					{
+						return;
+					}
+					Cache->OneByOne.insert(Slot); // untested: only saves working all of them out again for each
+				}
+				catch (const std::exception& Exception)
+				{
+					if (Detail::IsFault(&Exception) || IsClash(Exception.what())) // a bug, or a request that is to be done again as a whole
+					{
+						throw;
+					}
+				}
+			}
+			Recompute(Env, Cache->ModelClass, Slot, {Together.front()});
+		}
+
 		bool ComputeCell(FEnv* Env, FCache* Cache, uint32_t Row, uint32_t Slot)
 		{
 			const FField& Field = Cache->ModelClass->Fields.at(Slot);
@@ -1083,7 +1164,7 @@ namespace Strata::Core
 			{
 				if (!Field.Stored())
 				{
-					Recompute(Env, Cache->ModelClass, Slot, {Cache->Ids.at(Row)});
+					WorkOutUnstored(Env, Cache, Row, Slot);
 					return true;
 				}
 				if (RequirePointed(Env).Outdated.Has(Cache->ModelClass->Abi.index, Slot, Cache->Ids.at(Row)))

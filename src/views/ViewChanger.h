@@ -4,6 +4,7 @@
 #include "views/ElementSearch.h"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,11 @@ namespace Strata::Core
 		// Makes one change: finds the element it names and does there what its position says. In a replace, an
 		// element whose text is "$0" holds a copy of the element replaced.
 		void ApplySpec(const pugi::xml_node& Spec, EChangedBy By);
+		// From now on an element this says is kept from whoever asks is as if it were not there.
+		void HideFrom(std::function<bool(const pugi::xml_node&)> InIsKept) noexcept
+		{
+			IsKept = std::move(InIsKept);
+		}
 		// Counts a copy of an element kept while changes are tried, as part of what they cost.
 		void CountCopy(const pugi::xml_node& Node)
 		{
@@ -60,8 +66,10 @@ namespace Strata::Core
 		};
 
 		pugi::xml_document& Document;
-		FViewWork Work{}; // what all the changes cost so far
+		FViewWork Work{};                                    // what all the changes cost so far
+		std::function<bool(const pugi::xml_node&)> IsKept{}; // HideFrom
 
+		pugi::xml_node Find(const pugi::xml_node& Spec, const FXmlShape& Shape);
 		void CopyReplaced(const pugi::xml_node& Target, const pugi::xml_node& Spec);
 		void KeepRolesOf(const std::vector<pugi::xml_node>& Was, const pugi::xml_node& Moved);
 		void ChangeAttributes(const pugi::xml_node& Target, const pugi::xml_node& Spec, EChangedBy By);

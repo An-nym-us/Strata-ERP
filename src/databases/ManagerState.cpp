@@ -30,6 +30,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -110,6 +111,24 @@ namespace Strata::Databases
 				return Core::OpenFolderStore(Core::Utf8Of(Folder));
 			}
 			return Server::OpenBucketStore(std::make_shared<const Server::FBucket>(Options.Bucket), NameInBucket, {}, nullptr);
+		}
+
+		// The files kept in the folder that nothing was written to since `Before`.
+		std::vector<std::string> UntouchedSince(const std::filesystem::path& Folder, std::filesystem::file_time_type Before)
+		{
+			std::vector<std::string> Out;
+			std::error_code Problem; // one that goes meanwhile ends the look: the next goes on
+			for (std::filesystem::recursive_directory_iterator Below(Core::OfAnyLength(Folder), Problem), End; !Problem && Below != End; Below.increment(Problem))
+			{
+				std::error_code Gone;
+				const std::filesystem::file_time_type Last = Below->last_write_time(Gone);
+				const std::string Name = Core::Utf8Of(Below->path().filename());
+				if (!Gone && Last < Before && Core::IsFileKey(Name) && Below->is_regular_file(Gone))
+				{
+					Out.push_back(Name);
+				}
+			}
+			return Out;
 		}
 	} // namespace
 
@@ -619,6 +638,22 @@ namespace Strata::Databases
 			(void)Connection->RunPrepared(FSql("WITH Upload AS (DELETE FROM strata_manager.upload WHERE file = $2 AND until < ") + FSql(TimeNowSql) +
 			                                  FSql(") DELETE FROM strata_manager.backup WHERE file = $2 AND until < ") + FSql(TimeNowSql),
 			                              Params, "letting go of what nobody came back for");
+		}
+		if (!Impl->Options.Bucket.Address.empty()) // untested (never so): there is then no such folder, and nothing is found in it
+		{
+			return;
+		}
+		// A server that shares PostgreSQL's user and has another data_dir ends what this one kept, and finds no file of it (453).
+		// review: nothing is kept for longer than a day but by a download that goes on: a week without a row is nobody's
+		const auto Before = std::filesystem::file_time_type::clock::now() + std::chrono::minutes(Impl->MinutesAhead) - std::chrono::hours(24 * 7);
+		for (const std::string& File : UntouchedSince(PassingFolder(Impl->Options) / "kept", Before))
+		{
+			FParams Params;
+			Params.Push(File);
+			if (PQntuples(Connection->RunPrepared("SELECT 1 FROM strata_manager.upload WHERE file = $1 UNION ALL SELECT 1 FROM strata_manager.backup WHERE file = $1", Params, "asking whether a file is still kept").get()) == 0)
+			{
+				Files()->Remove(File);
+			}
 		}
 	}
 

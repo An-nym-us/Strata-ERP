@@ -285,6 +285,7 @@ namespace Strata
 			return;
 		}
 		const bool bSettings = Env().HasGroup("base.group_system");
+		const bool bManages = bSettings || Env().HasGroup("base.group_erp_manager"); // may see who has which role anyway
 		const std::vector<st_id> Mine = Env().User().Related("company_ids").Ids();
 		Core::FEnv& Owning = RequirePointed(Core::Owner(Env().Raw()));
 		for (const FRecordset&& One : Sudo())
@@ -295,10 +296,19 @@ namespace Strata
 			{
 				throw FAccessError(FLocText("Base", "FilterCompany", "A filter is shared only with a company you work in."));
 			}
-			std::string Refused;
-			for (const FRecordset&& Person : One.Related("user_ids"))
+			const FRecordset Chosen = One.Related("user_ids");
+			if (!Chosen.IsEmpty() && !MayReceive(Owning, Env().Uid(), Filter))
 			{
-				if (!(bSettings || HasAny(Person.Related("company_ids").Ids(), Mine)) || !MayReceive(Owning, Person.Id(), Filter))
+				throw FError(FLocText("Base", "FilterNotYours", "Only a filter you may use yourself is shared with others: this one looks at something that is not there, or not for you."));
+			}
+			std::string Refused;
+			for (const FRecordset&& Person : Chosen)
+			{
+				if (!bSettings && !HasAny(Person.Related("company_ids").Ids(), Mine))
+				{
+					throw FAccessError(FLocText("Base", "FilterPeople", "A filter is shared only with people of your companies."));
+				}
+				if (bManages && !MayReceive(Owning, Person.Id(), Filter))
 				{
 					Refused += (Refused.empty() ? "" : ", ") + std::string(Person.Get("name").AsStr());
 				}

@@ -99,9 +99,34 @@ msgctxt "Sale,SentShort"
 msgid "Less was sent than ordered: the rest is not sent any more"
 msgstr ""
 
+#: SaleDiscount.cpp
+msgctxt "Sale,Discount"
+msgid "Discount"
+msgstr ""
+
+#: SaleDiscount.cpp
+msgctxt "Sale,DiscountOf"
+msgid "Discount {0}%"
+msgstr ""
+
+#: SaleDiscount.h
+msgctxt "Sale,RuleOwnDiscount"
+msgid "The discounts the user is giving"
+msgstr ""
+
 #: SaleLines.cpp
 msgctxt "Sale,GoodsNotSeen"
 msgid "The product or unit of this line does not exist, or you may not read it."
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,RouteNotSeen"
+msgid "A route of this line does not exist, or you may not read it."
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,RouteOfOthers"
+msgid "{0} is a route of another company than the order's."
 msgstr ""
 
 #: SaleLines.cpp
@@ -120,8 +145,18 @@ msgid "{0} is not sold in {1}: choose a unit that converts to {2}."
 msgstr ""
 
 #: SaleLines.cpp
+msgctxt "Sale,DeliveredIsCounted"
+msgid "What was delivered of goods is counted from their transfers. It is typed for services alone."
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,OtherOrder"
+msgid "{0} was ordered already: it stays in its order. Set its quantity to 0 and add a line to the other."
+msgstr ""
+
+#: SaleLines.cpp
 msgctxt "Sale,OtherGoods"
-msgid "{0} was ordered already: its product and unit stay. Set its quantity to 0 and add a line for the other."
+msgid "{0} is under way or was delivered: its product and unit stay. Set its quantity to 0 and add a line for the other."
 msgstr ""
 
 #: SaleLines.cpp
@@ -166,7 +201,7 @@ msgstr ""
 
 #: SaleOrder.cpp
 msgctxt "Sale,OtherCustomer"
-msgid "Order {0} is no draft any more: its customer stays. Where its goods go is changed with the delivery address."
+msgid "Order {0} is no quotation any more: its customer stays. Where its goods go is changed with the delivery address."
 msgstr ""
 
 #: SaleOrder.cpp
@@ -175,8 +210,43 @@ msgid "The goods of order {0} are under way already: its warehouse and company s
 msgstr ""
 
 #: SaleOrder.cpp
+msgctxt "Sale,DraftOfOpen"
+msgid "Only a cancelled order, or a quotation that was sent, is set back to a draft."
+msgstr ""
+
+#: SaleOrder.cpp
 msgctxt "Sale,ConfirmCancelled"
 msgid "Order {0} is cancelled: set it back to a draft before it is confirmed."
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,SentOfOther"
+msgid "Only a quotation that was not sent yet is marked as sent."
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,OnlyManagerLocks"
+msgid "Only a Sales administrator locks and unlocks orders."
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,OtherPricelist"
+msgid "Order {0} is no quotation any more: its pricelist stays."
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,OrderLocked"
+msgid "Order {0} is locked: a Sales administrator unlocks it before it is changed or cancelled."
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,PromisedTooSoonTitle"
+msgid "The delivery date is too soon"
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,PromisedTooSoon"
+msgid "The delivery date is before the day the products can be there. You may not be able to keep it."
 msgstr ""
 
 #: SaleOrder.cpp
@@ -190,8 +260,108 @@ msgid "Goods of order {0} are under way or were delivered: it can be cancelled, 
 msgstr ""
 
 #: SaleOrder.cpp
-msgctxt "Sale,DraftOfOpen"
-msgid "Only a cancelled order is set back to a draft."
+msgctxt "Sale,ConfirmedAlready"
+msgid "Order {0} is confirmed already."
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,LockOfOther"
+msgid "Only a confirmed order is locked."
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,TooManyLists"
+msgid "This pricelist is worked out from too many others, one from the next."
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,BaseOfOtherCompany"
+msgid "{0} is worked out from {1}, which is another company's: only a pricelist of the same company or of every one can be a base."
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,DefaultList"
+msgid "Default"
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,PriceFixed"
+msgid "{0} {1}"
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,SalesPrice"
+msgid "Sales Price"
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,PriceOff"
+msgid "{0} % off {1}"
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,PriceOn"
+msgid "{0} % on top of {1}"
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,PriceFee"
+msgid "{0}, extra fee {1}"
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,RuleForWhat"
+msgid "Say which product or product category the price rule is for."
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,RuleEndsFirst"
+msgid "A price rule ends after it starts."
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,RuleMargins"
+msgid "The least margin of a price rule is not more than its greatest."
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,RuleWithoutBase"
+msgid "Say which other pricelist the price rule is based on."
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,RuleInCircle"
+msgid "{0} would be worked out from itself."
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,PricelistNotSeen"
+msgid "The pricelist does not exist, or you may not read it."
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,PricelistElsewhere"
+msgid "A customer's pricelist is kept for the company you work in now: choose one of that company."
+msgstr ""
+
+#: SalePrices.cpp
+msgctxt "Sale,PricelistOfHolder"
+msgid "{0} buys by the pricelist of {1}: change it there."
+msgstr ""
+
+#: SalePrices.h
+msgctxt "Sale,RulePricelistCompany"
+msgid "Pricelists of the companies the user works in, and those of every company"
+msgstr ""
+
+#: SalePrices.h
+msgctxt "Sale,RulePriceRuleCompany"
+msgid "Price rules of the companies the user works in, and those of every company"
+msgstr ""
+
+#: SalePrices.h
+msgctxt "Sale,RuleCustomerPricelist"
+msgid "Pricelists of customers in the companies the user works in"
 msgstr ""
 
 #: model res.partner
@@ -261,7 +431,17 @@ msgstr ""
 
 #: model res.partner
 msgctxt "res.partner,field.order_ids"
-msgid "Order Ids"
+msgid "Sales Orders"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,field.property_product_pricelist"
+msgid "Pricelist"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,help.property_product_pricelist"
+msgid "What their orders are priced by. Empty: by the first for their country."
 msgstr ""
 
 #: model res.partner
@@ -285,6 +465,56 @@ msgid "A quotation says when its customer owes more than their credit limit with
 msgstr ""
 
 #: model res.config.settings
+msgctxt "res.config.settings,field.group_auto_done_setting"
+msgid "Lock Confirmed Sales"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.group_auto_done_setting"
+msgid "An order is locked as soon as it is confirmed: nothing of it changes until a Sales administrator unlocks it."
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,field.group_discount_per_so_line"
+msgid "Discounts"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.group_discount_per_so_line"
+msgid "Order lines can have a discount, in percent, and an order one for all of its lines or an amount taken off."
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,field.group_product_pricelist"
+msgid "Pricelists"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.group_product_pricelist"
+msgid "Prices by customer, country, quantity or period, also in another currency."
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,field.security_lead"
+msgid "Security Lead Time for Sales"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.security_lead"
+msgid "Deliveries are planned so many days before the day the customer expects them."
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,field.quotation_validity_days"
+msgid "Default Quotation Validity"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.quotation_validity_days"
+msgid "How many days a new quotation can be accepted, and 0 for no end."
+msgstr ""
+
+#: model res.config.settings
 msgctxt "res.config.settings,field.default_credit"
 msgid "Default Credit Limit"
 msgstr ""
@@ -292,6 +522,11 @@ msgstr ""
 #: model res.config.settings
 msgctxt "res.config.settings,help.default_credit"
 msgid "The limit of every customer who has none of their own. 0: any amount."
+msgstr ""
+
+#: model stock.route
+msgctxt "stock.route,field.sale_selectable"
+msgid "Selectable on Sales Order Line"
 msgstr ""
 
 #: model stock.move
@@ -314,14 +549,389 @@ msgctxt "stock.picking,field.sale_id"
 msgid "Sales Order"
 msgstr ""
 
-#: model sale.order.line
-msgctxt "sale.order.line,model"
-msgid "Sales order line"
+#: model sale.order.discount
+msgctxt "sale.order.discount,model"
+msgid "Discount"
+msgstr ""
+
+#: model sale.order.discount
+msgctxt "sale.order.discount,rule.discount_percentage_fits"
+msgid "A discount is between 0 and 100 percent."
+msgstr ""
+
+#: model sale.order.discount
+msgctxt "sale.order.discount,rule.discount_amount_not_negative"
+msgid "What is taken off cannot be less than nothing."
+msgstr ""
+
+#: model sale.order.discount
+msgctxt "sale.order.discount,field.sale_order_id"
+msgid "Order"
+msgstr ""
+
+#: model sale.order.discount
+msgctxt "sale.order.discount,field.discount_type"
+msgid "Discount Type"
+msgstr ""
+
+#: model sale.order.discount
+msgctxt "sale.order.discount,selection.discount_type.sol_discount"
+msgid "On All Order Lines"
+msgstr ""
+
+#: model sale.order.discount
+msgctxt "sale.order.discount,selection.discount_type.so_discount"
+msgid "Global Discount"
+msgstr ""
+
+#: model sale.order.discount
+msgctxt "sale.order.discount,selection.discount_type.amount"
+msgid "Fixed Amount"
+msgstr ""
+
+#: model sale.order.discount
+msgctxt "sale.order.discount,field.discount_percentage"
+msgid "Discount (%)"
+msgstr ""
+
+#: model sale.order.discount
+msgctxt "sale.order.discount,field.discount_amount"
+msgid "Amount"
+msgstr ""
+
+#: model sale.order.discount
+msgctxt "sale.order.discount,help.discount_amount"
+msgid "What is taken off the order, in its currency."
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,model"
+msgid "Pricelist"
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,field.name"
+msgid "Pricelist Name"
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,field.active"
+msgid "Active"
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,help.active"
+msgid "Untick it to keep the pricelist without using it."
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,field.sequence"
+msgid "Sequence"
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,field.currency_id"
+msgid "Currency"
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,help.currency_id"
+msgid "Orders by this pricelist are in this currency."
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,help.company_id"
+msgid "Empty: every company sells by it."
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,field.country_ids"
+msgid "Countries"
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,help.country_ids"
+msgid "Customers of these countries buy by it unless they have another pricelist. Empty: customers of any country no other pricelist is for."
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,field.item_ids"
+msgid "Price Rules"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,model"
+msgid "Pricelist rule"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,rule.price_discount_fits"
+msgid "A discount is between 0 and 100 percent."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,rule.price_markup_fits"
+msgid "A surcharge is not less than nothing: choose a discount instead."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,rule.fixed_price_fits"
+msgid "A price is not less than nothing."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,rule.price_round_fits"
+msgid "A price is rounded to a multiple of something more than nothing."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,rule.min_quantity_fits"
+msgid "A quantity a price begins at is not less than nothing."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.pricelist_id"
+msgid "Pricelist"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.currency_id"
+msgid "Currency"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.applied_on"
+msgid "Apply On"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,selection.applied_on.0_product_variant"
+msgid "Product"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,selection.applied_on.2_product_category"
+msgid "Product Category"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,selection.applied_on.3_global"
+msgid "All Products"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.product_id"
+msgid "Product"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.categ_id"
+msgid "Product Category"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,help.categ_id"
+msgid "Products of this category and of those below it."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.min_quantity"
+msgid "Min. Quantity"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,help.min_quantity"
+msgid "From so many on, in the product's own unit."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.date_start"
+msgid "Start Date"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.date_end"
+msgid "End Date"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.compute_price"
+msgid "Price Type"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,help.compute_price"
+msgid "A discount alone is shown to the customer beside the full price where Discounts are switched on."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,selection.compute_price.fixed"
+msgid "Fixed Price"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,selection.compute_price.discount"
+msgid "Discount"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,selection.compute_price.markup"
+msgid "Surcharge"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.fixed_price"
+msgid "Fixed Price"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,help.fixed_price"
+msgid "What one costs, in the product's own unit."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.price_discount"
+msgid "Discount (%)"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.price_markup"
+msgid "Surcharge (%)"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.base"
+msgid "Based On"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,selection.base.list_price"
+msgid "Sales Price"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,selection.base.pricelist"
+msgid "Other Pricelist"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.base_pricelist_id"
+msgid "Other Pricelist"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.price_round"
+msgid "Round To"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,help.price_round"
+msgid "The price is made a multiple of it, before the extra fee. For prices that end in 9.99, round to 10 and set the extra fee to -0.01."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.price_surcharge"
+msgid "Extra Fee"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,help.price_surcharge"
+msgid "Added to the price, or taken off it when it is less than nothing."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.price_min_margin"
+msgid "Min. Margin"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,help.price_min_margin"
+msgid "At least so much more than what it is based on. 0: no matter."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.price_max_margin"
+msgid "Max. Margin"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,help.price_max_margin"
+msgid "At most so much more than what it is based on. 0: no matter."
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,field.price"
+msgid "Price"
+msgstr ""
+
+#: model sale.customer.pricelist
+msgctxt "sale.customer.pricelist,model"
+msgid "Pricelist of a customer in a company"
+msgstr ""
+
+#: model sale.customer.pricelist
+msgctxt "sale.customer.pricelist,rule.customer_company_uniq"
+msgid "A customer has one pricelist in each company."
+msgstr ""
+
+#: model sale.customer.pricelist
+msgctxt "sale.customer.pricelist,field.partner_id"
+msgid "Customer"
+msgstr ""
+
+#: model sale.customer.pricelist
+msgctxt "sale.customer.pricelist,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model sale.customer.pricelist
+msgctxt "sale.customer.pricelist,field.pricelist_id"
+msgid "Pricelist"
+msgstr ""
+
+#: model sale.customer.credit
+msgctxt "sale.customer.credit,model"
+msgid "Credit limit of a customer in a company"
+msgstr ""
+
+#: model sale.customer.credit
+msgctxt "sale.customer.credit,rule.customer_company_uniq"
+msgid "A customer has one credit limit in each company."
+msgstr ""
+
+#: model sale.customer.credit
+msgctxt "sale.customer.credit,field.partner_id"
+msgid "Customer"
+msgstr ""
+
+#: model sale.customer.credit
+msgctxt "sale.customer.credit,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model sale.customer.credit
+msgctxt "sale.customer.credit,field.has_limit"
+msgid "Partner Limit"
+msgstr ""
+
+#: model sale.customer.credit
+msgctxt "sale.customer.credit,field.credit_limit"
+msgid "Credit Limit"
 msgstr ""
 
 #: model sale.order.line
-msgctxt "sale.order.line,rule.product_uom_qty_not_negative"
-msgid "An order line cannot ask for less than nothing."
+msgctxt "sale.order.line,model"
+msgid "Sales order line"
 msgstr ""
 
 #: model sale.order.line
@@ -370,8 +980,23 @@ msgid "Proposed Price"
 msgstr ""
 
 #: model sale.order.line
+msgctxt "sale.order.line,field.discount"
+msgid "Discount (%)"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,help.discount"
+msgid "How much of the price the customer does not pay."
+msgstr ""
+
+#: model sale.order.line
 msgctxt "sale.order.line,field.price_subtotal"
 msgid "Subtotal"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.currency_id"
+msgid "Currency"
 msgstr ""
 
 #: model sale.order.line
@@ -382,6 +1007,16 @@ msgstr ""
 #: model sale.order.line
 msgctxt "sale.order.line,help.customer_lead"
 msgid "The days between the confirmation of the order and its delivery. The product says how many to begin with."
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.route_ids"
+msgid "Routes"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,help.route_ids"
+msgid "How the goods of this line are brought, before what the product and the warehouse say."
 msgstr ""
 
 #: model sale.order.line
@@ -396,7 +1031,27 @@ msgstr ""
 
 #: model sale.order.line
 msgctxt "sale.order.line,help.qty_delivered"
-msgid "What reached the customer, less what came back, in the line's unit."
+msgid "What reached the customer, less what came back, in the line's unit. Of a service, what somebody typed."
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.qty_delivered_method"
+msgid "How Delivered Is Known"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,selection.qty_delivered_method.manual"
+msgid "Typed"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,selection.qty_delivered_method.stock_move"
+msgid "Stock Moves"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.product_updatable"
+msgid "Can Become Another Product"
 msgstr ""
 
 #: model sale.order.line
@@ -416,37 +1071,7 @@ msgstr ""
 
 #: model sale.order.line
 msgctxt "sale.order.line,help.virtual_available_at_date"
-msgid "On hand in the order's warehouse, with what comes in and without what goes out, in the line's unit."
-msgstr ""
-
-#: model sale.customer.credit
-msgctxt "sale.customer.credit,model"
-msgid "Credit limit of a customer in a company"
-msgstr ""
-
-#: model sale.customer.credit
-msgctxt "sale.customer.credit,rule.customer_company_uniq"
-msgid "A customer has one credit limit in each company."
-msgstr ""
-
-#: model sale.customer.credit
-msgctxt "sale.customer.credit,field.partner_id"
-msgid "Customer"
-msgstr ""
-
-#: model sale.customer.credit
-msgctxt "sale.customer.credit,field.company_id"
-msgid "Company"
-msgstr ""
-
-#: model sale.customer.credit
-msgctxt "sale.customer.credit,field.has_limit"
-msgid "Partner Limit"
-msgstr ""
-
-#: model sale.customer.credit
-msgctxt "sale.customer.credit,field.credit_limit"
-msgid "Credit Limit"
+msgid "What there will be in the order's warehouse when the goods are to leave, less what the lines before this one take, in the line's unit."
 msgstr ""
 
 #: model sale.order
@@ -485,6 +1110,11 @@ msgid "Until when the customer can accept it."
 msgstr ""
 
 #: model sale.order
+msgctxt "sale.order,field.is_expired"
+msgid "Expired"
+msgstr ""
+
+#: model sale.order
 msgctxt "sale.order,field.note"
 msgid "Terms and conditions"
 msgstr ""
@@ -501,12 +1131,17 @@ msgstr ""
 
 #: model sale.order
 msgctxt "sale.order,selection.state.draft"
-msgid "Draft"
+msgid "Quotation"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,selection.state.sent"
+msgid "Quotation Sent"
 msgstr ""
 
 #: model sale.order
 msgctxt "sale.order,selection.state.sale"
-msgid "Confirmed"
+msgid "Sales Order"
 msgstr ""
 
 #: model sale.order
@@ -515,13 +1150,53 @@ msgid "Cancelled"
 msgstr ""
 
 #: model sale.order
+msgctxt "sale.order,field.locked"
+msgid "Locked"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,help.locked"
+msgid "Nothing of a locked order changes until a Sales administrator unlocks it."
+msgstr ""
+
+#: model sale.order
 msgctxt "sale.order,field.line_ids"
-msgid "Line Ids"
+msgid "Order Lines"
 msgstr ""
 
 #: model sale.order
 msgctxt "sale.order,field.total_amount"
 msgid "Total Amount"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.pricelist_id"
+msgid "Pricelist"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,help.pricelist_id"
+msgid "Choosing another one prices the products of the order anew when it is saved."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.currency_id"
+msgid "Currency"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.currency_rate"
+msgid "Currency Rate"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,help.currency_rate"
+msgid "How much of the order's currency one of the company's is worth on the day of the order."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.total_in_company"
+msgid "Total in Company Currency"
 msgstr ""
 
 #: model sale.order
@@ -557,6 +1232,66 @@ msgstr ""
 #: model sale.order
 msgctxt "sale.order,help.warehouse_id"
 msgid "Where the goods are taken from."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.picking_policy"
+msgid "Shipping Policy"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,help.picking_policy"
+msgid "All at once: the delivery waits for its last product, and is planned for the longest lead time."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,selection.picking_policy.direct"
+msgid "As soon as possible"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,selection.picking_policy.one"
+msgid "When all products are ready"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.commitment_date"
+msgid "Delivery Date"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,help.commitment_date"
+msgid "The day promised to the customer. Empty: the day the products can be there."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.expected_date"
+msgid "Expected Date"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,help.expected_date"
+msgid "When the products can be there, by their lead times."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.effective_date"
+msgid "Effective Date"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,help.effective_date"
+msgid "When the first delivery was done."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.client_order_ref"
+msgid "Customer Reference"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,help.client_order_ref"
+msgid "The number the customer gave the order."
 msgstr ""
 
 #: model sale.order
@@ -639,6 +1374,86 @@ msgctxt "sale.order.activity,field.res_id"
 msgid "Sales order"
 msgstr ""
 
+#: model sale.order.discount
+msgctxt "sale.order.discount,view.Discount"
+msgid "Discount"
+msgstr ""
+
+#: model sale.order.discount
+msgctxt "sale.order.discount,view.Apply"
+msgid "Apply"
+msgstr ""
+
+#: model sale.order.discount
+msgctxt "sale.order.discount,view.Discard"
+msgid "Discard"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,sale.action_sale_order_discount"
+msgid "Discount"
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,view.Archived"
+msgid "Archived"
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,view.Pricelist"
+msgid "Pricelist"
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,view.e.g. Retailers"
+msgid "e.g. Retailers"
+msgstr ""
+
+#: model product.pricelist
+msgctxt "product.pricelist,view.Price Rules"
+msgid "Price Rules"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,view.In Force Today"
+msgid "In Force Today"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,view.Pricelist"
+msgid "Pricelist"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,view.Price Rule"
+msgid "Price Rule"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,view.For"
+msgid "For"
+msgstr ""
+
+#: model product.pricelist.item
+msgctxt "product.pricelist.item,view.Price"
+msgid "Price"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,sale.action_pricelist"
+msgid "Pricelists"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,sale.action_pricelist_item"
+msgid "Price Rules"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,sale.action_sale_catalog"
+msgid "Catalog"
+msgstr ""
+
 #: model ir.actions.act_window
 msgctxt "ir.actions.act_window,sale.action_partner_orders"
 msgid "Orders"
@@ -657,56 +1472,6 @@ msgstr ""
 #: model ir.actions.act_window
 msgctxt "ir.actions.act_window,sale.action_order_deliveries"
 msgid "Deliveries"
-msgstr ""
-
-#: model sale.order
-msgctxt "sale.order,view.Sales Order"
-msgid "Sales Order"
-msgstr ""
-
-#: model sale.order
-msgctxt "sale.order,view.Confirm"
-msgid "Confirm"
-msgstr ""
-
-#: model sale.order
-msgctxt "sale.order,view.The goods are asked of the warehouse: its delivery is made."
-msgid "The goods are asked of the warehouse: its delivery is made."
-msgstr ""
-
-#: model sale.order
-msgctxt "sale.order,view.Set to Draft"
-msgid "Set to Draft"
-msgstr ""
-
-#: model sale.order
-msgctxt "sale.order,view.Cancel"
-msgid "Cancel"
-msgstr ""
-
-#: model sale.order
-msgctxt "sale.order,view.Cancel this order? What is not delivered yet is cancelled with it. What was delivered stays delivered."
-msgid "Cancel this order? What is not delivered yet is cancelled with it. What was delivered stays delivered."
-msgstr ""
-
-#: model sale.order
-msgctxt "sale.order,view.Deliveries"
-msgid "Deliveries"
-msgstr ""
-
-#: model sale.order
-msgctxt "sale.order,view.Order Lines"
-msgid "Order Lines"
-msgstr ""
-
-#: model sale.order
-msgctxt "sale.order,view.Terms and conditions"
-msgid "Terms and conditions"
-msgstr ""
-
-#: model stock.picking
-msgctxt "stock.picking,view.Sales Order"
-msgid "Sales Order"
 msgstr ""
 
 #: model sale.order
@@ -740,6 +1505,16 @@ msgid "Valid until"
 msgstr ""
 
 #: model sale.order
+msgctxt "sale.order,view.Your reference"
+msgid "Your reference"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Delivery date"
+msgid "Delivery date"
+msgstr ""
+
+#: model sale.order
 msgctxt "sale.order,view.Deliver to"
 msgid "Deliver to"
 msgstr ""
@@ -760,13 +1535,143 @@ msgid "Total"
 msgstr ""
 
 #: model sale.order
-msgctxt "sale.order,view.Draft"
-msgid "Draft"
+msgctxt "sale.order,view.Sales Order"
+msgid "Sales Order"
 msgstr ""
 
 #: model sale.order
-msgctxt "sale.order,view.Confirmed"
-msgid "Confirmed"
+msgctxt "sale.order,view.Confirm"
+msgid "Confirm"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.The goods are asked of the warehouse: its delivery is made."
+msgid "The goods are asked of the warehouse: its delivery is made."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Send by Email"
+msgid "Send by Email"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Gets an email to the customer ready, with the quotation as a PDF, for you to read and send."
+msgid "Gets an email to the customer ready, with the quotation as a PDF, for you to read and send."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Gets an email to the customer ready, with the order as a PDF, for you to read and send."
+msgid "Gets an email to the customer ready, with the order as a PDF, for you to read and send."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Mark as Sent"
+msgid "Mark as Sent"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.The customer has this quotation."
+msgid "The customer has this quotation."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Lock"
+msgid "Lock"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Nothing of the order changes until a Sales administrator unlocks it."
+msgid "Nothing of the order changes until a Sales administrator unlocks it."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Unlock"
+msgid "Unlock"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Set to Quotation"
+msgid "Set to Quotation"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Cancel"
+msgid "Cancel"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Cancel this order? What is not delivered yet is cancelled with it. What was delivered stays delivered."
+msgid "Cancel this order? What is not delivered yet is cancelled with it. What was delivered stays delivered."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Deliveries"
+msgid "Deliveries"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Order Lines"
+msgid "Order Lines"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Catalog"
+msgid "Catalog"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Choose products from their pictures"
+msgid "Choose products from their pictures"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Discount"
+msgid "Discount"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Gives every line a discount, or takes an amount off the whole order."
+msgid "Gives every line a discount, or takes an amount off the whole order."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Terms and conditions"
+msgid "Terms and conditions"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Other Information"
+msgid "Other Information"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Sales"
+msgid "Sales"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Delivery"
+msgid "Delivery"
+msgstr ""
+
+#: model stock.picking
+msgctxt "stock.picking,view.Sales Order"
+msgid "Sales Order"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Quotations"
+msgid "Quotations"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Expired"
+msgid "Expired"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Sales Orders"
+msgid "Sales Orders"
 msgstr ""
 
 #: model sale.order
@@ -815,6 +1720,11 @@ msgid "Sales"
 msgstr ""
 
 #: model res.config.settings
+msgctxt "res.config.settings,view.Quotations and Orders"
+msgid "Quotations and Orders"
+msgstr ""
+
+#: model res.config.settings
 msgctxt "res.config.settings,view.Customers"
 msgid "Customers"
 msgstr ""
@@ -824,9 +1734,34 @@ msgctxt "ir.actions.act_window,sale.action_orders"
 msgid "Orders"
 msgstr ""
 
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,sale.action_quotations"
+msgid "Quotations"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,sale.action_sale_products"
+msgid "Products"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,sale.action_sale_report"
+msgid "Sales Analysis"
+msgstr ""
+
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,sale.menu_sale_root"
 msgid "Sales"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,sale.menu_sale_orders"
+msgid "Orders"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,sale.menu_sale_quotations"
+msgid "Quotations"
 msgstr ""
 
 #: model ir.ui.menu
@@ -837,4 +1772,29 @@ msgstr ""
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,sale.menu_customers"
 msgid "Customers"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,sale.menu_sale_products"
+msgid "Products"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,sale.menu_sale_product"
+msgid "Products"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,sale.menu_sale_pricelist"
+msgid "Pricelists"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,sale.menu_sale_reporting"
+msgid "Reporting"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,sale.menu_sale_report"
+msgid "Sales"
 msgstr ""

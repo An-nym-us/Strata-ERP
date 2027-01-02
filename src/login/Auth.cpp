@@ -48,7 +48,7 @@ namespace Strata::Core::Auth
 			}
 			const FSessionRows Sessions(Env);
 			Out.Life = Sessions.LifeOf(User.Id());
-			Out.Who = FWho{.Uid = User.Id(), .bMustChange = User.Get("must_change_password").AsBool(), .bMustSetUp = (Opening.Passkey == 0) && TwoFactor::MustSetUp(Env, User.Id()), .bKey = false, .bNoted = false, .Companies = {}};
+			Out.Who = FWho{.Uid = User.Id(), .bMustChange = User.Get("must_change_password").AsBool(), .bMustSetUp = (Opening.Passkey == 0) && TwoFactor::MustSetUp(Env, User.Id()), .bKey = false, .bNoted = false, .bJustSaved = false, .Companies = {}};
 			const FAddedRow Device = Sessions.AddBrowser(User.Id(), Opening.TrustedUntil, Opening.Where);
 			Out.Device = Device.Token;
 			Out.Token = Sessions.AddLogin(User.Id(), {.Seconds = Out.Life, .Device = Device.Id, .Passkey = Opening.Passkey, .Where = Opening.Where}).Token;
@@ -146,7 +146,11 @@ namespace Strata::Core::Auth
 			Out.Result = (Browser.TrustedUntil != 0) ? EResult::Ok : TwoFactor::Check(Last.Env, Uid, Attempt.Code, Browser.Id != 0);
 			if (Out.Result != EResult::Ok)
 			{
-				Last.Env.Commit(); // what the check counted
+				if (Out.Result == EResult::CodeWrong && Browser.Id != 0)
+				{
+					FSessionRows(Last.Env).CountWrongCode(Browser.Id);
+				}
+				Last.Env.Commit(); // what the checks counted
 				return Out.Result == EResult::CodeWrong ? EOutcome::Wrong : EOutcome::Half;
 			}
 			// The password a new database begins with, which everybody knows: no other can be so short. It lets nobody in, wherever

@@ -60,7 +60,7 @@ namespace Strata
 
 		// The oldest document waiting for these printers that no station has, now `Station`'s; none when nothing waits. Asked by
 		// the printers' own account alone, which works in their company, under a name each opened page makes up for itself, as two
-		// may be open at once. One sent while the printer had another account waits for its sender to send it again. Notes when it asked, which the senders see as the printer being on.
+		// may be open at once. One sent while the printer had another account waits until its sender says that this one may have it (print_again). Notes when it asked, which the senders see as the printer being on.
 		STRATA_METHOD("claim_job", ClaimJob)
 		FRecordset ClaimJob_Implementation(std::string_view Station);
 		// The same for a station of before 2026-12-22, which says no name.
@@ -95,7 +95,7 @@ namespace Strata
 
 		FMany2one PrinterId = Many2one("printer_id", "ir.printer").String("Printer").Required().Index().OnDelete(Cascade).Readonly();
 		FChar Name = Char("name").String("Document").Required().Readonly();
-		FMany2one Document = File("document_id").String("PDF").Readonly();
+		FMany2one Document = File("document_id").String("PDF").Readonly().Copy(false);
 		// The printer's account when it was sent. Whoever is made the printer's account later neither takes nor opens it: a Settings
 		// administrator, who may change a printer, could else open what waits. None in one sent before this was kept: its sender's alone.
 		FMany2one AccountId = Many2one("account_id", "res.users").String("Printing account").Secret();
@@ -103,6 +103,8 @@ namespace Strata
 		FDatetime ClaimedUntil = Datetime("claimed_until").String("Kept until").Readonly(); // by the database's clock; until then no station takes it
 		FDatetime WaitsSince = Datetime("waits_since").String("Waiting since").Required().DefaultFrom("_default_now").Readonly();
 		FBoolean Aside = Boolean("aside").String("Put aside").Default(false).Readonly().Help("It waited when this database was copied or backed up, and the database it comes from may have printed it since. It prints here only once somebody says so (Print again).");
+
+		FBoolean OfOtherAccount = Boolean("of_other_account").String("For the account before").Compute("_compute_of_other_account").Depends({"account_id", "printer_id.station_user_id"}).Help("The printer has another account since this was sent, and does not print it. Its sender has it printed there with Print again.");
 
 		FRecordRule OwnRule = Rule("ir_printer_job_own_rule", FLocText("Base", "RulePrinterJobOwn", "Documents the user sent, and those sent to their machine"),
 		                           FDomain{{.Field = "create_uid", .OperatorCode = ST_EQ, .Value = ::Strata::UserId}} || FDomain{{.Field = "printer_id.station_user_id", .OperatorCode = ST_EQ, .Value = ::Strata::UserId}})
@@ -119,7 +121,11 @@ namespace Strata
 		STRATA_METHOD("mark_printed", MarkPrinted)
 		bool MarkPrinted_Implementation();
 
+		STRATA_METHOD("_compute_of_other_account", ComputeOfOtherAccount)
+		void ComputeOfOtherAccount_Implementation();
+
 		// Said by who sent them, or by a Settings administrator. Has documents that were put aside wait for their printer again.
+		// Where the printer has another account since, its sender alone says so, who then lets that account have the document (786).
 		STRATA_METHOD("print_again", PrintAgain)
 		bool PrintAgain_Implementation();
 		// Takes documents back that did not print yet; refused while a station has one.

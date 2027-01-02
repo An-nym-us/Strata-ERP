@@ -71,7 +71,7 @@ struct FFetchServer : Strata::TModel<FFetchServer>
 	Strata::FChar SignedIn = Char("signed_in").String("Signed in as").Compute("_compute_signed_in").Depends({"permission_id"});
 	Strata::FText Certificate = Text("certificate").Help("Only for a server that signs its own certificate: that certificate, as a text that begins with BEGIN CERTIFICATE.");
 	Strata::FInteger Priority = Integer("priority").Default(5);
-	Strata::FBoolean Active = Boolean("active").Default(true);
+	Strata::FBoolean Active = Boolean("active").Default(true).Help("Off: nothing is fetched from it.");
 	Strata::FDatetime Date = Datetime("date").String("Last looked").Readonly();
 	Strata::FText ErrorMessage = Text("error_message").String("What went wrong").Readonly();
 	Strata::FText Note = Text("note").String("Look into it").Readonly();
@@ -81,7 +81,7 @@ struct FFetchServer : Strata::TModel<FFetchServer>
 
 	Strata::FConstraint PortInRange = Check("check_port", Strata::FDomain{{.Field = "port", .OperatorCode = ST_GT, .Value = 0}, {.Field = "port", .OperatorCode = ST_LT, .Value = 65536}}, "A port is a number from 1 to 65535.");
 
-	static constexpr Mail::FServerFields Fields{.Host = "server", .Port = "port", .Encryption = "encryption", .User = "user", .Password = "password", .Sealed = "sealed", .Certificate = "certificate", .ProviderHost = "imap_host"};
+	static constexpr Mail::FServerFields Fields{.Host = "server", .Port = "port", .Encryption = "encryption", .User = "user", .Password = "password", .Sealed = "sealed", .Certificate = "certificate", .ProviderHost = "imap_host", .UsualPorts = "TLS 993, STARTTLS 143", .bAlwaysLogin = true};
 
 	STRATA_METHOD("_compute_nothing", ComputeNothing)
 	void ComputeNothing_Implementation()
@@ -166,6 +166,7 @@ struct FFetchServer : Strata::TModel<FFetchServer>
 			}
 		}
 		const bool bDone = Super(Vals);
+		Mail::ForgetPasswords(*this, Fields, Vals);
 		if (!Elsewhere.empty())
 		{
 			Strata::Base::Write(Env().Sudo()["fetchmail.server"].Browse(Elsewhere.data(), Strata::NumberAs<uint32_t>(Elsewhere.size())), Env().Vals({{"edition", 0}, {"next_number", 0}}));
@@ -175,6 +176,16 @@ struct FFetchServer : Strata::TModel<FFetchServer>
 			SwitchFetching();
 		}
 		return bDone;
+	}
+
+	STRATA_CONSTRAINS("_check_reach", CheckReach, "server", "email")
+	void CheckReach_Implementation()
+	{
+		for (const FFetchServer& One : *this)
+		{
+			Mail::RequireServerName(One.Server.Get());
+			Mail::RequireAddress(One.Address.Get());
+		}
 	}
 
 	// Connects and logs in, and fetches nothing. Throws what is wrong.
@@ -205,15 +216,19 @@ struct FMailAliasMixin : Strata::TModel<FMailAliasMixin>
 		Strata::FVals Vals = Env().Vals({{"name", Env().Hold(Title.empty() ? LOCTEXT("NoSubject", "(no subject)").ToString() : Title)}});
 		const std::vector<std::string> Links = FieldsWith("->res.partner");
 		const bool bHasContact = std::ranges::find(Links, "partner_id") != Links.end();
-		// not fuzzed: written by the app the address is for
-		const Mail::FDocument Given = Mail::FDocument::parse(Defaults.empty() ? "{}" : Defaults);
+		const Mail::FDocument Given = Strata::ReadJson(Defaults.empty() ? "{}" : Defaults); // written by the app the address is for
+		if (!Given.is_object())
+		{
+			throw Strata::FError("the alias's defaults are no JSON object");
+		}
 		for (const auto& [Field, Value] : Given.items())
 		{
-			if (!Value.is_number_integer() && !Value.is_string())
+			const std::optional<int64_t> Number = Strata::WholeNumberIn(Value);
+			if (!Number && !Value.is_string())
 			{ // written by whoever set up the alias: a fault of the server's would hide what is wrong
 				throw Strata::FError("the alias's default \"" + Field + "\" is neither a whole number nor a text");
 			}
-			Vals.Set(Field, Value.is_number_integer() ? Strata::FValue(Value.get<int64_t>()) : Strata::FValue(Env().Hold(Value.get<std::string>())));
+			Vals.Set(Field, Number ? Strata::FValue(*Number) : Strata::FValue(Env().Hold(Value.get<std::string>())));
 		}
 		const Strata::FRecordset Made = Strata::Base::Create(Env()[Model()], Vals);
 		if (const st_id Contact = bHasContact && (Came.Partner != 0) ? Mail::ContactFor(Made, Came.Address) : 0)
@@ -281,7 +296,7 @@ struct FMailReceived : Strata::TModel<FMailReceived>
 	Strata::FChar EmailTo = Char("email_to").String("To").Readonly();
 	Strata::FText Body = Text("body").String("Text").Readonly();
 	Strata::FText Earlier = Text("earlier").Secret(); // what it quotes, which may be what was said on the record it answers
-	Strata::FMany2many Enclosed = Files("attachment_ids").String("Files").Readonly();
+	Strata::FMany2many Enclosed = Files("attachment_ids").String("Files").Readonly().Copy(false);
 	Strata::FSelection State = Selection("state", {{"unsorted", "To sort"}, {"placed", "Put on a record"}, {"returned", "Sent back"}, {"ignored", "Nothing to do"}, {"aside", "Put aside"}}).Required().Readonly().Index();
 	Strata::FText Reason = Text("reason").String("Why it is here").Readonly();
 	// A machine wrote it: what is made of it by hand answers it no more than what is made by itself (F52).
@@ -298,7 +313,7 @@ struct FMailReceived : Strata::TModel<FMailReceived>
 	// What went wrong there, in words that may tell of that record.
 	Strata::FText Refusal = Text("refusal").Secret();
 	// The whole letter as it came, of one that is not shown whole and answers a record: it holds what the letter quotes.
-	Strata::FMany2many WholeLetter = Files("whole_ids").Secret();
+	Strata::FMany2many WholeLetter = Files("whole_ids").Secret().Copy(false);
 	// Those above, for one who may read that record. Everybody else is told no more than the reason.
 	Strata::FReference MeantFor = Reference("meant_for", {}).ModelsWith("mail.thread").String("It answers").Compute("_compute_meant_for").Depends({"res_model", "res_id"});
 	Strata::FText Problem = Text("problem").String("What went wrong").Compute("_compute_meant_for").Depends({"res_model", "res_id", "refusal"});

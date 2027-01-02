@@ -282,7 +282,8 @@ namespace Strata::Core::Auth
 		{
 			const FRecordset User = UserToChange(Env, By.Uid, ToUid);
 			const bool bNobodys = ToUid == 1 || ToUid == Env.Ref("base.user_public", false).Id(); // the system's and the stranger's
-			Out.Why = User.IsEmpty() || bNobodys ? NoSuchUser : PasswordProblem(Env, User.Get("login").AsStr(), New);
+			const bool bPutAway = !User.IsEmpty() && !User.Get("active").AsBool();                // who comes back later would have it still (506)
+			Out.Why = User.IsEmpty() || bNobodys || bPutAway ? NoSuchUser : PasswordProblem(Env, User.Get("login").AsStr(), New);
 			if (Out.Why.empty())
 			{
 				Base::Write(User, Env.Vals({{"password", New}, {"must_change_password", true}}));

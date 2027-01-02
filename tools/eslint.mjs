@@ -16,7 +16,7 @@ const MOST_BYTES = 512 * 1024 * 1024
 // The rules that are only shown, the version of Strata the owner said it for, and what the 78 names they were asked about add
 // up to: another name in the list, or one less, is not what they said yes to.
 const SHOWN_LIST = 'tools/lists/eslint-shown.txt'
-const SHOWN_IN = '1.5'
+const SHOWN_IN = '1.6'
 const SAID_YES_TO = 'ae081f3223d4ce44'
 
 // The rules `list` (the text of eslint-shown.txt) lets be shown in `version`: { names, problems }. None in any other version,

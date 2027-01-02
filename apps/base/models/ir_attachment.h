@@ -42,6 +42,10 @@ namespace Strata
 		STRATA_METHOD("_bytes", Bytes)
 		std::string_view Bytes_Implementation(int64_t At, int64_t Most);
 
+		// A picture as it may go out to anybody: without what it says beside what it shows (src/records/PictureNotes.h).
+		STRATA_METHOD("_shown_bytes", ShownBytes)
+		std::string_view ShownBytes_Implementation(int64_t Most);
+
 		// A copy names the same bytes, as any row made or changed to name bytes does: before it is made or written it holds
 		// the bytes (only those another work may know), so that a deletion at the same time counts it or it is refused, and
 		// it is refused when they are going. Whoever may not do it is refused before anything is held.
@@ -73,6 +77,13 @@ namespace Strata
 		inline std::string_view BytesOf(const FRecordset& File, int64_t At, int64_t Most)
 		{
 			return FileBytes(File, At, Most);
+		}
+		inline constexpr TMethod<std::string_view(int64_t)> PictureShown{"_shown_bytes"};
+		// A picture for people who are not logged in: where and when a photograph was taken, by whom and with what, and words written
+		// into it stay behind; it looks the same. Refused when it is larger than `Most` bytes, as part of one shows nothing.
+		inline std::string_view PictureToShow(const FRecordset& File, int64_t Most)
+		{
+			return PictureShown(File, Most);
 		}
 		inline constexpr TMethod<FRecordset(std::string_view, std::string_view)> FileAdd{"_add"};
 		// A file made here, to be written to a file field of a record by the same person.

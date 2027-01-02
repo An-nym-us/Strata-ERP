@@ -247,6 +247,7 @@ test('the facts card tells a char field, a many2one with its domain, a selection
   assert.equal(required.some((row) => row.key === 'required'), false)
   const helped = fieldFacts({ name: 'name', type: 'char', help: 'Printed on invoices' }, {}, 'res.partner')
   assert.deepEqual(helped.at(-1), { key: 'help', label: 'Help', value: 'Printed on invoices' })
+  assert.equal(fieldFacts({ name: 'name', type: 'char', help: 'Printed on invoices' }, { help: 'As on the sign' }, '').at(-1).value, 'As on the sign')
   assert.equal(fieldFacts({ name: 'name', type: 'char', help: '' }, {}, '').some((row) => row.key === 'help'), false)
 })
 
@@ -343,7 +344,7 @@ test('form labels and list column headers use the card, and the client follows t
   const read = (path) => sourceOf(new URL(path, import.meta.url))
   const formNode = read('../src/forms/FormNode.vue')
   assert.equal((formNode.match(/<field-card\b/gu) || []).length, 2)
-  assert.match(formNode, /<field-card tag="label" class="f-label" :class="\{ required \}" :field="field" :attrs="attrs" :model="form\.model" :help="field\.help \|\| ''">/u)
+  assert.match(formNode, /<field-card tag="label" class="f-label" :class="\{ required \}" :field="field" :attrs="attrs" :model="form\.model" :help="attrs\.help \|\| field\.help \|\| ''">/u)
   assert.match(formNode, /<field-card v-else-if="node\.tag === 'label' && labelTarget\.field" tag="label"[^>]*:field="labelTarget\.field" :attrs="labelTarget\.attrs" :model="form\.model"/u)
   assert.doesNotMatch(formNode, /<label class="f-label" :class="\{ required \}"/u)
   const list = read('../src/lists/ListView.vue')

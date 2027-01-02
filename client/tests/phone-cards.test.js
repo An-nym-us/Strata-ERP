@@ -24,6 +24,7 @@ const names = (card) => ({
   facts: card.facts.map((one) => one.column.name),
 })
 const RecordCard = await partOf('../src/lists/RecordCard.vue')
+const CardTotals = await partOf('../src/lists/CardTotals.vue')
 
 const FieldValue = { props: ['field', 'attrs', 'value', 'record'], render() {
   return h('i', String(this.value && this.value.name ? this.value.name : this.value))
@@ -34,6 +35,7 @@ function draw(component, props) {
   app.config.globalProperties.t = (text, ...values) => text.replace(/\{(\d+)\}/gu, (whole, at) => values[at])
   app.component('FieldValue', FieldValue)
   app.component('RecordCard', RecordCard)
+  app.component('CardTotals', CardTotals)
   const wrong = watchDrawing(app)
   const place = {}
   app.mount(place)
@@ -126,6 +128,14 @@ test('a drawn card says the values of its record, leaves empty ones out and show
   assert.equal(draw(RecordCard, { card, record: { ...record, name: 'Short' }, ticks: true }).text().slice(0, 7), '✓ Short', 'a mouse picks by the tick, so it is there all along')
 })
 
+test('an amount that stands as the state of a card is written as any other amount', () => {
+  state.currencies = { 'res.currency': { 3: { sign: '¥', after: false, digits: 0 } } }
+  const card = cardFields([column('name'), column('total', 'monetary', { 'decoration-danger': 'total < 0' }, { currency_field: 'coin' })])
+  assert.equal(names(card).state, 'total')
+  assert.match(draw(RecordCard, { card, record: { id: 1, name: 'A', total: 1500, coin: 3 } }).text(), /¥\s1,500$/u)
+  state.currencies = {}
+})
+
 test('a person on a card has their name beside the face, and several are faces alone', () => {
   const card = cardFields([column('name'), column('user_ids', 'many2many', { widget: 'many2many_avatar_user' }, { model: 'res.users' }), column('user_id', 'many2one', { widget: 'many2one_avatar_user' })])
   state.names = { 'res.users': { 7: 'Ada' } }
@@ -146,7 +156,7 @@ test('a list of cards draws groups with their count and sum, lines on their way,
   ]
   device.touch = true
   const text = draw(ListCards, { ...props, rows }).text()
-  assert.match(text, /^› Ada 200 5 First total 5 This record is no longer here\. the first [\d,]+ of 200 total 7$/u)
+  assert.match(text, /^› Ada 200 Total 5 First total 5 This record is no longer here\. the first [\d,]+ of 200 total Total 7$/u)
   assert.equal(draw(ListCards, { ...props, rows: [], sums: {} }).text(), '')
   device.touch = false
   assert.match(draw(ListCards, { ...props, rows }).text(), / ✓ First /u, 'without touch no finger can hold a card: it has a tick')

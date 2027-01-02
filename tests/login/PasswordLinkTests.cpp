@@ -10,14 +10,17 @@
 #include "worlds/PretendMail.h"
 
 #include "login/PasswordLinks.h"
+#include "server/HttpEdge.h"
 #include "server/ServerJobs.h"
 #include <base/models/ir_job.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include <future>
 #include <string>
 #include <thread>
 #include <utility>
@@ -224,6 +227,40 @@ namespace
 			Core::Auth::SendForgotLinks();
 			CHECK_EQ(Choose(NiasKey, "nia's own new password").Status, 200);
 		});
+		Run("password links: a user without a password gets one from the login page only while they are invited (588)", []
+		{
+			const FOutWorld World;
+			LinksLeadHere();
+			const Server::FHeaders Eva = LogIn("eva", EvaPw);
+			const auto LettersAfterAsking = []
+			{
+				LetTenMinutesPass();
+				CHECK_EQ(Forgot("sal").Status, 200);
+				Core::Auth::SendForgotLinks();
+				return PasswordLetters().size();
+			};
+			const auto WithoutPassword = [&]
+			{
+				AsSystem([&](FEnv& Env)
+				{
+					Base::Write(Env["res.users"].Browse({World.Sal}), Env.Vals({{"password", ""}}));
+					Env.Commit();
+				});
+			};
+			CHECK_EQ(LettersAfterAsking(), size_t{1});
+			WithoutPassword();
+			CHECK_EQ(LettersAfterAsking(), size_t{1}); // kept out on purpose
+			CHECK_EQ(MakeLink(Eva, World.Sal, EvaPw).Text("sent"), "sal@house.example");
+			AsSystem([&](FEnv& Env) { // the invitation runs out before it is used
+				Core::Auth::ChangeKeyRows(Base::Search(Env["res.users.password_link"], FDomain()), Env.Vals({{"expires", FValue(FDatetimeValue::Now().AddSeconds(-1))}}));
+				Env.Commit();
+			});
+			CHECK_EQ(LettersAfterAsking(), size_t{3}); // hers and the one she asked for
+			CHECK_EQ(LinkKindOf(World.Sal), "invite");
+			CHECK_EQ(Choose(KeyIn(Newest(PasswordLetters())), "sal's new password").Status, 200);
+			WithoutPassword();
+			CHECK_EQ(LettersAfterAsking(), size_t{3}); // she has used it, and was kept out after that
+		});
 	}
 
 	// What becomes of a link when its letter goes out, and when it does not.
@@ -425,6 +462,42 @@ namespace
 				std::this_thread::sleep_for(std::chrono::milliseconds(20));
 			}
 			CHECK_EQ(PasswordLetters().size(), size_t{1});
+		});
+	}
+
+	void ManyForgottenTests()
+	{
+		Run("password links: what is asked for while the links are sent is for the next time, so that sending them ends (543)", []
+		{
+			const FOutWorld World;
+			std::atomic<bool> bOver = false;
+			Core::Auth::NoteForgotten("nobody at first");
+			std::thread Asking([&]
+			{
+				for (int Nth = 0; !bOver; ++Nth)
+				{
+					Core::Auth::NoteForgotten("nobody " + std::to_string(Nth));
+				}
+			});
+			Core::Auth::SendForgotLinks();
+			Core::Auth::SendForgotLinks();
+			bOver = true;
+			Asking.join();
+			CHECK(PasswordLetters().empty());
+		});
+		Run("password links: one place may ask for twenty in ten minutes, and keeps nobody elsewhere from theirs (543)", []
+		{
+			const FOutWorld World;
+			const auto From = [](const char* Address)
+			{ return AskAs({{Server::RemoteAddress, Address}}, "POST", "/api/session/password/forgot", FJsonDoc{{"login", "nobody"}}); };
+			for (int Nth = 0; Nth < 20; ++Nth)
+			{
+				CHECK_EQ(From("203.0.113.7").Status, 200);
+			}
+			const FRemote Refused = From("203.0.113.7");
+			CHECK_EQ(Refused.Status, 429);
+			CHECK(Has(Refused.Error(), "too many requests came from here: try again in "));
+			CHECK_EQ(From("198.51.100.9").Status, 200);
 		});
 	}
 
@@ -836,7 +909,7 @@ namespace
 	// What a review of 482 found (2026-12-22): other ways to say where somebody's links go, or whose words a letter carries.
 	void OtherWaysToTheLinkTests()
 	{
-		Run("password links: one asked for while the user's address is written goes where the links went, and to nobody once they are archived", []
+		Run("password links: one asked for while the user is changed keeps nobody waiting: it goes once that is saved, where the links went, and to nobody once they are archived", []
 		{
 			const FOutWorld World;
 			KnowSite();
@@ -848,11 +921,14 @@ namespace
 				const FEnv Env(Handle.get());
 				Write(Env); // keeps the user to this work until it is committed
 				CHECK_EQ(Forgot("sal").Status, 200);
-				std::thread Sender([]
+				const size_t Before = PasswordLetters().size();
+				std::future<void> Sender = std::async(std::launch::async, []
 				{ Core::Auth::SendForgotLinks(); });
-				std::this_thread::sleep_for(std::chrono::milliseconds(300)); // whether it waits by now or comes later, the answer is the same
+				CHECK(Sender.wait_for(std::chrono::seconds(60)) == std::future_status::ready); // it does other work, too: it waits for nobody
+				CHECK_EQ(PasswordLetters().size(), Before);
 				Env.Commit();
-				Sender.join();
+				Sender.get();
+				Core::Auth::SendForgotLinks(); // the next time
 			};
 			AskedDuring([&](const FEnv& Env)
 			{ Base::Write(Env["res.partner"].Browse({ContactOf(World.Sal)}), Env.Vals({{"email", "taker@evil.example"}})); });
@@ -1137,6 +1213,7 @@ namespace
 		PasswordLinkTests();
 		LetterTests();
 		ForgottenTests();
+		ManyForgottenTests();
 		TakeoverTests();
 		OtherWaysToTheLinkTests();
 	}

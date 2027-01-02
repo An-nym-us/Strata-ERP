@@ -55,6 +55,7 @@
         <field name="arch" type="xml">
             <search>
                 <field name="name" groups="stock.group_uom"/>
+                <field name="uom_ids" string="Unit" groups="stock.group_uom"/>
                 <field name="kind" groups="stock.group_uom"/>
                 <filter name="kind" string="Kind" context="{'group_by': 'kind'}" groups="stock.group_uom"/>
             </search>
@@ -66,6 +67,7 @@
         <field name="arch" type="xml">
             <list>
                 <field name="name" groups="stock.group_uom"/>
+                <field name="uom_ids" widget="many2many_tags" groups="stock.group_uom"/>
                 <field name="kind" groups="stock.group_uom"/>
             </list>
         </field>
@@ -101,12 +103,14 @@
         <field name="arch" type="xml">
             <xpath expr="//form" position="inside">
                 <app name="stock" string="Inventory">
-                    <block title="Units of Measure" name="units_setting_container">
+                    <!-- What one works with day by day: the other files of the app put their switches here. -->
+                    <block title="Operations" name="operations_setting_container"/>
+                    <block title="Products" name="units_setting_container">
                         <setting id="group_uom">
                             <field name="group_uom"/>
                         </setting>
                     </block>
-                    <block title="Storage Locations" name="storage_locations_setting_container">
+                    <block title="Warehouse" name="storage_locations_setting_container">
                         <setting id="group_stock_multi_locations">
                             <field name="group_stock_multi_locations"/>
                         </setting>
@@ -116,14 +120,8 @@
         </field>
     </record>
 
-    <record id="action_uom_uom" model="ir.actions.act_window">
-        <field name="name">Units of Measure</field>
-        <field name="res_model">uom.uom</field>
-        <field name="view_mode">list,form</field>
-        <field name="search_view_id" ref="view_uom_uom_search"/>
-    </record>
     <record id="action_uom_category" model="ir.actions.act_window">
-        <field name="name">Units of Measure Categories</field>
+        <field name="name">Units of Measure</field>
         <field name="res_model">uom.category</field>
         <field name="view_mode">list,form</field>
         <field name="search_view_id" ref="view_uom_category_search"/>
@@ -132,8 +130,7 @@
     <menuitem id="menu_stock_root" name="Inventory" sequence="15" web_icon="stock,static/icon.svg" groups="stock.group_stock_user">
         <menuitem id="menu_stock_configuration" name="Configuration" sequence="100" groups="stock.group_stock_user">
             <menuitem id="menu_stock_settings" name="Settings" action="base.action_general_configuration" sequence="0" groups="base.group_system"/>
-            <menuitem id="menu_uom_uom" name="Units of Measure" action="action_uom_uom" sequence="10" groups="stock.group_uom"/>
-            <menuitem id="menu_uom_category" name="Units of Measure Categories" action="action_uom_category" sequence="20" groups="stock.group_uom"/>
+            <menuitem id="menu_uom_uom" name="Units of Measure" action="action_uom_category" sequence="10" groups="stock.group_uom"/>
         </menuitem>
     </menuitem>
 </odoo>

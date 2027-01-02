@@ -208,7 +208,8 @@ namespace Mail::Wire
 		}
 		else if (Offers.contains("LOGINDISABLED"))
 		{
-			throw FWireError(ETrouble::Login, "This mailbox takes no password. Sign in with the provider instead.");
+			// one that would encrypt the connection says no only until it is
+			throw FWireError(ETrouble::Login, Offers.contains("STARTTLS") ? "This mailbox takes no password while the connection is not encrypted. Choose TLS or STARTTLS for this server." : "This mailbox takes no password. Sign in with the provider instead.");
 		}
 		else
 		{

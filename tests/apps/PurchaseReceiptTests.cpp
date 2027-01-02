@@ -102,6 +102,66 @@ namespace
 			});
 		});
 
+		Run("purchase receipts: orders confirmed together get a receipt each, and the one that needs approval gets none yet", []
+		{
+			const FPurchaseWorld World;
+			FPurchaseWorld::Keep(World.Admin, [&](FEnv& Env)
+			{ Env["res.config.settings"].Call(TMethod<bool(FVals)>{"set_values"}, Env.Vals({{"po_order_approval", true}, {"po_double_validation_amount", 100.0}})); });
+			AsUser(World.Nia, [&](FEnv& Env)
+			{
+				const FRecordset First = World.Request(Env, {{.Product = World.Product, .Quantity = 2, .Price = 1}, {.Product = World.Desk, .Quantity = 3, .Price = 1}});
+				const FRecordset Dear = World.Request(Env, {{.Product = World.Product, .Quantity = 1, .Price = 100}});
+				const FRecordset Second = World.Request(Env, {{.Product = World.Product, .Quantity = 4, .Price = 1}});
+				(First | Dear | Second).Call(Purchase::ConfirmOrder);
+				CHECK_EQ(std::string(Dear.Get("state").AsStr()), "to approve");
+				CHECK(ReceiptsOf(Dear).IsEmpty() && ReceiptState(Dear).empty());
+				for (const FRecordset&& Order : First | Second)
+				{
+					CHECK_EQ(std::string(Order.Get("state").AsStr()), "purchase");
+					CHECK_EQ(ReceiptsOf(Order).Num(), 1U);
+					CHECK_EQ(ReceiptsOf(Order).Related("move_ids").Num(), Order.Related("order_line").Num());
+					CHECK_EQ(ReceiptState(Order), "pending");
+				}
+				CHECK_EQ(MovesOf(Second).Get("product_uom_qty").AsFloat(), 4.0);
+				Validate(ReceiptsOf(First));
+				CHECK_EQ(ReceiptState(First), "full");
+				CHECK_EQ(ReceiptState(Second), "pending");
+			});
+		});
+
+		Run("purchase receipts: what was received of a service is typed, of goods it is counted", []
+		{
+			const FPurchaseWorld World;
+			st_id Goods = 0;
+			st_id Work = 0;
+			FPurchaseWorld::Keep(World.Admin, [&](FEnv& Env)
+			{
+				const st_id Advice = Base::Create(Env["product.product"], Env.Vals({{"name", "Advice"}, {"type", "service"}})).Id();
+				const FRecordset Order = World.Request(Env, {{.Product = World.Product, .Quantity = 5}, {.Product = Advice, .Quantity = 3}});
+				Goods = LinesOf(Order)[0].Id();
+				Work = LinesOf(Order)[1].Id();
+				Order.Call(Purchase::ConfirmOrder);
+			});
+			const auto Type = [&](st_id Line, double Quantity)
+			{ return On(World.AsBuyer, "purchase.order.line", "write", FJsonDoc{{"ids", {Line}}, {"values", {{"qty_received", Quantity}}}}).Status; };
+			CHECK_EQ(Type(Work, 2), 200);
+			CHECK_EQ(Type(Goods, 0), 200); // what stands there
+			CHECK_EQ(Type(Goods, 1), 422);
+			AsSystem([&](const FEnv& Env)
+			{
+				const FRecordset Line = Env["purchase.order.line"].Browse({Work});
+				CHECK_EQ(Line.Get("qty_received").AsFloat(), 2.0);
+				CHECK_EQ(std::string(Line.Get("qty_received_method").AsStr()), "manual");
+				const FRecordset Order = Line.Related("order_id");
+				CHECK_EQ(ReceiptState(Order), "pending");
+				ReceiptsOf(Order).Call(Stock::ValidateTransfer);
+				CHECK_EQ(ReceiptState(Order), "full");
+				CHECK_EQ(Line.Get("qty_received").AsFloat(), 2.0); // the receipt says nothing of it
+				CHECK_EQ(LinesOf(Order)[0].Get("qty_received").AsFloat(), 5.0);
+				CHECK_ERROR("typed for services alone", Base::Create(Env["purchase.order.line"], Env.Vals({{"order_id", FValue::Ref(Order.Id())}, {"product_id", FValue::Ref(World.Product)}, {"product_qty", 1.0}, {"qty_received", 1.0}})));
+			});
+		});
+
 		Run("purchase receipts: an order for nothing, or for services alone, waits for no receipt", []
 		{
 			const FPurchaseWorld World;
@@ -359,13 +419,41 @@ namespace
 				DoSome(Env, MovesOf(Order).Id(), 4);
 				AskFor(Line, 7);
 				CHECK_EQ(MovesOf(Order)[1].Get("product_uom_qty").AsFloat(), 3.0);
-				CHECK_ERROR("less of Lamp than was received", AskFor(Line, 3.9));
+				AskFor(Line, 3); // as Odoo: allowed, and nothing goes back by itself
+				CHECK_EQ(StatesOf(Env, MovesOf(Order).Ids()), "done cancel");
+				CHECK_EQ(ReceiptState(Order), "full");
+				CHECK_EQ(Received(Line), 4.0);
+				CHECK_ERROR("it cannot be ordered back", Env.Atomic([&]
+				{ AskFor(Line, -1); }));
 				AskFor(Line, 4);
-				CHECK_EQ(StateOf(MovesOf(Order)[1]), "cancel");
 				CHECK_EQ(ReceiptState(Order), "full");
 				AskFor(Line, 6);
 				CHECK_EQ(StatesOf(Env, MovesOf(Order).Ids()), "done cancel assigned");
 				CHECK_EQ(MovesOf(Order)[2].Get("product_uom_qty").AsFloat(), 2.0);
+			});
+		});
+
+		Run("purchase receipts: an order cancelled, reopened for less than was received and placed again sends the rest back", []
+		{
+			const FPurchaseWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Order = World.Request(Env, {{.Product = World.Product, .Quantity = 10}, {.Product = World.Desk, .Quantity = 2}});
+				Order.Call(Purchase::ConfirmOrder);
+				Validate(ReceiptsOf(Order));
+				const FRecordset Line = LinesOf(Order)[0];
+				Order.Call(Purchase::CancelOrder);
+				Order.Call(Purchase::ReopenOrder);
+				AskFor(Line, 4);
+				CHECK_EQ(MovesOf(Order).Num(), uint32_t{2}); // nothing yet
+				Order.Call(Purchase::ConfirmOrder);
+				CHECK_EQ(StatesOf(Env, MovesOf(Order).Ids()), "done done assigned");
+				const FRecordset Back = MovesOf(Order)[2];
+				CHECK_EQ(Back.Get("product_uom_qty").AsFloat(), 6.0);
+				CHECK_EQ(Back.Related("location_dest_id").Get("usage").AsStr(), "supplier");
+				Validate(Back.Related("picking_id"));
+				CHECK_EQ(Received(Line), 4.0);
+				CheckStockHolds(Env);
 			});
 		});
 
@@ -380,6 +468,32 @@ namespace
 				MovesOf(Order)[1].Call(Stock::CancelMoves);
 				AskFor(LinesOf(Order), 8);
 				CHECK_EQ(StatesOf(Env, MovesOf(Order).Ids()), "done cancel");
+			});
+		});
+
+		Run("purchase receipts: goods added to a return come off the order, on a line of their own when it bought none", []
+		{
+			const FPurchaseWorld World;
+			World.Receive(5, World.Desk);
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Order = World.Request(Env, {{.Product = World.Product, .Quantity = 10}});
+				Order.Call(Purchase::ConfirmOrder);
+				Validate(ReceiptsOf(Order));
+				const FRecordset Line = LinesOf(Order);
+				const FRecordset Back = Env["stock.picking"].Browse({FPurchaseWorld::Returned(Env, ReceiptsOf(Order).Id(), 1, false)});
+				for (const st_id Item : {World.Product, World.Desk})
+				{
+					const FRecordset Added = Env["stock.move"].Browse({World.MakeMove(Env, World.Shelf, World.Vendors, Back.Related("picking_type_id").Id(), 2, 0, Item)});
+					Base::Write(Added, Env.Vals({{"picking_id", FValue::Ref(Back.Id())}}));
+				}
+				Validate(Back);
+				CHECK_EQ(Received(Line), 7.0);
+				const FRecordset Desk = LinesOf(Order) - Line;
+				CHECK_EQ(Desk.Num(), 1U);
+				CHECK_EQ(Desk.Get("product_qty").AsFloat(), 0.0);
+				CHECK_EQ(Received(Desk), -2.0);
+				CheckStockHolds(Env);
 			});
 		});
 
@@ -755,7 +869,7 @@ namespace
 			{ Validate(ReceiptsOf(OrderIn(Env, Order))); };
 			const auto OrderLess = [Order](FEnv& Env)
 			{ AskFor(LinesOf(OrderIn(Env, Order)), 5); };
-			CHECK_EQ(AtOnce(Receive, OrderLess, true, World.Nia), "You cannot order less of Lamp than was received already. Return the goods first.");
+			CHECK_EQ(AtOnce(Receive, OrderLess, true, World.Nia), "");
 			const st_id Second = Placed(World, {{.Product = World.Product, .Quantity = 10}});
 			const auto SecondLess = [Second](FEnv& Env)
 			{ AskFor(LinesOf(OrderIn(Env, Second)), 5); };
@@ -791,7 +905,7 @@ namespace
 			CHECK_EQ(On(World.AsBuyer, "stock.move", "search", FJsonDoc::object()).Body.at("ids"), IdList({Move}));
 			CHECK(On(World.AsBuyer, "stock.picking", "read", {{"ids", {Other}}}).Status != 200);
 			CHECK(On(World.AsBuyer, "stock.picking", "read", {{"ids", {Mine}}}).Status == 200);
-			for (const char* Button : {"button_validate", "action_validate", "action_cancel", "action_confirm", "action_assign", "do_unreserve", "action_put_in_batch", "action_open_packing", "action_put_in_pack", "action_number_lines", "action_accept_all", "action_ask_approval", "action_send_approval_back"})
+			for (const char* Button : {"button_validate", "action_validate", "action_cancel", "action_confirm", "action_assign", "do_unreserve", "action_put_in_batch", "action_open_packing", "action_put_in_pack", "action_number_lines", "action_ask_approval", "action_send_approval_back"})
 			{
 				CHECK_EQ(Button + std::string(" ") + std::to_string(On(World.AsBuyer, "stock.picking", std::string("call/") + Button, {{"ids", {Mine}}}).Status), Button + std::string(" 403"));
 			}

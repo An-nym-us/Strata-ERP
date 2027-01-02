@@ -29,19 +29,24 @@ foreach(name key_own key_lent key_base key_quiet key_owner key_ahead key_apart)
   add_subdirectory(keys/${name})
   set_property(GLOBAL APPEND PROPERTY STRATA_FIXTURE_TARGETS app_${name})
 endforeach()
+add_subdirectory(packing) # one whose data file reads files packed with it
+set_property(GLOBAL APPEND PROPERTY STRATA_FIXTURE_TARGETS app_packing)
 # Built for the interface before the oldest one that is taken: a library that has to be rebuilt.
 strata_fixture(oldabi BadAbi.cpp)
 target_compile_definitions(fx_oldabi PRIVATE "FIXTURE_ABI=(STRATA_ABI_OLDEST - 1u)" FIXTURE_NAME="oldabi")
-# The app that is kept at each release, as it is now. And one for each interface that was released and is taken
+# The apps that are kept at each release, as they are now: one that uses what Strata offers, and one that brings views and data
+# files. And both for each interface that was released and is taken
 # (tests/released/<number>, made by node tools/interface.mjs --release): built with the headers of its day and no others, and once
 # more, not a letter of it changed, with today's, as its author builds it again (now-<number>).
-set(kept_apps "kept|Kept.cpp|")
+set(kept_apps "kept|Kept.cpp|kept|" "kept-files|KeptFiles.cpp|files|")
 file(GLOB released CONFIGURE_DEPENDS RELATIVE "${CMAKE_SOURCE_DIR}/tests/released" "${CMAKE_SOURCE_DIR}/tests/released/*")
 foreach(number ${released})
   set(headers "${CMAKE_BINARY_DIR}/tests/released/${number}")
   file(ARCHIVE_EXTRACT INPUT "${CMAKE_SOURCE_DIR}/tests/released/${number}/headers.tar.gz" DESTINATION "${headers}")
   set(app "${CMAKE_SOURCE_DIR}/tests/released/${number}/App.cpp")
-  list(APPEND kept_apps "released-${number}|${app}|${headers}" "now-${number}|${app}|")
+  list(APPEND kept_apps "released-${number}|${app}|kept|${headers}" "now-${number}|${app}|kept|")
+  set(app "${CMAKE_SOURCE_DIR}/tests/released/${number}/Files.cpp")
+  list(APPEND kept_apps "released-files-${number}|${app}|files|${headers}" "now-files-${number}|${app}|files|")
   # One that adds to the messages and notes of other apps, built with the headers of that day (tests/apps/NotesTests.cpp).
   strata_fixture(adds-to-notes-${number} AddsToNotes.cpp)
   set_property(TARGET fx_adds-to-notes-${number} PROPERTY INCLUDE_DIRECTORIES "${headers}")
@@ -52,12 +57,13 @@ foreach(kept ${kept_apps})
   string(REPLACE "|" ";" parts "${kept}")
   list(GET parts 0 name)
   list(GET parts 1 source)
-  list(GET parts 2 headers)
+  list(GET parts 2 app)
+  list(GET parts 3 headers)
   strata_fixture(${name} "${source}")
   if(headers)
     set_property(TARGET fx_${name} PROPERTY INCLUDE_DIRECTORIES "${headers}")
   endif()
-  target_compile_definitions(fx_${name} PRIVATE STRATA_APP_NAME="kept" STRATA_APP_VERSION="1.0"
+  target_compile_definitions(fx_${name} PRIVATE STRATA_APP_NAME="${app}" STRATA_APP_VERSION="1.0"
     STRATA_APP_DEPENDS="" STRATA_APP_SUMMARY="An app that is kept")
 endforeach()
 # Built against contacts 0.9 (another major version), against contacts 1.0 with other
@@ -100,6 +106,17 @@ foreach(fixture "shifting-1.0|1|1.0|0" "shifting-1.0b|2|1.0|0" "shifting-1.0c|3|
   endif()
   target_compile_definitions(fx_${file} PRIVATE FIXTURE_STEP=${step} FIXTURE_LEAF=${leaf} STRATA_APP_VERSION="${version}" STRATA_APP_SUMMARY="")
 endforeach()
+# An app whose fields change what they hold, or go, from version to version (Keeping.cpp): file|step|version.
+foreach(fixture "keeping-1.0|1|1.0" "keeping-1.1|2|1.1" "keeping-1.2|3|1.2" "keeping-1.3|4|1.3" "keeping-1.1p|5|1.1" "keeping-1.1h|6|1.1" "keeping-1.4|7|1.4" "keeping-1.5|8|1.5")
+  string(REPLACE "|" ";" parts "${fixture}")
+  list(GET parts 0 file)
+  list(GET parts 1 step)
+  list(GET parts 2 version)
+  strata_fixture(${file} Keeping.cpp)
+  target_compile_definitions(fx_${file} PRIVATE FIXTURE_STEP=${step} STRATA_APP_NAME="keeping" STRATA_APP_DEPENDS="" STRATA_APP_VERSION="${version}" STRATA_APP_SUMMARY="")
+endforeach()
+strata_fixture(widening Widening.cpp)
+target_compile_definitions(fx_widening PRIVATE STRATA_APP_NAME="widening" STRATA_APP_DEPENDS="keeping" STRATA_APP_VERSION="1.0" STRATA_APP_SUMMARY="")
 strata_fixture(weak Dependent.cpp PROTECT none)
 target_compile_definitions(fx_weak PRIVATE STRATA_APP_NAME="weak" STRATA_APP_VERSION="1.0" STRATA_APP_DEPENDS="contacts" STRATA_APP_SUMMARY="")
 
@@ -126,3 +143,14 @@ foreach(probe strata_probe strata_probe_bare)
 endforeach()
 strata_target_flags(strata_probe)
 strata_target_flags(strata_probe_bare PROTECT none)
+# What apps built against another are told by, its headers' fingerprint, sees the headers in its subfolders: with another
+# one there it is another. Tried here, where the function is, and nothing is built if it does not hold.
+set(nested "${CMAKE_CURRENT_BINARY_DIR}/nested")
+file(WRITE "${nested}/app.json" "{\"name\": \"nested\"}")
+foreach(text first second)
+  file(WRITE "${nested}/models/Thing.h" "${text}")
+  strata_app_interface("${nested}" fingerprint_${text})
+endforeach()
+if(fingerprint_first STREQUAL fingerprint_second)
+  message(FATAL_ERROR "an app's fingerprint does not see the headers in its subfolders")
+endif()

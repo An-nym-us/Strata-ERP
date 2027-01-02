@@ -62,6 +62,17 @@ struct FTNote : TModel<FTNote>
 	FMany2one VaultId = Many2one("vault_id", "t.vault");
 };
 
+// A key is called by the vault it opens.
+struct FTKey : TModel<FTKey>
+{
+	STRATA_MODEL_CLASS(FTKey)
+	static constexpr auto _name = "t.key";
+	static constexpr auto _description = "Key";
+	static constexpr auto _rec_name = "vault_id";
+
+	FMany2one VaultId = Many2one("vault_id", "t.vault");
+};
+
 // A badge is its contact's alone: a rule over the user's own contact.
 struct FTBadge : TModel<FTBadge>
 {
@@ -102,7 +113,7 @@ STRATA_STATIC_APP(AppTwatched, "twatched", "1.0", "tvault")
 
 STRATA_STATIC_APP(AppTvault, "tvault", "1.0", "")
 {
-	App.Register<FTNote, FTVault, FTBadge>();
+	App.Register<FTNote, FTVault, FTKey, FTBadge>();
 }
 
 // A parcel is of its order's company, and may have no order.
@@ -314,6 +325,8 @@ namespace
 				Base::Write(Drops.Browse({Made}), Env.Vals({{"name", "kept secret"}, {"size", 3}, {"worth", 2.505}}));
 				CHECK_ACCESS("you may not read", Drops.Browse({Made}).Get("name")); // nothing the write held stays to be read
 				CHECK_ACCESS("you may not read", Drops.Browse({Made}).Get("worth"));
+				CHECK_ACCESS("you may not read", Drops.Browse({Made}).Get(TField<double>{"worth"})); // nor directly (596)
+				CHECK_ACCESS("you may not read", Drops.Browse({Made}).Sum(TField<double>{"worth"}));
 				CHECK_ACCESS("you may not read", Base::Search(Drops, FDomain()));
 				Env.Commit();
 			}
@@ -858,6 +871,26 @@ namespace
 			});
 		});
 
+		Run("access: a record named by a link has that name for whoever reads it, as the link shows it to them; what it leads to stays out of reach", [&]
+		{
+			const FSalesWorld World = Build("links");
+			st_id Key = 0;
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Theirs = Base::Create(Env["t.vault"], Env.Vals({{"name", "theirs"}, {"owner_id", FValue::Ref(World.Sal)}}));
+				Key = Base::Create(Env["t.key"], Env.Vals({{"vault_id", FValue::Ref(Theirs.Id())}})).Id();
+				Env.Commit();
+			});
+			As(2, [&](FEnv& Env)
+			{
+				const FRecordset Mine = Env["t.key"].Browse({Key});
+				CHECK_EQ(std::string(Base::DisplayName(Mine)), std::string("theirs"));
+				CHECK_ACCESS(OutOfReach, Mine.Related("vault_id").Get("name"));
+			});
+			As(World.Sal, [&](FEnv& Env)
+			{ CHECK_ACCESS("", Base::DisplayName(Env["t.key"].Browse({Key}))); }); // who may not read keys learns no name from one
+		});
+
 		Run("access: any and not any count only the linked records the user may read", [&]
 		{
 			const FSalesWorld World = Build("any");
@@ -1242,6 +1275,23 @@ namespace
 				CHECK_EQ(Own.Sudo().Sum(Sale::Amount), 0.0);
 				CHECK_ACCESS("you may not read Sales order records", Own.Sum(Sale::Amount));
 			});
+		});
+
+		Run("access: a value read before its record was deleted is not read from it afterwards, by any way of reading (596)", [&]
+		{
+			const FSalesWorld World = Build("readgone");
+			const auto Look = [&](FEnv& Env)
+			{
+				const FRecordset Order = Env["sale.order"].Browse({World.Own});
+				CHECK_EQ(Order.Get(Sale::Amount), 0.0);
+				CHECK_EQ(Order.Sum(Sale::Amount), 0.0);
+				CHECK(Base::Unlink(Order.Sudo()));
+				CHECK_ERROR("does not exist", Order.Get("amount"));
+				CHECK_ERROR("does not exist", Order.Get(Sale::Amount));
+				CHECK_ERROR("does not exist", Order.Sum(Sale::Amount));
+			};
+			As(World.Sal, Look);
+			AsSystem(Look); // the first was not kept
 		});
 
 		Run("access: a record code under sudo found missing reads to the user as a hidden one does (519)", [&]

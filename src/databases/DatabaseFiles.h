@@ -40,7 +40,7 @@ namespace Strata::Databases
 	// Takes a backup apart: the records to the file `Dump`, files below `Files`. `bCopy`: the one it was made of may live on, so the
 	// files keep the mark that says whose they were, and the new database takes an id of its own. Throws, saying what is wrong, when
 	// it is no backup of Strata's or there is no room for it with the share `Share` of the disk left free.
-	void ReadBackup(const std::filesystem::path& From, const std::filesystem::path& Dump, const std::filesystem::path& Files, bool bCopy, const FTellProgress& Tell, double Share = KeptFree);
+	void ReadBackup(const std::filesystem::path& From, const std::filesystem::path& Dump, const std::filesystem::path& Files, bool bCopy, const FTellProgress& Tell, double Share);
 
 	// Whether a name within filestore/ is one a database's files have: anything else in a backup would be a path somebody made up.
 	bool IsFilePlace(const std::string& Name);

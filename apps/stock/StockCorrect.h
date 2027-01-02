@@ -69,6 +69,7 @@ struct FStockCorrectionLine : Strata::TModel<FStockCorrectionLine>
 	STRATA_MODEL_CLASS(FStockCorrectionLine)
 	static constexpr auto _name = "stock.correction.line";
 	static constexpr auto _description = "Correction Line";
+	static constexpr auto _rec_name = "product_id";
 	static constexpr auto _order = "id";
 
 	Strata::FMany2one CorrectionId = Many2one("correction_id", "stock.correction").String("Correction").Required().Index().OnDelete(Strata::Cascade);
@@ -76,6 +77,7 @@ struct FStockCorrectionLine : Strata::TModel<FStockCorrectionLine>
 	Strata::FMany2one MoveId = Many2one("move_id", "stock.move").String("Corrected Move").Readonly().OnDelete(Strata::Restrict).Help("The move whose goods these are; none for goods the transfer did not name.");
 	Strata::FMany2one ProductId = Many2one("product_id", "product.product").String("Product").Required().OnDelete(Strata::Restrict);
 	Strata::FMany2one UomId = Many2one("uom_id", "uom.uom").String("Unit").Related("product_id.uom_id").Readonly();
+	Strata::FBoolean HasLots = Boolean("has_lots").String("Has Lots or Serial Numbers").Related("product_id.has_lots").Groups("stock.group_production_lot").Readonly();
 	Strata::FMany2one LotId = Many2one("lot_id", "stock.lot").String("Lot/Serial").Groups("stock.group_production_lot").Domain("[('product_id', '=', product_id)]").OnDelete(Strata::Restrict);
 	Strata::FMany2one PackageId = Many2one("package_id", "stock.package").String("From Package").Groups("stock.group_tracking_lot").OnDelete(Strata::Restrict);
 	Strata::FMany2one ResultPackageId = Many2one("result_package_id", "stock.package").String("To Package").Groups("stock.group_tracking_lot").OnDelete(Strata::Restrict);

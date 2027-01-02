@@ -31,9 +31,10 @@ namespace Strata::Core
 	// Takes a turn and a connection and begins on it. Where any of that fails, neither is kept: the next use starts anew.
 	void FTransaction::Open()
 	{
-		FConnectionTurn Mine = Database->Connections.TakeTurn();
-		std::unique_ptr<IStore> Taken = Database->Connections.Take(TablesThen);
-		Database->Connections.Begin(Taken, TablesThen);
+		FConnections& Connections = Database->Connections.For(bOnlyReads);
+		FConnectionTurn Mine = Connections.TakeTurn();
+		std::unique_ptr<IStore> Taken = Connections.Take(TablesThen);
+		Connections.Begin(Taken, TablesThen);
 		if (TimeLimit > 0)
 		{
 			Taken->LimitTime(TimeLimit);
@@ -45,6 +46,14 @@ namespace Strata::Core
 		Began = FDatetimeValue::Now().Micros;
 	}
 
+	void FTransaction::AskChangesAgain()
+	{
+		if (bOpen)
+		{
+			Noted = Connection->ChangesNotedNow();
+		}
+	}
+
 	void FTransaction::LimitTime(int Milliseconds)
 	{
 		TimeLimit = Milliseconds;
@@ -54,27 +63,36 @@ namespace Strata::Core
 		}
 	}
 
+	// An app may take back what was refused where is only read, or not hear that it was not saved, and go on in a new transaction:
+	// that one is not kept either, so that the main database does all of it.
 	void FTransaction::End(bool bKeep)
 	{
+		if (std::exchange(bTakenBack, bOnlyReads) && bKeep)
+		{
+			throw FError("some of this work was taken back where is only read");
+		}
 		const FConnectionTurn Leaving = std::move(Turn); // left when this ends, a commit that throws too
 		std::unique_ptr<IStore> Ending = std::move(Connection);
 		bOpen = false;
 		There.clear(); // from here others may delete them
 		Savepoints.clear();
+		Steps.clear();
 		HeldBytesGroups.clear();
 		if (!Ending)
 		{
+			bTakenBack = bTakenBack && !bKeep;
 			return;
 		}
 		if (bKeep)
 		{
 			Ending->Commit(); // if this throws, the connection is dropped
+			bTakenBack = false;
 		}
 		else
 		{
 			Ending->Rollback();
 		}
-		Database->Connections.GiveBack(std::move(Ending), TablesThen);
+		Database->Connections.For(bOnlyReads).GiveBack(std::move(Ending), TablesThen);
 	}
 
 	void FTransaction::RequireUnshared() const
@@ -103,6 +121,15 @@ namespace Strata::Core
 		return Number;
 	}
 
+	uint32_t FTransaction::MarkStep()
+	{
+		Store(); // refused while it is lent, as a savepoint is
+		const uint32_t Number = ++LastSavepoint;
+		Savepoints.push_back(Number);
+		Steps.push_back(Number);
+		return Number;
+	}
+
 	std::string FTransaction::CloseSavepoint(uint32_t Number)
 	{
 		if (bLent)
@@ -115,12 +142,15 @@ namespace Strata::Core
 			throw FError("that savepoint is not open any more");
 		}
 		Savepoints.erase(Found, Savepoints.end()); // savepoints set after it end with it
+		std::erase_if(Steps, [&](uint32_t Step) noexcept
+		{ return Step >= Number; });
 		return SavepointName(Number);
 	}
 
 	void FTransaction::LendTo(FTransaction& Borrower)
 	{
 		Borrower.Connection = std::move(Connection);
+		Borrower.bOnlyReads = bOnlyReads;
 		Borrower.bOpen = true;
 		Borrower.bBorrowed = true;
 		Borrower.Began = Began;
@@ -136,6 +166,7 @@ namespace Strata::Core
 		Borrower.bOpen = false;
 		Borrower.bBorrowed = false;
 		Borrower.Savepoints.clear();
+		Borrower.Steps.clear();
 		LastSavepoint = Borrower.LastSavepoint;
 		HeldBytesGroups.swap(Borrower.HeldBytesGroups); // what it was lent is among them; no memory is asked for
 		Borrower.HeldBytesGroups.clear();

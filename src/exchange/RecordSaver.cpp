@@ -5,7 +5,6 @@
 #include "exchange/Exchange.h"
 #include "exchange/ImportParts.h"
 #include "exchange/RecordFinder.h"
-#include "storage/Store.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -64,9 +63,6 @@ namespace Strata::Server::Exchange
 		Saved.Updated += Done.size() - New;
 	}
 
-	// Clashes are no fault of a line, which would stay out for good: they go on to the caller, and the whole import is done again
-	// from its reading on, on what is stored now (DoAgainOnClash). Saved line by line after one, what was decided from records
-	// read before would be written over what somebody else made of them, without a word.
 	void FRecordSaver::SaveOrFindBad(const std::vector<const FParsed*>& Some)
 	{
 		try
@@ -75,7 +71,7 @@ namespace Strata::Server::Exchange
 		}
 		catch (const FError& Refusal)
 		{ // one of them cannot be saved: each by itself then, to know which
-			if (IsClash(Refusal.what()))
+			if (EndsImport(Refusal))
 			{
 				throw;
 			}
@@ -87,7 +83,7 @@ namespace Strata::Server::Exchange
 				}
 				catch (const FError& Exception)
 				{
-					if (IsClash(Exception.what()))
+					if (EndsImport(Exception))
 					{
 						throw;
 					}

@@ -9,6 +9,21 @@ msgctxt "app.stock,summary"
 msgid "Inventory: units of measure, product categories and products, where stock lives, and the transfers that move it"
 msgstr ""
 
+#: ProductCatalog.h
+msgctxt "Stock,CatalogClosed"
+msgid "This order cannot be changed any more."
+msgstr ""
+
+#: ProductCatalog.h
+msgctxt "Stock,CatalogSeveral"
+msgid "This product is on several lines of the order: change them there."
+msgstr ""
+
+#: ProductCatalog.h
+msgctxt "Stock,CatalogNegative"
+msgid "A quantity in the catalogue is not less than nothing."
+msgstr ""
+
 #: Stock.cpp
 msgctxt "Stock,PlacesInUseUnseen"
 msgid "You can't archive locations {0}: unfinished work still takes goods from them or brings goods to them."
@@ -174,6 +189,11 @@ msgctxt "Stock,ApprovalSentBack"
 msgid "Sent back without approval. Look at the transfer again, then ask once more."
 msgstr ""
 
+#: StockAsking.cpp
+msgctxt "Stock,OutOfReach"
+msgid "This step works on records that do not exist, or that you may not read."
+msgstr ""
+
 #: StockAtDate.cpp
 msgctxt "Stock,StockMoving"
 msgid "Stock is being moved faster than it can be read. Ask again, or for fewer places."
@@ -295,6 +315,11 @@ msgid "Choose two batches or more to merge."
 msgstr ""
 
 #: StockBatch.cpp
+msgctxt "Stock,MergeWaves"
+msgid "Waves are merged with waves, and batches with batches."
+msgstr ""
+
+#: StockBatch.cpp
 msgctxt "Stock,MergeOneType"
 msgid "Only batches of one operation type are merged."
 msgstr ""
@@ -355,6 +380,11 @@ msgid "Slots of the companies the user works in"
 msgstr ""
 
 #: StockBatchMake.cpp
+msgctxt "Stock,WaveWeek"
+msgid "week of {0}"
+msgstr ""
+
+#: StockBatchMake.cpp
 msgctxt "Stock,NotOneBatch"
 msgid "Choose open transfers of one operation type that are in no batch yet."
 msgstr ""
@@ -362,6 +392,16 @@ msgstr ""
 #: StockBatchMake.cpp
 msgctxt "Stock,AutoBatchHow"
 msgid "Automatic batches need a limit or a grouping: without either, every transfer would go in one batch."
+msgstr ""
+
+#: StockBatchMake.cpp
+msgctxt "Stock,WaveCategories"
+msgid "Choose the product categories that are picked in waves."
+msgstr ""
+
+#: StockBatchMake.cpp
+msgctxt "Stock,WavePlaces"
+msgid "Choose the locations that are picked in waves."
 msgstr ""
 
 #: StockBatchMake.cpp
@@ -395,11 +435,6 @@ msgid "The quantity picked is nothing or more."
 msgstr ""
 
 #: StockBatchPick.cpp
-msgctxt "Stock,PickTooMuch"
-msgid "Only {0} are asked for here. To send more, change the transfer."
-msgstr ""
-
-#: StockBatchPick.cpp
 msgctxt "Stock,PickRounding"
 msgid "This quantity is finer than the product's unit is counted in."
 msgstr ""
@@ -417,6 +452,16 @@ msgstr ""
 #: StockBatchPick.cpp
 msgctxt "Stock,PickBelowDone"
 msgid "More than that went out already with transfers that are done."
+msgstr ""
+
+#: StockBatchPick.cpp
+msgctxt "Stock,PickMoreAfterDone"
+msgid "The transfer is done: nothing more is picked for it."
+msgstr ""
+
+#: StockBatchPick.cpp
+msgctxt "Stock,PickMoreForWhom"
+msgid "Only {0} are asked for here. To take more, say for which transfer: open the line and type it there."
 msgstr ""
 
 #: StockBatchPick.cpp
@@ -699,6 +744,26 @@ msgctxt "Stock,NothingToValidateIn"
 msgid "Nothing was validated, because no quantity is held back or picked in {0}. Leave those out, or reserve goods for them first."
 msgstr ""
 
+#: StockDone.cpp
+msgctxt "Stock,SplitNothingSaid"
+msgid "There is nothing to split off: say on the lines how much stays on this transfer. The rest goes to a new one."
+msgstr ""
+
+#: StockDone.cpp
+msgctxt "Stock,SplitTooMuch"
+msgid "{0}: more is on its lines than was asked for. Take the surplus off before the transfer is split."
+msgstr ""
+
+#: StockDone.cpp
+msgctxt "Stock,SplitAllReady"
+msgid "There is nothing to split off: all that was asked for is ready. Lower the quantity of what is to go later."
+msgstr ""
+
+#: StockDone.cpp
+msgctxt "Stock,SplitUnderWay"
+msgid "Only a transfer that is confirmed and not done yet can be split."
+msgstr ""
+
 #: StockEngine.cpp
 msgctxt "Stock,UnreadRecord"
 msgid "a record you may not read"
@@ -712,11 +777,6 @@ msgstr ""
 #: StockEngine.cpp
 msgctxt "Stock,CompanyCrossover"
 msgid "Uh-oh! You've got some company inconsistencies here:{0}\nTo avoid a mess, no company crossover is allowed!"
-msgstr ""
-
-#: StockEngine.cpp
-msgctxt "Stock,OutOfReach"
-msgid "This step works on records that do not exist, or that you may not read."
 msgstr ""
 
 #: StockEngine.cpp
@@ -775,13 +835,13 @@ msgid "You cannot change the UoM for a stock move that has been set to 'Done'."
 msgstr ""
 
 #: StockEngine.cpp
-msgctxt "Stock,FinishedTransfer"
-msgid "A done or cancelled transfer is not changed in what it moved, from where, to where or for whom: what was moved is corrected by a move back."
+msgctxt "Stock,UnlinkDone"
+msgid "What was done is not deleted: correct it, or make a return."
 msgstr ""
 
 #: StockEngine.cpp
 msgctxt "Stock,UnlinkMove"
-msgid "Only moves never confirmed, or cancelled, can be deleted: cancel the others first."
+msgid "Another step goes on with these goods: cancel the line instead of deleting it."
 msgstr ""
 
 #: StockForecast.cpp
@@ -807,6 +867,26 @@ msgstr ""
 #: StockForecast.h
 msgctxt "Stock,RuleForecastLineOwn"
 msgid "The days of the user's own forecasts"
+msgstr ""
+
+#: StockLabels.cpp
+msgctxt "Stock,LabelItems"
+msgid "Labels are printed for 1 to {0} items at once, and these are {1}."
+msgstr ""
+
+#: StockLabels.cpp
+msgctxt "Stock,LabelWindow"
+msgid "Print Labels"
+msgstr ""
+
+#: StockLabels.h
+msgctxt "Stock,RuleOwnLabels"
+msgid "Labels the user is about to print"
+msgstr ""
+
+#: StockLabels.h
+msgctxt "Stock,RuleOwnLabelLines"
+msgid "Items the user is about to print labels for"
 msgstr ""
 
 #: StockLoose.cpp
@@ -990,13 +1070,13 @@ msgid "The contents of {0} would be in two places. Take what moves out of the pa
 msgstr ""
 
 #: StockPackage.cpp
-msgctxt "Stock,PackagePlaceTyped"
-msgid "Where a package is, and whose, follows from what is in it: move it with a transfer."
+msgctxt "Stock,PackagesTooDeep"
+msgid "Packages stand in each other {0} deep at most."
 msgstr ""
 
 #: StockPackage.cpp
-msgctxt "Stock,PackagesTooDeep"
-msgid "Packages stand in each other {0} deep at most."
+msgctxt "Stock,PackagePlaceTyped"
+msgid "Where a package is, and whose, follows from what is in it: move it with a transfer."
 msgstr ""
 
 #: StockPackage.cpp
@@ -1150,8 +1230,28 @@ msgid "Say how much of at least one item goes in."
 msgstr ""
 
 #: StockPutInPack.cpp
+msgctxt "Stock,SizeOfOneItem"
+msgid "Packages of one size are filled with one item at a time: let one line go in, and say zero on the others."
+msgstr ""
+
+#: StockPutInPack.cpp
+msgctxt "Stock,TooManyPackages"
+msgid "That would be more than {0} packages at once: take a larger size, or let less go in."
+msgstr ""
+
+#: StockPutInPack.cpp
 msgctxt "Stock,PackageOfOthers"
 msgid "This package is not one of this transfer's: choose one of those, or a new one."
+msgstr ""
+
+#: StockPutInPack.cpp
+msgctxt "Stock,PackedElsewhere"
+msgid "The package goes to one of the places its goods were meant for: choose one of those."
+msgstr ""
+
+#: StockPutInPack.cpp
+msgctxt "Stock,SayWherePackageGoes"
+msgid "What goes in was meant for several places. Say in \"Goes To\" where the whole package goes."
 msgstr ""
 
 #: StockPutInPack.cpp
@@ -1162,6 +1262,11 @@ msgstr ""
 #: StockPutInPack.cpp
 msgctxt "Stock,PackedOfOthers"
 msgid "Only what this transfer moves is packed here."
+msgstr ""
+
+#: StockPutInPack.cpp
+msgctxt "Stock,PackedInSeveral"
+msgid "Packed into {0} packages, {1} to {2}."
 msgstr ""
 
 #: StockPutInPack.cpp
@@ -1269,6 +1374,71 @@ msgctxt "Stock,RuleChangeQuantityOwn"
 msgid "The user's own words about how much there is"
 msgstr ""
 
+#: StockReplenish.cpp
+msgctxt "Stock,NotReplenished"
+msgid "This cannot be replenished"
+msgstr ""
+
+#: StockReplenish.cpp
+msgctxt "Stock,ReplenishNothing"
+msgid "Say how many are to be ordered."
+msgstr ""
+
+#: StockReplenish.cpp
+msgctxt "Stock,ManualReplenishment"
+msgid "Manual Replenishment"
+msgstr ""
+
+#: StockReplenish.cpp
+msgctxt "Stock,PlaceElsewhere"
+msgid "A replenishment rule is for a place in its warehouse's stock where goods are kept."
+msgstr ""
+
+#: StockReplenish.cpp
+msgctxt "Stock,MostBelowLeast"
+msgid "The most to have in stock cannot be less than the least."
+msgstr ""
+
+#: StockReplenish.cpp
+msgctxt "Stock,NotKept"
+msgid "{0} is not tracked in stock, so nobody knows when it runs low."
+msgstr ""
+
+#: StockReplenish.cpp
+msgctxt "Stock,MultipleOfOtherKind"
+msgid "The multiple is a unit that does not convert to the product's."
+msgstr ""
+
+#: StockReplenish.cpp
+msgctxt "Stock,SnoozedAuto"
+msgid "Only a manual rule can be snoozed: an automatic one is looked at every day without anybody."
+msgstr ""
+
+#: StockReplenish.cpp
+msgctxt "Stock,SnoozeTitle"
+msgid "Snooze"
+msgstr ""
+
+#: StockReplenish.cpp
+msgctxt "Stock,SnoozeNoDay"
+msgid "Say until which day."
+msgstr ""
+
+#: StockReplenish.h
+msgctxt "Stock,RuleOrderpointCompany"
+msgid "Replenishment rules of the companies the user works in"
+msgstr ""
+
+#: StockReplenish.h
+msgctxt "Stock,RuleOwnReplenish"
+msgid "The user's own words about what to order"
+msgstr ""
+
+#: StockReplenish.h
+msgctxt "Stock,RuleOwnSnooze"
+msgid "The user's own words about how long to wait"
+msgstr ""
+
 #: StockReturn.cpp
 msgctxt "Stock,NothingToReturn"
 msgid "Nothing of this transfer can be returned any more: all of it went back already."
@@ -1370,6 +1540,16 @@ msgid "Goods are scrapped from a place that keeps stock, to a location of type \
 msgstr ""
 
 #: StockScrap.cpp
+msgctxt "Stock,ScrapNeedsGoods"
+msgid "This transfer has no goods to scrap: it is a draft or was cancelled."
+msgstr ""
+
+#: StockScrap.cpp
+msgctxt "Stock,ScrapWindow"
+msgid "Scrap"
+msgstr ""
+
+#: StockScrap.cpp
 msgctxt "Stock,ScrapIsDone"
 msgid "This was scrapped already."
 msgstr ""
@@ -1405,18 +1585,8 @@ msgid "A pick takes goods off the shelves: what lies at \"{0}\" was picked alrea
 msgstr ""
 
 #: StockSteps.cpp
-msgctxt "Stock,NotInspected"
-msgid "Say of each line whether its goods are accepted or rejected."
-msgstr ""
-
-#: StockSteps.cpp
 msgctxt "Stock,NotPacked"
 msgid "Put \"{0}\" into a package: everything leaves this step in one."
-msgstr ""
-
-#: StockSteps.cpp
-msgctxt "Stock,ShipWholePackages"
-msgid "Package \"{0}\" is not opened at the door: ship it whole, or take it back to be packed again."
 msgstr ""
 
 #: StockSteps.cpp
@@ -1439,6 +1609,16 @@ msgctxt "Stock,NextTransfers"
 msgid "Next Transfers"
 msgstr ""
 
+#: StockSuggest.cpp
+msgctxt "Stock,SuggestionTitle"
+msgid "Min - Max Suggestion"
+msgstr ""
+
+#: StockSuggest.h
+msgctxt "Stock,RuleOwnSuggestion"
+msgid "The user's own look at a rule's limits"
+msgstr ""
+
 #: StockTransferNumber.cpp
 msgctxt "Stock,NumbersGivenOut"
 msgid "The next numbers of \"{0}\" are all given out already: an administrator gives this operation type a prefix of its own, or its numbering a higher next number."
@@ -1449,6 +1629,11 @@ msgctxt "Stock,NumberTaken"
 msgid "{0}: another transfer of this company has this number already."
 msgstr ""
 
+#: StockTransfers.cpp
+msgctxt "Stock,FinishedTransfer"
+msgid "A done or cancelled transfer is not changed in what it moved, from where, to where or for whom: what was moved is corrected by a move back."
+msgstr ""
+
 #: StockWarehouse.cpp
 msgctxt "Stock,WarehouseInUse"
 msgid "A warehouse is archived, not deleted, while places, operation types, rules or routes are of it: deleted, they would be left of no warehouse."
@@ -1457,6 +1642,31 @@ msgstr ""
 #: StockWarehouse.cpp
 msgctxt "Stock,RouteInUse"
 msgid "This route cannot be deleted, because rules still use it. Archive it instead."
+msgstr ""
+
+#: StockWave.cpp
+msgctxt "Stock,WaveOfHeld"
+msgid "Only goods held back for a transfer that is confirmed and not done yet go on a wave."
+msgstr ""
+
+#: StockWave.cpp
+msgctxt "Stock,WaveOfOneType"
+msgid "The goods of a wave are all of one operation type."
+msgstr ""
+
+#: StockWave.cpp
+msgctxt "Stock,OnThisWave"
+msgid "These goods are on this wave already."
+msgstr ""
+
+#: StockWave.cpp
+msgctxt "Stock,WaveWindow"
+msgid "Add to Wave"
+msgstr ""
+
+#: StockWave.h
+msgctxt "Stock,RuleOwnWave"
+msgid "Goods the user is choosing a wave for"
 msgstr ""
 
 #: model res.partner
@@ -1657,6 +1867,16 @@ msgstr ""
 #: model res.config.settings
 msgctxt "res.config.settings,help.group_stock_tracking_owner"
 msgid "Say whose the goods are that you store: a receipt names their owner, and stock shows it. It can be switched off once nothing of somebody else is stored."
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,field.horizon_days"
+msgid "Replenishment Horizon"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.horizon_days"
+msgid "How many days beyond the delivery time replenishment looks ahead. What is asked for later than that is not ordered yet."
 msgstr ""
 
 #: model res.users.settings
@@ -1885,6 +2105,11 @@ msgid "Replenish Location"
 msgstr ""
 
 #: model stock.location
+msgctxt "stock.location,help.replenish_location"
+msgid "What runs short here is looked at by itself, beside the stock of the whole warehouse."
+msgstr ""
+
+#: model stock.location
 msgctxt "stock.location,field.cyclic_inventory_frequency"
 msgid "Inventory Frequency (days)"
 msgstr ""
@@ -2101,7 +2326,7 @@ msgstr ""
 
 #: model stock.warehouse
 msgctxt "stock.warehouse,field.resupply_route_ids"
-msgid "Resupply Route Ids"
+msgid "Resupply Routes"
 msgstr ""
 
 #: model stock.warehouse
@@ -2232,16 +2457,6 @@ msgstr ""
 #: model stock.picking.type
 msgctxt "stock.picking.type,selection.step.internal"
 msgid "Internal"
-msgstr ""
-
-#: model stock.picking.type
-msgctxt "stock.picking.type,field.step_days"
-msgid "Step Days"
-msgstr ""
-
-#: model stock.picking.type
-msgctxt "stock.picking.type,help.step_days"
-msgid "How long this step takes."
 msgstr ""
 
 #: model stock.picking.type
@@ -2440,6 +2655,66 @@ msgid "A transfer that becomes ready joins a fitting batch that has not started,
 msgstr ""
 
 #: model stock.picking.type
+msgctxt "stock.picking.type,field.wave_group_by_product"
+msgid "Waves by Product"
+msgstr ""
+
+#: model stock.picking.type
+msgctxt "stock.picking.type,help.wave_group_by_product"
+msgid "The goods of one product are picked together, whichever transfers they are of."
+msgstr ""
+
+#: model stock.picking.type
+msgctxt "stock.picking.type,field.wave_group_by_category"
+msgid "Waves by Product Category"
+msgstr ""
+
+#: model stock.picking.type
+msgctxt "stock.picking.type,field.wave_category_ids"
+msgid "Categories Picked in Waves"
+msgstr ""
+
+#: model stock.picking.type
+msgctxt "stock.picking.type,help.wave_category_ids"
+msgid "Goods of other categories stay out of waves."
+msgstr ""
+
+#: model stock.picking.type
+msgctxt "stock.picking.type,field.wave_group_by_location"
+msgid "Waves by Location"
+msgstr ""
+
+#: model stock.picking.type
+msgctxt "stock.picking.type,field.wave_location_ids"
+msgid "Locations Picked in Waves"
+msgstr ""
+
+#: model stock.picking.type
+msgctxt "stock.picking.type,help.wave_location_ids"
+msgid "Goods are picked together with those at or under the same of these places, the nearest one. What lies elsewhere stays out of waves."
+msgstr ""
+
+#: model stock.picking.type
+msgctxt "stock.picking.type,field.wave_group_by_date"
+msgid "Waves by Date"
+msgstr ""
+
+#: model stock.picking.type
+msgctxt "stock.picking.type,field.wave_date_granularity"
+msgid "Together When Planned for the Same"
+msgstr ""
+
+#: model stock.picking.type
+msgctxt "stock.picking.type,selection.wave_date_granularity.day"
+msgid "Day"
+msgstr ""
+
+#: model stock.picking.type
+msgctxt "stock.picking.type,selection.wave_date_granularity.week"
+msgid "Week"
+msgstr ""
+
+#: model stock.picking.type
 msgctxt "stock.picking.type,field.says_how_to_batch"
 msgid "Says How to Batch"
 msgstr ""
@@ -2567,6 +2842,16 @@ msgstr ""
 #: model stock.route
 msgctxt "stock.route,field.warehouse_selectable"
 msgid "Selectable on Warehouses"
+msgstr ""
+
+#: model stock.route
+msgctxt "stock.route,field.package_type_selectable"
+msgid "Selectable on Package Types"
+msgstr ""
+
+#: model stock.route
+msgctxt "stock.route,help.package_type_selectable"
+msgid "A package type may name it: what arrives in such a package then goes this way."
 msgstr ""
 
 #: model stock.route
@@ -2946,7 +3231,7 @@ msgstr ""
 
 #: model product.product
 msgctxt "product.product,help.free_qty"
-msgid "On hand and not held back for a move."
+msgid "On hand and not held back for a move, but for what lies in a place kept for goods already meant for something, as Quarantine and Output."
 msgstr ""
 
 #: model product.product
@@ -3027,6 +3312,16 @@ msgstr ""
 #: model product.product
 msgctxt "product.product,help.serial_prefix_format"
 msgid "The text new lot and serial numbers begin with. It may hold %(year)s, %(y)s, %(month)s and %(day)s. Empty: the numbers all products share."
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,field.has_lots"
+msgid "Has Lots or Serial Numbers"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,help.has_lots"
+msgid "Whether each lot or piece of it has a number. Screens ask for a number only then."
 msgstr ""
 
 #: model product.product
@@ -3394,6 +3689,16 @@ msgctxt "stock.package.type,selection.package_use.reusable"
 msgid "Reusable Box"
 msgstr ""
 
+#: model stock.package.type
+msgctxt "stock.package.type,field.route_ids"
+msgid "Routes"
+msgstr ""
+
+#: model stock.package.type
+msgctxt "stock.package.type,help.route_ids"
+msgid "The way goods go on that arrive in such a package. They count before those of the product."
+msgstr ""
+
 #: model stock.package
 msgctxt "stock.package,model"
 msgid "Package"
@@ -3432,6 +3737,16 @@ msgstr ""
 #: model stock.package
 msgctxt "stock.package,help.parent_package_id"
 msgid "The package this one is in. Both are at the same place."
+msgstr ""
+
+#: model stock.package
+msgctxt "stock.package,field.package_dest_id"
+msgid "Goes Into"
+msgstr ""
+
+#: model stock.package
+msgctxt "stock.package,help.package_dest_id"
+msgid "The package an open transfer puts this one into."
 msgstr ""
 
 #: model stock.package
@@ -3772,6 +4087,16 @@ msgstr ""
 #: model stock.move.line
 msgctxt "stock.move.line,field.packed_into"
 msgid "Goes Into"
+msgstr ""
+
+#: model stock.move.line
+msgctxt "stock.move.line,field.has_lots"
+msgid "Has Lots or Serial Numbers"
+msgstr ""
+
+#: model stock.move.line
+msgctxt "stock.move.line,field.use_expiration_date"
+msgid "Has Dates"
 msgstr ""
 
 #: model stock.move.line
@@ -4137,6 +4462,11 @@ msgstr ""
 #: model stock.move
 msgctxt "stock.move,help.corrected_move_id"
 msgid "The done move this one corrects."
+msgstr ""
+
+#: model stock.move
+msgctxt "stock.move,field.has_lots"
+msgid "Has Lots or Serial Numbers"
 msgstr ""
 
 #: model stock.move
@@ -4685,6 +5015,11 @@ msgid "Quantity"
 msgstr ""
 
 #: model stock.scrap
+msgctxt "stock.scrap,field.has_lots"
+msgid "Has Lots or Serial Numbers"
+msgstr ""
+
+#: model stock.scrap
 msgctxt "stock.scrap,field.lot_id"
 msgid "Lot/Serial"
 msgstr ""
@@ -4977,6 +5312,11 @@ msgstr ""
 #: model stock.correction.line
 msgctxt "stock.correction.line,field.uom_id"
 msgid "Unit"
+msgstr ""
+
+#: model stock.correction.line
+msgctxt "stock.correction.line,field.has_lots"
+msgid "Has Lots or Serial Numbers"
 msgstr ""
 
 #: model stock.correction.line
@@ -5440,6 +5780,11 @@ msgid "Lot/Serial Number"
 msgstr ""
 
 #: model stock.count.line
+msgctxt "stock.count.line,field.has_lots"
+msgid "Has Lots or Serial Numbers"
+msgstr ""
+
+#: model stock.count.line
 msgctxt "stock.count.line,field.lot_name"
 msgid "New Lot/Serial"
 msgstr ""
@@ -5676,7 +6021,7 @@ msgstr ""
 
 #: model stock.picking.batch
 msgctxt "stock.picking.batch,help.scheduled_date"
-msgid "When the first of its open transfers is planned."
+msgid "When the first of its open transfers is planned. Another day given here is every one's."
 msgstr ""
 
 #: model stock.picking.batch
@@ -5687,6 +6032,16 @@ msgstr ""
 #: model stock.picking.batch
 msgctxt "stock.picking.batch,field.date_done"
 msgid "Done on"
+msgstr ""
+
+#: model stock.picking.batch
+msgctxt "stock.picking.batch,field.is_wave"
+msgid "Is a Wave"
+msgstr ""
+
+#: model stock.picking.batch
+msgctxt "stock.picking.batch,help.is_wave"
+msgid "Made of chosen lines, also of parts of transfers, and no batch of whole ones."
 msgstr ""
 
 #: model stock.picking.batch
@@ -5980,6 +6335,11 @@ msgid "Goods Being Packed"
 msgstr ""
 
 #: model stock.put.in.pack
+msgctxt "stock.put.in.pack,rule.package_capacity_not_negative"
+msgid "A package size cannot be negative."
+msgstr ""
+
+#: model stock.put.in.pack
 msgctxt "stock.put.in.pack,field.picking_id"
 msgid "Transfer"
 msgstr ""
@@ -5997,6 +6357,36 @@ msgstr ""
 #: model stock.put.in.pack
 msgctxt "stock.put.in.pack,field.package_type_id"
 msgid "Type of the New Package"
+msgstr ""
+
+#: model stock.put.in.pack
+msgctxt "stock.put.in.pack,field.package_capacity"
+msgid "Package Size"
+msgstr ""
+
+#: model stock.put.in.pack
+msgctxt "stock.put.in.pack,help.package_capacity"
+msgid "How much of the one item goes into each package, in its unit: as many new packages are made as it takes, the last with what remains. Zero: all of it goes into one."
+msgstr ""
+
+#: model stock.put.in.pack
+msgctxt "stock.put.in.pack,field.location_dest_id"
+msgid "Goes To"
+msgstr ""
+
+#: model stock.put.in.pack
+msgctxt "stock.put.in.pack,help.location_dest_id"
+msgid "Where the whole package goes, when what goes in was meant for several places."
+msgstr ""
+
+#: model stock.put.in.pack
+msgctxt "stock.put.in.pack,field.place_choice_ids"
+msgid "Places They Were Meant For"
+msgstr ""
+
+#: model stock.put.in.pack
+msgctxt "stock.put.in.pack,field.has_several_places"
+msgid "Is Meant for Several Places"
 msgstr ""
 
 #: model stock.put.in.pack
@@ -6102,6 +6492,46 @@ msgstr ""
 #: model stock.put.in.pack.line
 msgctxt "stock.put.in.pack.line,field.quantity"
 msgid "Goes In"
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,model"
+msgid "Goods for a Wave"
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,field.line_ids"
+msgid "Goods"
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,field.chosen_ids"
+msgid "What Goes"
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,field.picking_type_id"
+msgid "Operation Type"
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,field.wave_id"
+msgid "Wave"
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,help.wave_id"
+msgid "Empty: a new wave is made."
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,field.user_id"
+msgid "Responsible"
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,help.user_id"
+msgid "Who walks the new wave."
 msgstr ""
 
 #: model product.removal
@@ -6570,6 +7000,11 @@ msgid "Lot/Serial Number"
 msgstr ""
 
 #: model stock.change.product.qty
+msgctxt "stock.change.product.qty,field.has_lots"
+msgid "Has Lots or Serial Numbers"
+msgstr ""
+
+#: model stock.change.product.qty
 msgctxt "stock.change.product.qty,field.lot_name"
 msgid "New Lot/Serial"
 msgstr ""
@@ -6774,6 +7209,666 @@ msgctxt "stock.forecast.line,field.balance"
 msgid "There at Its End"
 msgstr ""
 
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,model"
+msgid "Minimum Inventory Rule"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,rule.product_location_uniq"
+msgid "A location has one replenishment rule for each product."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,rule.product_min_qty_not_negative"
+msgid "The least quantity cannot be less than nothing."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,rule.qty_to_order_manual_not_negative"
+msgid "Less than nothing cannot be ordered."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.name"
+msgid "Name"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.active"
+msgid "Active"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.product_id"
+msgid "Product"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.product_uom"
+msgid "Unit"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.warehouse_id"
+msgid "Warehouse"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.location_id"
+msgid "Location"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.trigger"
+msgid "Trigger"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.trigger"
+msgid "Auto: looked at whenever goods are asked for, and every day. Manual: only when somebody presses Order."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,selection.trigger.auto"
+msgid "Auto"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,selection.trigger.manual"
+msgid "Manual"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.product_min_qty"
+msgid "Min Quantity"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.product_min_qty"
+msgid "When less than this is forecasted, more is ordered."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.product_max_qty"
+msgid "Max Quantity"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.product_max_qty"
+msgid "As much is ordered as brings the forecast up to this."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.qty_forecast"
+msgid "Forecast"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.qty_forecast"
+msgid "On hand, with what is to come in, what is asked for on draft orders, and less what is to go out."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.qty_to_order"
+msgid "To Order"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.qty_to_order"
+msgid "Up to the most there should be, once there is less than the least. Of a manual rule another number may be typed: the next Order asks for that."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.qty_to_order_manual"
+msgid "To Order, Typed"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.deadline_date"
+msgid "Deadline"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.deadline_date"
+msgid "The last day to order, for the goods to be there before less than the least is left."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.route_id"
+msgid "Route"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.route_id"
+msgid "How what is missing is brought. Empty: as the product's own routes say."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.replenishment_uom_id"
+msgid "Multiple"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.replenishment_uom_id"
+msgid "What is ordered is rounded up to whole ones of this unit. Empty: to the unit it is sold in, where a vendor sells it."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.product_uom_category_id"
+msgid "Kind of Unit"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.by_forecast"
+msgid "From the Forecast"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.by_forecast"
+msgid "Made because the warehouse would run short of the product, and gone once it does not."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.min_max_based_on"
+msgid "Limits Based on"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,selection.min_max_based_on.one_week"
+msgid "Last 7 days"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,selection.min_max_based_on.one_month"
+msgid "Last 30 days"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,selection.min_max_based_on.three_months"
+msgid "Last 3 months"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,selection.min_max_based_on.one_year"
+msgid "Last 12 months"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,selection.min_max_based_on.last_year"
+msgid "Same month last year"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,selection.min_max_based_on.last_year_2"
+msgid "Next month last year"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,selection.min_max_based_on.last_year_3"
+msgid "After next month last year"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,selection.min_max_based_on.last_year_quarter"
+msgid "Last year quarter"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.min_max_based_on_factor"
+msgid "Limits, Percent"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.snoozed_until"
+msgid "Snoozed Until"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.snoozed_until"
+msgid "The rule is not shown among those to look at before this day."
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,model"
+msgid "Product Replenish"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,field.product_id"
+msgid "Product"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,field.warehouse_id"
+msgid "Warehouse"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,field.forecasted_quantity"
+msgid "Forecasted"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,help.forecasted_quantity"
+msgid "What the warehouse will have once all that is under way came and went."
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,field.quantity"
+msgid "Quantity"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,field.uom_id"
+msgid "Unit"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,field.uom_category_id"
+msgid "Kind of Unit"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,field.date_planned"
+msgid "Scheduled Date"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,help.date_planned"
+msgid "When the goods are to be here. Follows the time they take to come until it is changed."
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,field.route_id"
+msgid "Route"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,help.route_id"
+msgid "How they get here. Empty: as the product's own routes say."
+msgstr ""
+
+#: model stock.orderpoint.snooze
+msgctxt "stock.orderpoint.snooze,model"
+msgid "Snooze Replenishment Rules"
+msgstr ""
+
+#: model stock.orderpoint.snooze
+msgctxt "stock.orderpoint.snooze,field.orderpoint_ids"
+msgid "Rules"
+msgstr ""
+
+#: model stock.orderpoint.snooze
+msgctxt "stock.orderpoint.snooze,field.predefined_date"
+msgid "Snooze For"
+msgstr ""
+
+#: model stock.orderpoint.snooze
+msgctxt "stock.orderpoint.snooze,selection.predefined_date.day"
+msgid "1 Day"
+msgstr ""
+
+#: model stock.orderpoint.snooze
+msgctxt "stock.orderpoint.snooze,selection.predefined_date.week"
+msgid "1 Week"
+msgstr ""
+
+#: model stock.orderpoint.snooze
+msgctxt "stock.orderpoint.snooze,selection.predefined_date.month"
+msgid "1 Month"
+msgstr ""
+
+#: model stock.orderpoint.snooze
+msgctxt "stock.orderpoint.snooze,selection.predefined_date.custom"
+msgid "Custom"
+msgstr ""
+
+#: model stock.orderpoint.snooze
+msgctxt "stock.orderpoint.snooze,field.snoozed_until"
+msgid "Snooze Date"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,model"
+msgid "Min - Max Suggestion"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,rule.nothing_negative"
+msgid "Demand, percent and days cannot be less than nothing."
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.orderpoint_id"
+msgid "Rule"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.product_id"
+msgid "Product"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.product_uom"
+msgid "Unit"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.lead_days"
+msgid "Days to Arrive"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,help.lead_days"
+msgid "From ordering to having the goods, as far as that is known."
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.old_min_qty"
+msgid "Min Now"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.old_max_qty"
+msgid "Max Now"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.based_on"
+msgid "Based on"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,selection.based_on.one_week"
+msgid "Last 7 days"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,selection.based_on.one_month"
+msgid "Last 30 days"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,selection.based_on.three_months"
+msgid "Last 3 months"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,selection.based_on.one_year"
+msgid "Last 12 months"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,selection.based_on.last_year"
+msgid "Same month last year"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,selection.based_on.last_year_2"
+msgid "Next month last year"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,selection.based_on.last_year_3"
+msgid "After next month last year"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,selection.based_on.last_year_quarter"
+msgid "Last year quarter"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.percent_factor"
+msgid "Percent"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,help.percent_factor"
+msgid "120 for a fifth more than in that time."
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.daily_demand"
+msgid "Demand per Day"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,help.daily_demand"
+msgid "What customers were sent or are waiting for in that time, less what they brought back, for each day of it. Another number may be typed."
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.cover_days"
+msgid "Min Covers (Days)"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,help.cover_days"
+msgid "How long the least lasts at that demand. It should be longer than new goods take to arrive."
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.frequency_days"
+msgid "Order Every (Days)"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,help.frequency_days"
+msgid "How long what lies between the least and the most lasts."
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.product_min_qty"
+msgid "Min Quantity"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.product_max_qty"
+msgid "Max Quantity"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,field.cover"
+msgid "The Minimum"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,selection.cover.enough"
+msgid "Lasts until goods arrive"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,selection.cover.just"
+msgid "Just lasts until goods arrive"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,selection.cover.short"
+msgid "Runs out before goods arrive"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,model"
+msgid "Labels to Print"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,rule.custom_quantity_positive"
+msgid "Print at least one label of each."
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,field.line_ids"
+msgid "Items"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,field.chosen_line_ids"
+msgid "What Is Printed"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,field.has_transfer"
+msgid "Is About a Transfer"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,field.has_lots"
+msgid "Has Lot/Serial Numbers"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,field.kind"
+msgid "Labels for"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,selection.kind.product"
+msgid "Products"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,selection.kind.lot"
+msgid "Lot/Serial Numbers"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,field.print_format"
+msgid "Size"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,selection.print_format.dymo"
+msgid "Roll, 57 x 32 mm"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,selection.print_format.2x7"
+msgid "Sheet of 2 x 7"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,selection.print_format.4x7"
+msgid "Sheet of 4 x 7"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,selection.print_format.4x12"
+msgid "Sheet of 4 x 12"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,field.how_many"
+msgid "How Many"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,selection.how_many.custom"
+msgid "Custom"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,selection.how_many.moved"
+msgid "As many as are moved"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,field.custom_quantity"
+msgid "Copies"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,help.custom_quantity"
+msgid "How many labels of each."
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,field.price_included"
+msgid "Print the Price"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,field.extra_text"
+msgid "Extra Text"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,help.extra_text"
+msgid "Stands on every label, where the size has room for it."
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,field.label_count"
+msgid "Labels"
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,model"
+msgid "Item to Print Labels for"
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,field.layout_id"
+msgid "Window"
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,field.product_id"
+msgid "Product"
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,field.is_lot"
+msgid "Is a Lot/Serial Number"
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,field.lot_name"
+msgid "Lot/Serial Number"
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,help.lot_name"
+msgid "Also one that is typed on a receipt and made when that is done."
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,field.moved_pieces"
+msgid "Moved"
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,help.moved_pieces"
+msgid "How many pieces the transfer moves, one for goods that are weighed or measured."
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,field.copies"
+msgid "Labels"
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,field.currency_id"
+msgid "Currency"
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,field.price"
+msgid "Price"
+msgstr ""
+
 #: model product.product.message
 msgctxt "product.product.message,model"
 msgid "Message"
@@ -6914,6 +8009,26 @@ msgctxt "stock.picking.batch.activity,field.res_id"
 msgid "Batch Transfer"
 msgstr ""
 
+#: model stock.warehouse.orderpoint.message
+msgctxt "stock.warehouse.orderpoint.message,model"
+msgid "Message"
+msgstr ""
+
+#: model stock.warehouse.orderpoint.message
+msgctxt "stock.warehouse.orderpoint.message,field.res_id"
+msgid "Minimum Inventory Rule"
+msgstr ""
+
+#: model stock.warehouse.orderpoint.activity
+msgctxt "stock.warehouse.orderpoint.activity,model"
+msgid "Activity"
+msgstr ""
+
+#: model stock.warehouse.orderpoint.activity
+msgctxt "stock.warehouse.orderpoint.activity,field.res_id"
+msgid "Minimum Inventory Rule"
+msgstr ""
+
 #: model uom.uom
 msgctxt "uom.uom,view.Archived"
 msgid "Archived"
@@ -6935,6 +8050,11 @@ msgid "e.g. Box of 12"
 msgstr ""
 
 #: model uom.category
+msgctxt "uom.category,view.Unit"
+msgid "Unit"
+msgstr ""
+
+#: model uom.category
 msgctxt "uom.category,view.Kind"
 msgid "Kind"
 msgstr ""
@@ -6950,23 +8070,23 @@ msgid "Inventory"
 msgstr ""
 
 #: model res.config.settings
-msgctxt "res.config.settings,view.Units of Measure"
-msgid "Units of Measure"
+msgctxt "res.config.settings,view.Operations"
+msgid "Operations"
 msgstr ""
 
 #: model res.config.settings
-msgctxt "res.config.settings,view.Storage Locations"
-msgid "Storage Locations"
+msgctxt "res.config.settings,view.Products"
+msgid "Products"
 msgstr ""
 
-#: model ir.actions.act_window
-msgctxt "ir.actions.act_window,stock.action_uom_uom"
-msgid "Units of Measure"
+#: model res.config.settings
+msgctxt "res.config.settings,view.Warehouse"
+msgid "Warehouse"
 msgstr ""
 
 #: model ir.actions.act_window
 msgctxt "ir.actions.act_window,stock.action_uom_category"
-msgid "Units of Measure Categories"
+msgid "Units of Measure"
 msgstr ""
 
 #: model ir.ui.menu
@@ -6987,11 +8107,6 @@ msgstr ""
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,stock.menu_uom_uom"
 msgid "Units of Measure"
-msgstr ""
-
-#: model ir.ui.menu
-msgctxt "ir.ui.menu,stock.menu_uom_category"
-msgid "Units of Measure Categories"
 msgstr ""
 
 #: model product.product
@@ -7040,8 +8155,13 @@ msgid "e.g. Desk Lamp"
 msgstr ""
 
 #: model product.product
-msgctxt "product.product,view.Internal Note"
-msgid "Internal Note"
+msgctxt "product.product,view.Inventory"
+msgid "Inventory"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Logistics"
+msgid "Logistics"
 msgstr ""
 
 #: model product.product
@@ -7052,6 +8172,11 @@ msgstr ""
 #: model product.product
 msgctxt "product.product,view.Purchase"
 msgid "Purchase"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Internal Note"
+msgid "Internal Note"
 msgstr ""
 
 #: model product.category
@@ -7249,11 +8374,6 @@ msgctxt "ir.actions.act_window,stock.action_route"
 msgid "Routes"
 msgstr ""
 
-#: model ir.actions.act_window
-msgctxt "ir.actions.act_window,stock.action_rule"
-msgid "Rules"
-msgstr ""
-
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,stock.menu_stock_warehouse_management"
 msgid "Warehouse Management"
@@ -7277,11 +8397,6 @@ msgstr ""
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,stock.menu_stock_route"
 msgid "Routes"
-msgstr ""
-
-#: model ir.ui.menu
-msgctxt "ir.ui.menu,stock.menu_stock_rule"
-msgid "Rules"
 msgstr ""
 
 #: model stock.move.line
@@ -7407,11 +8522,6 @@ msgstr ""
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,stock.menu_stock_lot"
 msgid "Lots/Serial Numbers"
-msgstr ""
-
-#: model ir.ui.menu
-msgctxt "ir.ui.menu,stock.menu_stock_at_date"
-msgid "Stock at a Date"
 msgstr ""
 
 #: model ir.ui.menu
@@ -7590,6 +8700,16 @@ msgid "Let go of the stock held back for this transfer. What is picked stays."
 msgstr ""
 
 #: model stock.picking
+msgctxt "stock.picking,view.Split"
+msgid "Split"
+msgstr ""
+
+#: model stock.picking
+msgctxt "stock.picking,view.What is ready stays on this transfer. The rest goes to a new one, and waits there."
+msgid "What is ready stays on this transfer. The rest goes to a new one, and waits there."
+msgstr ""
+
+#: model stock.picking
 msgctxt "stock.picking,view.Cancel"
 msgid "Cancel"
 msgstr ""
@@ -7654,11 +8774,6 @@ msgctxt "ir.actions.act_window,stock.action_picking_internal"
 msgid "Internal Transfers"
 msgstr ""
 
-#: model ir.actions.act_window
-msgctxt "ir.actions.act_window,stock.action_picking_all"
-msgid "Transfers"
-msgstr ""
-
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,stock.menu_stock_operations"
 msgid "Operations"
@@ -7677,11 +8792,6 @@ msgstr ""
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,stock.menu_picking_internal"
 msgid "Internal Transfers"
-msgstr ""
-
-#: model ir.ui.menu
-msgctxt "ir.ui.menu,stock.menu_picking_all"
-msgid "All Transfers"
 msgstr ""
 
 #: model stock.backorder.confirmation
@@ -7905,13 +9015,18 @@ msgid "Date"
 msgstr ""
 
 #: model stock.move.line
-msgctxt "stock.move.line,view.Moved Goods"
-msgid "Moved Goods"
+msgctxt "stock.move.line,view.Add to Wave"
+msgid "Add to Wave"
 msgstr ""
 
-#: model ir.actions.act_window
-msgctxt "ir.actions.act_window,stock.action_moves"
-msgid "Moves Analysis"
+#: model stock.move.line
+msgctxt "stock.move.line,view.Puts these goods on one pick round, whichever transfers they are of. What else those transfers move stays behind."
+msgid "Puts these goods on one pick round, whichever transfers they are of. What else those transfers move stays behind."
+msgstr ""
+
+#: model stock.move.line
+msgctxt "stock.move.line,view.Moved Goods"
+msgid "Moved Goods"
 msgstr ""
 
 #: model ir.actions.act_window
@@ -7927,11 +9042,6 @@ msgstr ""
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,stock.menu_move_history"
 msgid "Move History"
-msgstr ""
-
-#: model ir.ui.menu
-msgctxt "ir.ui.menu,stock.menu_moves_analysis"
-msgid "Moves Analysis"
 msgstr ""
 
 #: model stock.picking
@@ -8017,6 +9127,16 @@ msgstr ""
 #: model stock.quant
 msgctxt "stock.quant,view.Incoming Date"
 msgid "Incoming Date"
+msgstr ""
+
+#: model stock.quant
+msgctxt "stock.quant,view.At a Date"
+msgid "At a Date"
+msgstr ""
+
+#: model stock.quant
+msgctxt "stock.quant,view.How much there was on a day gone by."
+msgid "How much there was on a day gone by."
 msgstr ""
 
 #: model stock.quant
@@ -8120,11 +9240,6 @@ msgid "drafts"
 msgstr ""
 
 #: model stock.picking.type
-msgctxt "stock.picking.type,view.of what is open is ready"
-msgid "of what is open is ready"
-msgstr ""
-
-#: model stock.picking.type
 msgctxt "stock.picking.type,view.done in 7 days"
 msgid "done in 7 days"
 msgstr ""
@@ -8155,11 +9270,6 @@ msgid "Moves"
 msgstr ""
 
 #: model product.product
-msgctxt "product.product,view.Stock"
-msgid "Stock"
-msgstr ""
-
-#: model product.product
 msgctxt "product.product,view.On hand:"
 msgid "On hand:"
 msgstr ""
@@ -8187,11 +9297,6 @@ msgstr ""
 #: model res.users.settings
 msgctxt "res.users.settings,view.Inventory"
 msgid "Inventory"
-msgstr ""
-
-#: model res.config.settings
-msgctxt "res.config.settings,view.Operations"
-msgid "Operations"
 msgstr ""
 
 #: model stock.picking
@@ -8324,6 +9429,11 @@ msgctxt "ir.actions.act_window,stock.action_picking_batch_line_slots"
 msgid "Share Out by Slot"
 msgstr ""
 
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,stock.action_picking_batch_stop_lines"
+msgid "Lines Taken Here"
+msgstr ""
+
 #: model stock.picking.batch.line
 msgctxt "stock.picking.batch.line,view.Line to Pick"
 msgid "Line to Pick"
@@ -8347,6 +9457,16 @@ msgstr ""
 #: model stock.picking.batch.line
 msgctxt "stock.picking.batch.line,view.Say yourself who goes short."
 msgid "Say yourself who goes short."
+msgstr ""
+
+#: model stock.picking.batch.line
+msgctxt "stock.picking.batch.line,view.Another Shelf"
+msgid "Another Shelf"
+msgstr ""
+
+#: model stock.picking.batch.line
+msgctxt "stock.picking.batch.line,view.The goods are taken from another place than this one."
+msgid "The goods are taken from another place than this one."
 msgstr ""
 
 #: model stock.picking.batch.line
@@ -8387,6 +9507,11 @@ msgstr ""
 #: model stock.picking.batch
 msgctxt "stock.picking.batch,view.In Progress"
 msgid "In Progress"
+msgstr ""
+
+#: model stock.picking.batch
+msgctxt "stock.picking.batch,view.Waves"
+msgid "Waves"
 msgstr ""
 
 #: model stock.picking.batch
@@ -8569,9 +9694,9 @@ msgctxt "stock.picking.type,view.stock.group_stock_picking_batch"
 msgid "stock.group_stock_picking_batch"
 msgstr ""
 
-#: model res.config.settings
-msgctxt "res.config.settings,view.Batch Picking"
-msgid "Batch Picking"
+#: model stock.picking.type
+msgctxt "stock.picking.type,view.Waves"
+msgid "Waves"
 msgstr ""
 
 #: model ir.ui.menu
@@ -8810,6 +9935,16 @@ msgid "Posted On"
 msgstr ""
 
 #: model stock.count
+msgctxt "stock.count,view.Count Now"
+msgid "Count Now"
+msgstr ""
+
+#: model stock.count
+msgctxt "stock.count,view.Everything still to be counted, of every count under way."
+msgid "Everything still to be counted, of every count under way."
+msgstr ""
+
+#: model stock.count
 msgctxt "stock.count,view.Counts"
 msgid "Counts"
 msgstr ""
@@ -8957,11 +10092,6 @@ msgstr ""
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,stock.menu_stock_counts"
 msgid "Counts"
-msgstr ""
-
-#: model ir.ui.menu
-msgctxt "ir.ui.menu,stock.menu_stock_count_now"
-msgid "Count Now"
 msgstr ""
 
 #: model ir.ui.menu
@@ -9405,16 +10535,6 @@ msgid "Storage Categories"
 msgstr ""
 
 #: model stock.picking
-msgctxt "stock.picking,view.Accept All"
-msgid "Accept All"
-msgstr ""
-
-#: model stock.picking
-msgctxt "stock.picking,view.Every line not decided on yet is accepted. What is rejected goes to quarantine, and its return is proposed."
-msgid "Every line not decided on yet is accepted. What is rejected goes to quarantine, and its return is proposed."
-msgstr ""
-
-#: model stock.picking
 msgctxt "stock.picking,view.Next Transfer"
 msgid "Next Transfer"
 msgstr ""
@@ -9435,8 +10555,8 @@ msgid "Inspection"
 msgstr ""
 
 #: model stock.picking
-msgctxt "stock.picking,view.Say of each line whether its goods are accepted. When part of a line is not, lower its quantity and add a line for the rest."
-msgid "Say of each line whether its goods are accepted. When part of a line is not, lower its quantity and add a line for the rest."
+msgctxt "stock.picking,view.Mark what is rejected: the rest goes on as accepted. When only part of a line is rejected, lower its quantity and add a line for the rest."
+msgid "Mark what is rejected: the rest goes on as accepted. When only part of a line is rejected, lower its quantity and add a line for the rest."
 msgstr ""
 
 #: model stock.picking
@@ -9530,8 +10650,13 @@ msgid "Pack Date"
 msgstr ""
 
 #: model stock.package
-msgctxt "stock.package,view.Put in Pack"
-msgid "Put in Pack"
+msgctxt "stock.package,view.Nest"
+msgid "Nest"
+msgstr ""
+
+#: model stock.package
+msgctxt "stock.package,view.Puts the packages chosen into one bigger package."
+msgid "Puts the packages chosen into one bigger package."
 msgstr ""
 
 #: model stock.package
@@ -9555,8 +10680,8 @@ msgid "Package"
 msgstr ""
 
 #: model stock.package
-msgctxt "stock.package,view.Put this package into a new one."
-msgid "Put this package into a new one."
+msgctxt "stock.package,view.Puts this package into a new, bigger one."
+msgid "Puts this package into a new, bigger one."
 msgstr ""
 
 #: model stock.package
@@ -9619,11 +10744,6 @@ msgctxt "stock.picking,view.Say how much of what is packed together."
 msgid "Say how much of what is packed together."
 msgstr ""
 
-#: model stock.picking
-msgctxt "stock.picking,view.Add packages to move whole"
-msgid "Add packages to move whole"
-msgstr ""
-
 #: model stock.move.line
 msgctxt "stock.move.line,view.Put in Pack"
 msgid "Put in Pack"
@@ -9632,11 +10752,6 @@ msgstr ""
 #: model stock.move.line
 msgctxt "stock.move.line,view.Take out of Pack"
 msgid "Take out of Pack"
-msgstr ""
-
-#: model res.config.settings
-msgctxt "res.config.settings,view.Packages"
-msgid "Packages"
 msgstr ""
 
 #: model ir.ui.menu
@@ -9670,8 +10785,8 @@ msgid "Putaway Rules"
 msgstr ""
 
 #: model product.product
-msgctxt "product.product,view.Transfers"
-msgid "Transfers"
+msgctxt "product.product,view.Notes on Transfers"
+msgid "Notes on Transfers"
 msgstr ""
 
 #: model product.product
@@ -9727,16 +10842,6 @@ msgstr ""
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,stock.menu_product_tags"
 msgid "Product Tags"
-msgstr ""
-
-#: model ir.actions.act_window
-msgctxt "ir.actions.act_window,stock.action_product_stock"
-msgid "Stock by Product"
-msgstr ""
-
-#: model ir.ui.menu
-msgctxt "ir.ui.menu,stock.menu_product_stock"
-msgid "Stock by Product"
 msgstr ""
 
 #: model stock.quant.relocate
@@ -9859,16 +10964,6 @@ msgctxt "stock.forecast,view.Transfers that are confirmed count on their planned
 msgid "Transfers that are confirmed count on their planned day, late ones today. Drafts do not count."
 msgstr ""
 
-#: model ir.actions.act_window
-msgctxt "ir.actions.act_window,stock.action_stock_forecast"
-msgid "Forecast"
-msgstr ""
-
-#: model ir.ui.menu
-msgctxt "ir.ui.menu,stock.menu_stock_forecast"
-msgid "Forecast"
-msgstr ""
-
 #: model stock.put.in.pack
 msgctxt "stock.put.in.pack,view.Goods to Pack"
 msgid "Goods to Pack"
@@ -9940,23 +11035,13 @@ msgid "Packing"
 msgstr ""
 
 #: model stock.picking
+msgctxt "stock.picking,view.Add packages to move whole"
+msgid "Add packages to move whole"
+msgstr ""
+
+#: model stock.picking
 msgctxt "stock.picking,view.No goods are held back or picked yet."
 msgid "No goods are held back or picked yet."
-msgstr ""
-
-#: model stock.picking
-msgctxt "stock.picking,view.Left to Pack"
-msgid "Left to Pack"
-msgstr ""
-
-#: model stock.picking
-msgctxt "stock.picking,view.Everything on this transfer is packed."
-msgid "Everything on this transfer is packed."
-msgstr ""
-
-#: model stock.picking
-msgctxt "stock.picking,view.All Items"
-msgid "All Items"
 msgstr ""
 
 #: model stock.picking
@@ -9967,4 +11052,259 @@ msgstr ""
 #: model stock.picking
 msgctxt "stock.picking,view.Packages"
 msgid "Packages"
+msgstr ""
+
+#: model stock.picking
+msgctxt "stock.picking,view.Nest"
+msgid "Nest"
+msgstr ""
+
+#: model stock.picking
+msgctxt "stock.picking,view.Puts the packages chosen into one bigger package."
+msgid "Puts the packages chosen into one bigger package."
+msgstr ""
+
+#: model stock.picking
+msgctxt "stock.picking,view.In"
+msgid "In"
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,view.Add to Wave"
+msgid "Add to Wave"
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,view.A new wave"
+msgid "A new wave"
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,view.Nobody yet"
+msgid "Nobody yet"
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,view.Of a transfer that moves more than this, only this goes. The rest stays on it."
+msgid "Of a transfer that moves more than this, only this goes. The rest stays on it."
+msgstr ""
+
+#: model stock.add.to.wave
+msgctxt "stock.add.to.wave,view.Close"
+msgid "Close"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,stock.action_goods_to_pick"
+msgid "Goods to Pick"
+msgstr ""
+
+#: model stock.picking.batch
+msgctxt "stock.picking.batch,view.Goods to Pick"
+msgid "Goods to Pick"
+msgstr ""
+
+#: model stock.picking.batch
+msgctxt "stock.picking.batch,view.Everything waiting to be picked, whichever transfers it is of. Choose some and add them to a wave."
+msgid "Everything waiting to be picked, whichever transfers it is of. Choose some and add them to a wave."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Not Snoozed"
+msgid "Not Snoozed"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Auto"
+msgid "Auto"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Manual"
+msgid "Manual"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.From the Forecast"
+msgid "From the Forecast"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Archived"
+msgid "Archived"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Warehouse"
+msgid "Warehouse"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Product"
+msgid "Product"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Order"
+msgid "Order"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Automate"
+msgid "Automate"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Snooze"
+msgid "Snooze"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Replenishment Rule"
+msgid "Replenishment Rule"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Ask for as many as there may be at most: what is missing is brought by the routes of the product, bought or from another warehouse."
+msgid "Ask for as many as there may be at most: what is missing is brought by the routes of the product, bought or from another warehouse."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Order now, and from now on by itself whenever the forecast falls below the least."
+msgid "Order now, and from now on by itself whenever the forecast falls below the least."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Suggest Limits"
+msgid "Suggest Limits"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.The least and the most there should be, from how much customers take in a day."
+msgid "The least and the most there should be, from how much customers take in a day."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Not to be shown among the rules to look at for a while."
+msgid "Not to be shown among the rules to look at for a while."
+msgstr ""
+
+#: model stock.orderpoint.snooze
+msgctxt "stock.orderpoint.snooze,view.Snooze"
+msgid "Snooze"
+msgstr ""
+
+#: model stock.orderpoint.snooze
+msgctxt "stock.orderpoint.snooze,view.Discard"
+msgid "Discard"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,view.Min - Max Suggestion"
+msgid "Min - Max Suggestion"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,view.Save"
+msgid "Save"
+msgstr ""
+
+#: model stock.replenishment.info
+msgctxt "stock.replenishment.info,view.Discard"
+msgid "Discard"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,stock.action_orderpoints"
+msgid "Replenishment"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,view.Replenish"
+msgid "Replenish"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,view.Confirm"
+msgid "Confirm"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,view.Discard"
+msgid "Discard"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,stock.action_product_replenish"
+msgid "Low on stock? Let's replenish."
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,stock.action_product_orderpoints"
+msgid "Reordering Rules"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Replenish"
+msgid "Replenish"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Reordering Rules"
+msgid "Reordering Rules"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,stock.menu_stock_replenish"
+msgid "Replenishment"
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,view.Product Labels"
+msgid "Product Labels"
+msgstr ""
+
+#: model product.label.layout.line
+msgctxt "product.label.layout.line,view.Lot Labels"
+msgid "Lot Labels"
+msgstr ""
+
+#: model stock.location
+msgctxt "stock.location,view.Location Labels"
+msgid "Location Labels"
+msgstr ""
+
+#: model stock.picking.type
+msgctxt "stock.picking.type,view.Operation Type Labels"
+msgid "Operation Type Labels"
+msgstr ""
+
+#: model stock.lot
+msgctxt "stock.lot,view.Lot/Serial Number Labels"
+msgid "Lot/Serial Number Labels"
+msgstr ""
+
+#: model stock.package
+msgctxt "stock.package,view.Package Contents"
+msgid "Package Contents"
+msgstr ""
+
+#: model stock.package
+msgctxt "stock.package,view.Unit"
+msgid "Unit"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,view.Print Labels"
+msgid "Print Labels"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,view.Print"
+msgid "Print"
+msgstr ""
+
+#: model product.label.layout
+msgctxt "product.label.layout,view.Close"
+msgid "Close"
 msgstr ""

@@ -30,11 +30,13 @@ namespace Strata::Server
 		constexpr std::string_view KeyPurpose = "certificate key";
 
 		// Every one kept: there is one at the most, but for what a server before 733 left.
+		// access: the server's own, which it encrypts with; a person reaches them through the Settings screen's routes alone (AnswerCertificate)
 		FRecordset AllKept(const Strata::FEnv& Env)
 		{
 			return Base::Search(Env.Sudo()["ir.certificate"], FDomain{});
 		}
 		// The one that counts, as the front door takes it too (GivenCertificateIn): the one given last.
+		// access: as above
 		FRecordset Kept(const Strata::FEnv& Env)
 		{
 			return Base::Search(Env.Sudo()["ir.certificate"], FDomain{}.OrderBy("id desc").Limit(1));
@@ -159,6 +161,7 @@ namespace Strata::Server
 		const std::vector<std::string> Names = Core::NamesOfCertificate(Pair.Certificate);
 		KeepOneAtATime(Env);
 		Base::Unlink(AllKept(Env));
+		// access: as AllKept
 		Base::Create(Env.Sudo()["ir.certificate"], Env.Vals({{"name", Names.empty() ? std::string("?") : Names.front()}, {"names", Core::NamesOfCertificateText(Pair.Certificate)}, {"certificate", Pair.Certificate}, {"sealed_key", Base::SealSecret(Env, KeyPurpose, Pair.Key)}, {"fingerprint", Core::CertificateFingerprint(Pair.Certificate)}, {"issuer", Core::CertificateIssuer(Pair.Certificate)}, {"ends_at", FValue(FDatetimeValue{Core::CertificateEndsAt(Pair.Certificate)})}}));
 	}
 
@@ -175,6 +178,7 @@ namespace Strata::Server
 		{
 			return std::nullopt;
 		}
+		// access: as AllKept; the key goes to what encrypts and to nobody else
 		return Core::FCertificate{.Certificate = std::string(Row.Get("certificate").AsStr()), .Key = Core::OpenSecret(KeyPurpose, Row.Sudo().Get("sealed_key").AsStr())};
 	}
 	std::optional<Core::FCertificate> StoredCertificateIn(const std::string& Connection)

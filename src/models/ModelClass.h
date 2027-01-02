@@ -156,6 +156,9 @@ namespace Strata::Core
 		// Fields the base model looks after itself; -1: the model has none.
 		int CreateDateSlot = -1, WriteDateSlot = -1, CreateUidSlot = -1, WriteUidSlot = -1, ActiveSlot = -1;
 		std::string NameText{}, Table{}, Description{}, OriginApp{};
+		bool bFromRecords = false;        // declared in records of the database (FModelDef::bFromRecords)
+		st_name ShapedLike = 0;           // a list's own table: the abstract model that says what its records look like
+		std::string ListedBy{};           // the same: the app that declared the list
 		std::string InsidersValue{};      // with InsidersField
 		std::string OrderSpec{};          // as declared: "name, id desc"
 		std::vector<FStoreOrder> Order{}; // the same, checked; empty: by id
@@ -238,6 +241,7 @@ namespace Strata::Core
 		FField::FTargets Referrers{};                 // stored many2one fields anywhere that point at this model
 		FField::FTargets AddedUpBy{};                 // computed fields anywhere worked out from this model's records as a whole
 		std::vector<FField::FTrigger> GoneTriggers{}; // computed fields to work out again when a record of this model is deleted
+		bool bLinksRead = false;                      // some computed field is worked out through a link or a list of this model
 		// By compute method: the models it reads from, each with a 1 for every field that the fields it works
 		// out do not say they depend on (st_cache.undeclared).
 		std::unordered_map<uint32_t, std::vector<std::pair<FModelClass*, std::vector<uint8_t>>>> Undeclared{};

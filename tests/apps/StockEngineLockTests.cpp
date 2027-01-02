@@ -5,6 +5,7 @@
 #include "StockEngineWorld.h"
 #include "Harness.h"
 #include "Strata/Base.h"
+#include "Strata/Host.h"
 #include "stock/StockMoves.h"
 #include "worlds/LoginWorld.h"
 
@@ -62,6 +63,70 @@ namespace
 			CheckNoCircle(StandBetween({"stock_quant", Newer}, StepOn(Stock::ConfirmMoves, Move), {"stock_quant", Older}));
 			AsSystem([&](FEnv& Env)
 			{ CHECK_EQ(StateOf(Env["stock.move"].Browse({Move})), "assigned"); });
+		});
+
+		Run("stock engine: many moves reserve in one step as they would one after the other: the first asked is the first served", []
+		{
+			const FEngineWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const auto Item = [&](const char* Name)
+				{ return Base::Create(Env["product.product"], Env.Vals({{"name", Name}, {"is_storable", true}})).Id(); };
+				const st_id Bulb = Item("Bulb");
+				const st_id Bin = World.MakePlace(Env, "Bin 1");
+				Env.Commit();
+				World.Receive(5);
+				World.Receive(3, Bulb, Bin);
+				std::vector<st_id> Moves;
+				const auto Wants = [&](st_id Product, double Quantity)
+				{ Moves.push_back(World.MakeMove(Env, World.Shelf, World.Customers, 0, Quantity, 0, Product)); };
+				Wants(World.Product, 2);
+				Wants(Bulb, 3);
+				Wants(World.Product, 2);
+				Wants(World.Product, 2);
+				Wants(Bulb, 1);
+				const FRecordset Asked = Env["stock.move"].Browse(Moves);
+				Asked.Call(Stock::ConfirmMoves);
+				Asked.Call(Stock::ReserveMoves);
+				std::string Held;
+				for (const FRecordset&& Move : Asked)
+				{
+					Held += std::to_string(static_cast<int>(Move.Get("quantity").AsFloat())) + " " + StateOf(Move) + ", ";
+				}
+				CHECK_EQ(Held, "2 assigned, 3 assigned, 2 assigned, 1 partially_available, 0 confirmed, ");
+				CHECK((World.OnShelf(Env) == std::pair(5.0, 5.0)));
+				Env.Rollback();
+			});
+		});
+
+		Run("stock engine: many moves reserving at once pass over stock somebody keeps, and wait for nobody while other stock is enough", []
+		{
+			const FEngineWorld World;
+			st_id Bulb = 0;
+			st_id Bin = 0;
+			AsSystem([&](FEnv& Env)
+			{
+				Bulb = Base::Create(Env["product.product"], Env.Vals({{"name", "Bulb"}, {"is_storable", true}})).Id();
+				Bin = World.MakePlace(Env, "Bin 1");
+				Env.Commit();
+			});
+			World.Receive(5);
+			World.Receive(5, 0, Bin);
+			World.Receive(5, Bulb);
+			const Host::FEnvPtr TheirHandle = Host::NewEnv();
+			const FEnv Their(TheirHandle.get());
+			Their["stock.quant"].Browse({QuantAt(Their, World.Shelf, World.Product)}).LockForChange();
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Moves = Env["stock.move"].Browse({World.MakeMove(Env, World.Shelf, World.Customers, 0, 2), World.MakeMove(Env, World.Shelf, World.Customers, 0, 2, 0, Bulb)});
+				Moves.Call(Stock::ConfirmMoves);
+				Moves.Call(Stock::ReserveMoves);
+				CHECK_EQ(StateOf(Moves[0]), "assigned");
+				CHECK_EQ(StateOf(Moves[1]), "assigned");
+				CHECK((FEngineWorld::OnShelf(Env, Bin, World.Product) == std::pair(5.0, 2.0)));
+				Env.Rollback();
+			});
+			Their.Rollback();
 		});
 
 		Run("stock engine: a line given another place keeps its move before the quants it holds from", []

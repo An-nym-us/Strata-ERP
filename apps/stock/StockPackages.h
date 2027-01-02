@@ -48,6 +48,7 @@ struct FStockPackageType : Strata::TModel<FStockPackageType>
 	Strata::FChar Barcode = Char("barcode").String("Barcode").Copy(false);
 	Strata::FMany2one CompanyId = Many2one("company_id", "res.company").String("Company").Index().Help("Empty: every company's.");
 	Strata::FSelection PackageUse = Selection("package_use", {{"disposable", "Disposable Box"}, {"reusable", "Reusable Box"}}).String("Package Use").Required().Default("disposable").Help("A disposable box goes along when everything in it is taken. A reusable one is emptied and stays, unless it is put on the transfer itself.");
+	Strata::FMany2many RouteIds = Many2many("route_ids", "stock.route").String("Routes").Domain("[('package_type_selectable', '=', True)]").Groups("stock.group_stock_multi_locations").Help("The way goods go on that arrive in such a package. They count before those of the product.");
 
 	Strata::FConstraint BarcodeUnique = Unique("barcode_uniq", {"barcode"}, "A barcode can only be given to one package type.");
 	Strata::FConstraint HeightNotNegative = Check("positive_height", Strata::FDomain{{.Field = "height", .OperatorCode = ST_GE, .Value = 0.0}}, "The height cannot be negative.");
@@ -73,7 +74,7 @@ namespace Stock
 	template <typename TDeclared>
 	TDeclared& ReadsContents(TDeclared& Field)
 	{
-		return Field.Depends({"quant_ids", "quant_ids.package_id", "quant_ids.quantity", "quant_ids.product_id", "quant_ids.product_id.weight", "child_package_ids", "parent_package_id", "location_id", "company_id", "package_type_id", "package_type_id.package_use", "package_type_id.base_weight"});
+		return Field.Depends({"quant_ids", "quant_ids.package_id", "quant_ids.quantity", "quant_ids.product_id", "quant_ids.product_id.weight", "child_package_ids", "parent_package_id", "package_dest_id", "location_id", "company_id", "package_type_id", "package_type_id.package_use", "package_type_id.base_weight"}).DependsOnModels({"stock.package", "stock.move.line"});
 	}
 } // namespace Stock
 
@@ -98,6 +99,9 @@ struct FStockPackage : Strata::TModel<FStockPackage>
 	Strata::FMany2one PackageTypeId = Many2one("package_type_id", "stock.package.type").String("Package Type").Index().OnDelete(Strata::Restrict);
 	Strata::FMany2one LocationId = Many2one("location_id", "stock.location").String("Location").Index().Readonly().Copy(false).Help("Where what it holds is. A transfer moves it.");
 	Strata::FMany2one ParentPackageId = Many2one("parent_package_id", "stock.package").String("Container").Index().OnDelete(Strata::Restrict).Copy(false).Help("The package this one is in. Both are at the same place.");
+	// Odoo 19's package_dest_id. Written by the engine alone: packed on a transfer, a package stands in the other one only once
+	// the transfer is done.
+	Strata::FMany2one PackageDestId = Many2one("package_dest_id", "stock.package").String("Goes Into").Index().Readonly().Copy(false).Help("The package an open transfer puts this one into.");
 	Strata::FOne2many ChildPackageIds = One2many("child_package_ids", "stock.package", "parent_package_id").String("Contained Packages");
 	Strata::FMany2one CompanyId = Many2one("company_id", "res.company").String("Company").Index().Readonly().DefaultFrom("_default_company");
 	Strata::FOne2many QuantIds = One2many("quant_ids", "stock.quant", "package_id").String("Bulk Content").Readonly();

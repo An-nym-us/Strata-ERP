@@ -110,40 +110,43 @@ namespace Strata
 				return Left == Right;
 			}
 		}
+		// The nearest whole number, halves away from zero. The value is nudged by its last bit first, as Odoo does: what was
+		// worked out to be a half is often held as a hair under it.
+		inline double NearestWhole(double Value) noexcept
+		{
+			return IsNothing(Value) || !std::isfinite(Value) ? Value : std::round(Value + std::copysign(std::ldexp(1.0, std::ilogb(Value) - 52), Value));
+		}
+		// What `Value` was rounded to; itself where that is no number a double holds: one so large has nothing to round.
+		inline double RoundedOr(double Rounded, double Value) noexcept
+		{
+			return std::isfinite(Rounded) ? Rounded : Value;
+		}
 	} // namespace Detail
 
-	// A number kept to so many decimals, halves away from zero: RoundDigits(2.675, 2)
-	// is 2.68. 2.675 is held as a hair under it, so the value is nudged by its last
-	// bit first, as Odoo does.
+	// A number kept to so many decimals, halves away from zero: RoundDigits(2.675, 2) is 2.68.
 	inline double RoundDigits(double Value, int Digits)
 	{
-		if (Detail::IsNothing(Value) || Digits < 0 || Digits > 15)
+		if (Digits < 0 || Digits > 15)
 		{
 			return Value;
 		}
 		static constexpr std::array<double, 16> Powers{{1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15}};
 		const double Power = Powers.at(NumberCutTo<size_t>(Digits));
-		double Scaled = Value * Power;
-		Scaled += std::copysign(std::ldexp(1.0, std::ilogb(Scaled) - 52), Scaled);
-		return std::round(Scaled) / Power;
+		return Detail::RoundedOr(Detail::NearestWhole(Value * Power) / Power, Value);
 	}
 	// The same, to the nearest multiple of `Rounding`: 0.01 for cents, 0.05 for five-cent steps, 1 for whole units.
 	inline double RoundTo(double Value, double Rounding) noexcept
 	{
-		if (Detail::IsNothing(Value) || !(Rounding > 0))
+		if (!(Rounding > 0))
 		{
 			return Value;
 		}
 		const double Inverse = 1 / Rounding;
 		if (Inverse >= 1 && Inverse <= 1e15 && std::fabs(Inverse - std::round(Inverse)) < 1e-9 * Inverse)
 		{ // so many steps to the unit: dividing by a whole number keeps 12.35 exactly 12.35
-			double Scaled = Value * std::round(Inverse);
-			Scaled += std::copysign(std::ldexp(1.0, std::ilogb(Scaled) - 52), Scaled);
-			return std::round(Scaled) / std::round(Inverse);
+			return Detail::RoundedOr(Detail::NearestWhole(Value * std::round(Inverse)) / std::round(Inverse), Value);
 		}
-		double Steps = Value / Rounding;
-		Steps += std::copysign(std::ldexp(1.0, std::ilogb(Steps) - 52), Steps);
-		return std::round(Steps) * Rounding;
+		return Detail::RoundedOr(Detail::NearestWhole(Value / Rounding) * Rounding, Value);
 	}
 
 	// Top divided by Bottom, or Fallback where that has no answer: a division by zero, the one division of whole numbers
@@ -227,7 +230,14 @@ namespace Strata
 				Out += '-';
 				YearNumber = -YearNumber;
 			}
-			Detail::PutDigits(Out, YearNumber, 4);
+			if (YearNumber > 9999)
+			{ // no field holds such a day; one worked out is said as it is
+				Out += std::to_string(YearNumber);
+			}
+			else
+			{
+				Detail::PutDigits(Out, YearNumber, 4);
+			}
 			Out += '-';
 			Detail::PutDigits(Out, MonthNumber, 2);
 			Out += '-';
@@ -284,14 +294,14 @@ namespace Strata
 		}
 		[[nodiscard]] FDateValue Date() const noexcept
 		{
-			return FDateValue{Micros >= 0 ? Micros / Detail::MicrosPerDay : -((-Micros + Detail::MicrosPerDay - 1) / Detail::MicrosPerDay)};
+			return FDateValue{(Micros / Detail::MicrosPerDay) - ((Micros % Detail::MicrosPerDay) < 0 ? 1 : 0)};
 		}
 		// As Odoo writes it: "2026-12-31 23:59:59", with the fraction of a second after it when there is one.
 		[[nodiscard]] std::string ToString() const
 		{
-			const FDateValue Day = Date();
-			const int64_t Rest = Micros - (Day.Days * Detail::MicrosPerDay);
-			std::string Out = Day.ToString();
+			const int64_t Past = Micros % Detail::MicrosPerDay;
+			const int64_t Rest = Past < 0 ? Past + Detail::MicrosPerDay : Past; // since that day began
+			std::string Out = Date().ToString();
 			Out += ' ';
 			Detail::PutDigits(Out, Rest / Detail::MicrosPerHour, 2);
 			Out += ':';

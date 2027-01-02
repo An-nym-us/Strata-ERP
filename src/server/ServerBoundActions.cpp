@@ -39,6 +39,7 @@ namespace Strata::Server
 		// The action, if it is one of `Model`'s the person may run. Any other is answered as one that is not there.
 		FRecordset UsableAction(const FRequest& ClientRequest, const FModelClass* Model, st_id Id)
 		{
+			// access: MayUse, right below; the records it works on are the person's own request
 			const FRecordset Action = Strata::FEnv(ClientRequest.Env()->Raw()).Sudo()["ir.actions.server"].Browse({Id}).Exists();
 			if (Action.IsEmpty() || TextIn(Action, "model_name") != Model->NameText || !MayUse(ClientRequest, Action))
 			{
@@ -66,9 +67,8 @@ namespace Strata::Server
 				Next = DoCall(ClientRequest, Model, TextIn(Action, "method"), FJson{{"ids", Ids}})["result"];
 				return Next;
 			}
-			if (Depth >= FIrActionsServer::DeepestChain) // untested: saving refuses deeper ones; one changed under it since is stopped here
+			if (Depth >= FIrActionsServer::DeepestChain) // saving refuses deeper ones, but looks at what is under an action, not over it
 			{
-				// untested: as above
 				RefuseRequest(400, "multi actions go " + std::to_string(FIrActionsServer::DeepestChain) + " actions deep at the most");
 			}
 			const FRecordset Children = Base::Search(Action.Env()["ir.actions.server"], FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Action.Related("child_ids").Ids())}}.OrderBy("sequence, id"));
@@ -137,7 +137,7 @@ namespace Strata::Server
 
 	FJson OtherActionJson(const FRequest& ClientRequest, const std::string& Kind, st_id Id)
 	{
-		const Strata::FEnv System = Strata::FEnv(ClientRequest.Env()->Raw()).Sudo();
+		const Strata::FEnv System = Strata::FEnv(ClientRequest.Env()->Raw()).Sudo(); // access: FillOtherAction, which gives none that is not for them
 		if (Kind != "ir.actions.server" && Kind != "ir.actions.act_url" && Kind != "ir.actions.client")
 		{
 			return nullptr;
@@ -153,7 +153,7 @@ namespace Strata::Server
 
 	FJson BoundActions(const FRequest& ClientRequest, const FModelClass* Model)
 	{
-		const Strata::FEnv System = Strata::FEnv(ClientRequest.Env()->Raw()).Sudo();
+		const Strata::FEnv System = Strata::FEnv(ClientRequest.Env()->Raw()).Sudo(); // access: MayUse, for each of them below
 		const FRecordset Bound = Base::Search(System["ir.actions.server"], FDomain{{.Field = "binding_model_id.model", .OperatorCode = ST_EQ, .Value = FValue(std::string_view(Model->NameText))}, {.Field = "binding_type", .OperatorCode = ST_EQ, .Value = "action"}}.OrderBy("sequence, name, id"));
 		FJson Out = FJson::array();
 		for (uint32_t Index = 0; Index < Bound.Num(); ++Index)

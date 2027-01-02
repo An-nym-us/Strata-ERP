@@ -15,7 +15,8 @@ namespace Strata
 	// ---- declaring fields ------------------------------------------------------
 
 	// Names as one text with commas between them, the way the host takes a list of names.
-	inline std::string InOneText(std::initializer_list<std::string_view> Names)
+	template <class FNames>
+	std::string InOneText(const FNames& Names)
 	{
 		std::string All;
 		for (const std::string_view Name : Names)
@@ -170,6 +171,17 @@ namespace Strata
 		{
 			return Attr("depends", FValue(InOneText(Paths)));
 		}
+		// The same of a list that is known only while the app runs (FApp::DeclareFromRecords).
+		FFieldSpec& Depends(TListView<const std::string> Paths) // since 19
+		{
+			return Attr("depends", FValue(InOneText(Paths)));
+		}
+		// Of a computed field declared out of records (FApp::DeclareFromRecords): the rule its method goes by, in any words. When it
+		// changes, the field is worked out again for every record, as when Depends() does.
+		FFieldSpec& RuleText(std::string_view Rule) // since 19
+		{
+			return Attr("rule_text", FValue(Rule));
+		}
 		// The total of a number on the record's children, worked out each time it is read, in one statement for all the
 		// records read, from the children the reader may see: SumOf("order_ids", "amount_total"). Use it, not a stored
 		// compute, for what adds up records other people change at the same time (a customer's orders): a stored one
@@ -303,6 +315,27 @@ namespace Strata
 			return Text;
 		}
 	};
+	// Choices as they are known only while the app runs: value and words.
+	using FChoiceList = std::vector<std::pair<std::string, std::string>>; // since 19
+
+	namespace Detail
+	{
+		// The same text as FFieldSpec::Selection makes of a list written in the code. These come from records, so they are looked
+		// at: a line break or a "=" in a value would make other choices of them.
+		inline std::string ChoicesInOneText(const FChoiceList& Choices)
+		{
+			std::string Text;
+			for (const auto& [Value, Words] : Choices)
+			{
+				if (Value.empty() || Value.find_first_of("=\r\n") != std::string::npos || Words.find_first_of("\r\n") != std::string::npos)
+				{
+					throw FError("the choice '" + Words + "' has no value, a value with '=' in it, or more than one line");
+				}
+				Text.append(Text.empty() ? "" : "\n").append(Value).append("=").append(Words);
+			}
+			return Text;
+		}
+	} // namespace Detail
 
 	inline FFieldSpec Boolean() noexcept
 	{
@@ -363,6 +396,13 @@ namespace Strata
 		Spec.Selection(Items);
 		return Spec;
 	}
+	// The same of a list that is known only while the app runs (FApp::DeclareFromRecords). Throws for a choice that cannot be one.
+	inline FFieldSpec SelectionOf(const FChoiceList& Choices) // since 19
+	{
+		FFieldSpec Spec(ST_F_SELECTION);
+		Spec.Attr("selection", FValue(Detail::ChoicesInOneText(Choices)));
+		return Spec;
+	}
 	// A link to one record of any of these models, each with the words a screen shows for it:
 	// Reference({{"res.partner", "Contact"}, {"sale.order", "Order"}}). Kept as "res.partner,5".
 	inline FFieldSpec Reference(std::initializer_list<std::pair<std::string_view, std::string_view>> Models)
@@ -390,18 +430,16 @@ namespace Strata
 		FFieldSpec Spec(ST_F_MANY2MANY);
 		Spec.Attr("comodel", FValue(Comodel));
 		return Spec;
-	} // Files: links to their rows in ir.attachment (base/models/ir_attachment.h). A copy of a record starts without them.
+	}
+	// Files: links to their rows in ir.attachment (base/models/ir_attachment.h). A copy of a record gets files of its own of the same
+	// bytes, those its maker may see, unless the field says Copy(false).
 	inline FFieldSpec File()
 	{
-		FFieldSpec Spec = Many2one("ir.attachment");
-		Spec.Copy(false);
-		return Spec;
+		return Many2one("ir.attachment");
 	}
 	inline FFieldSpec Files()
 	{
-		FFieldSpec Spec = Many2many("ir.attachment");
-		Spec.Copy(false);
-		return Spec;
+		return Many2many("ir.attachment");
 	}
 	// A picture, shown as one.
 	inline FFieldSpec Image()
@@ -442,7 +480,8 @@ namespace Strata
 
 		// A rule or an index over some fields, as an app declares it; or, for a reason of st_constraint that runs a method,
 		// has the method `Name` run when `Fields` change.
-		FModelBuilder& OverFields(st_constraint Kind, std::string_view Name, std::initializer_list<std::string_view> Fields, const st_domain* Among, std::string_view Message)
+		template <class FNames>
+		FModelBuilder& OverFields(st_constraint Kind, std::string_view Name, const FNames& Fields, const st_domain* Among, std::string_view Message)
 		{
 			std::vector<st_name> Names;
 			for (const std::string_view Field : Fields)
@@ -514,7 +553,8 @@ namespace Strata
 			return OverFields(ST_C_UNIQUE_KEY, Name, Fields, nullptr, Message);
 		}
 		// An index over these fields, in this order, of the records meeting `Among` (all when it is empty): records found by
-		// those fields together, or only among a few, are found faster. It refuses nothing.
+		// those fields together, or only among a few, are found faster. It refuses nothing. A field may say " desc" behind its
+		// name: an index in just the order of a list, such as {"priority desc", "date", "id desc"}, gives its first page at once.
 		FModelBuilder& Index(std::string_view Name, std::initializer_list<std::string_view> Fields, const FDomain& Among = FDomain())
 		{
 			const st_domain Raw = Among.Raw();
@@ -525,6 +565,11 @@ namespace Strata
 		// Runs `Method` (it takes and returns nothing) on records when one of
 		// `Fields` is written; it throws to refuse the change.
 		FModelBuilder& Constrains(std::string_view Method, std::initializer_list<std::string_view> Fields)
+		{
+			return OverFields(ST_C_METHOD, Method, Fields, nullptr, {});
+		}
+		// The same of a list that is known only while the app runs (FApp::DeclareFromRecords).
+		FModelBuilder& Constrains(std::string_view Method, TListView<const std::string> Fields) // since 19
 		{
 			return OverFields(ST_C_METHOD, Method, Fields, nullptr, {});
 		}
@@ -556,6 +601,12 @@ namespace Strata
 		{
 			GApi->def_rule_on(Definition, Detail::MakePermanentName(Key), Detail::MakePermanentName(Role), Mode);
 			return *this;
+		}
+		// The rule `Key` of this app was `Formerly` ("<app>.<key>") until now: another app's, with the model it is about, or this
+		// one's under another key. The database's rule goes on as this one, for every role that has it. More than one may be named.
+		FModelBuilder& RuleFormerly(std::string_view Key, std::string_view Formerly) // since 19
+		{
+			return Attr("rule_formerly", FValue(std::string(Key) + "=" + std::string(Formerly)));
 		}
 		// Each of its records is about one field of the record it belongs to, named in `Field` (a
 		// change in a record's history): who may not see that field is not shown the record either.
@@ -631,6 +682,65 @@ namespace Strata
 		}
 	};
 
+	// What FApp::DeclareFromRecords gives an app to put its models and fields into. Good until the function returns, on the
+	// thread it is called on; a hook, a route or a data file of an app is not declared here. A method may come with them, to work
+	// a field out (stored, with Depends()), to give its default or its board's columns, or to check records (Constrains): its
+	// name begins with _ and is no method's yet on any model it comes to.
+	class FDeclaring // since 19
+	{
+		st_appdef* Definition;
+
+	public:
+		explicit FDeclaring(st_appdef* Made) noexcept
+			: Definition(Made)
+		{
+		}
+
+		// A model of this database alone. Its name begins with x_ and has at the most 36 small letters, digits and _.
+		FModelBuilder Model(std::string_view Name)
+		{
+			return FModelBuilder(GApi->def_model(Definition, Detail::MakePermanentName(Name), 0));
+		}
+		// Fields for a model an app ships. Their names begin with x_ and have at the most 40 letters.
+		FModelBuilder Extend(std::string_view Name)
+		{
+			return FModelBuilder(GApi->def_model(Definition, Detail::MakePermanentName(Name), 1));
+		}
+		// This field, or without one this whole model, is declared but cannot be now. What it holds is kept, and its name: one
+		// that is passed over without a word counts as taken away, and administrators are offered to delete what it left.
+		FDeclaring& LeaveOut(std::string_view Model, std::string_view Field, std::string_view Why) // since 19
+		{
+			GApi->def_leave_out(Definition, Detail::MakePermanentName(Model), Field.empty() ? 0 : Detail::MakePermanentName(Field), Why.data(), Why.size());
+			return *this;
+		}
+	};
+
+	namespace Detail
+	{
+		template <class F>
+		struct TDeclareTramp
+		{
+			// untested: checked when compiled; a test that broke it would not build
+			static_assert(IsLambdaWithoutCaptures<F>, "what an app declares out of records is given as a lambda without captures: [](FEnv Env, FDeclaring& Made) { ... }. To use a named function, call it from one");
+			static void STRATA_CALL FunctionPointer(st_env* Env, st_appdef* Made) noexcept
+			{
+				try
+				{
+					FDeclaring Declared(Made);
+					F{}(FEnv(Env), Declared);
+				}
+				catch (const std::exception& CaughtError)
+				{
+					Fail(Env, &CaughtError);
+				}
+				catch (...)
+				{
+					Fail(Env, nullptr);
+				}
+			}
+		};
+	} // namespace Detail
+
 	class FApp
 	{
 		st_appdef* Definition;
@@ -675,6 +785,18 @@ namespace Strata
 		FApp& OnUninstall(F /*unused*/)
 		{
 			GApi->def_hook(Definition, ST_HOOK_UNINSTALL, &Detail::THookTramp<F>::FunctionPointer);
+			return *this;
+		}
+		// Models and fields that people made in a database: [](FEnv Env, FDeclaring& Made) { ... } reads the app's records and
+		// declares what they say. It is asked when a database is opened and when its apps change, so a row that is written takes
+		// effect then. It works as the system, sees this app's own models and all others an app ships, saves nothing, and has a
+		// minute. What does not fit is left out alone (FEnv::LeftOutOf); when it throws, nothing it said counts, and nothing that
+		// was declared before is taken for gone. Give the rows that declare parts of an app's model a field "model" or
+		// "res_model" with that model's name: they are deleted when that app is uninstalled, as all that is about its models.
+		template <class F>
+		FApp& DeclareFromRecords(F /*unused*/) // since 19
+		{
+			GApi->def_from_records(Definition, &Detail::TDeclareTramp<F>::FunctionPointer);
 			return *this;
 		}
 		// Handler(FEnv Env, const FValue* Args, uint32_t ArgCount), called while this app is installed.
@@ -795,7 +917,7 @@ namespace Strata
 	{                                                                                                                   \
 		struct F##Ident##Made                                                                                           \
 		{                                                                                                               \
-			static void Define(::Strata::FApp& App);                                                                    \
+			static void Define(::Strata::FApp& App) noexcept(false); /* an app may have nothing to say */               \
 		};                                                                                                              \
 		const st_app_info* STRATA_CALL Ident() noexcept                                                                 \
 		{                                                                                                               \
@@ -804,7 +926,7 @@ namespace Strata
 			return &Info;                                                                                               \
 		}                                                                                                               \
 	}                                                                                                                   \
-	void F##Ident##Made::Define([[maybe_unused]] ::Strata::FApp& App)
+	void F##Ident##Made::Define([[maybe_unused]] ::Strata::FApp& App) noexcept(false)
 
 namespace Strata::Detail
 {
@@ -877,7 +999,7 @@ namespace Strata::Detail
 	{                                                                                    \
 		struct FAppMade                                                                  \
 		{                                                                                \
-			static void Define(::Strata::FApp& App);                                     \
+			static void Define(::Strata::FApp& App) noexcept(false); /* may be empty */  \
 			static void DefineAll(::Strata::FApp& App);                                  \
 		};                                                                               \
 	}                                                                                    \
@@ -895,4 +1017,4 @@ namespace Strata::Detail
 			&::Strata::Detail::TDefineTramp<&FAppMade::DefineAll>::FunctionPointer);     \
 		return &Info;                                                                    \
 	}                                                                                    \
-	void FAppMade::Define([[maybe_unused]] ::Strata::FApp& App)
+	void FAppMade::Define([[maybe_unused]] ::Strata::FApp& App) noexcept(false)

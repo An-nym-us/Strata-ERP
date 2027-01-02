@@ -2,6 +2,8 @@
 //
 //   node tools/tests.mjs <strata_tests program>               every test
 //   node tools/tests.mjs <program> --match "companies|access"  only tests whose name holds one of these words
+//   node tools/tests.mjs <program> --part 2/4                  the second of four parts of them: four computers share a run
+//   node tools/tests.mjs <program> --progress                  says after every hundred tests how many are done
 //   node tools/tests.mjs <program> --accept                    write tests/snapshots as the product is now, and the texts of a new release (tests/released)
 //   anything after "--" goes to the test program itself (-- --apps <folder>)
 //
@@ -9,7 +11,7 @@
 // left behind, and cannot hide a fault by leaving something itself. One that crashes or hangs takes
 // nothing down with it. Prints what failed and "<n> checks, <m> failed", and fails when anything did.
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { cpus, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -57,10 +59,31 @@ export function retryTimeouts(ms, hung = false) {
   }
 }
 
-// The names of the program's tests, in their order: a test's place is the number `--only` takes. The program is started
-// by its whole path, as it runs in its own folder: a path relative to here would be read from there.
+// The path to start a test program by: the whole one, as it runs in its own folder and a path relative to here would be read
+// from there. Windows starts no file that is no program. On Linux the C library gives one the system does not know to the
+// shell, which runs its lines as commands: only a program (ELF), or a script that says what runs it (#!), is started there. A
+// file that is missing is left to the start itself, which says so.
+function programToStart(program) {
+  const path = resolve(program)
+  if (process.platform === 'linux' && existsSync(path)) {
+    accessSync(path, constants.X_OK)
+    const begin = Buffer.alloc(4)
+    const file = openSync(path)
+    try {
+      readSync(file, begin)
+    } finally {
+      closeSync(file)
+    }
+    if (!['\u007fELF', '#!'].some((mark) => begin.toString('latin1').startsWith(mark))) {
+      throw new Error(`${path} is no program`)
+    }
+  }
+  return path
+}
+
+// The names of the program's tests, in their order: a test's place is the number `--only` takes.
 export function listTests(program, args = []) {
-  const run = spawnSync(resolve(program), ['--list', ...args], { cwd: dirname(program), encoding: 'utf8' })
+  const run = spawnSync(programToStart(program), ['--list', ...args], { cwd: dirname(program), encoding: 'utf8' })
   const lines = (run.stdout || '').split(/\r?\n/u).filter(Boolean)
   if (run.status !== 0 || lines.length === 0) {
     throw new Error(`${program} does not say its tests: ${run.error?.message || run.stderr || `exit ${run.status}`}`)
@@ -184,7 +207,7 @@ export function byLine(keep) {
 // back when it was called at its end. One that could not be started ends with a code of its own, and says why in `out`.
 function runToEnd(program, words, env, watch) {
   return new Promise((done) => {
-    const child = spawn(resolve(program), words, { cwd: dirname(program), env })
+    const child = spawn(programToStart(program), words, { cwd: dirname(program), env })
     const watching = watch(child)
     let out = ''
     const keep = (piece) => (out = keptOut(out + piece))
@@ -333,12 +356,22 @@ export async function inParallel(jobs, atOnce) {
   return results
 }
 
+// The part of `list` that `part` ('2/4', the second of four) names: every fourth of them from the second on, so that tests which
+// stand together, and take equally long, are shared out. All parts together are the whole list, each of it once.
+export function partOf(part, list) {
+  const [, at, of] = /^([1-9]\d*)\/([1-9]\d*)$/u.exec(part || '') || []
+  if (!at || Number(at) > Number(of)) {
+    throw new Error(`"${part || ''}" is no part: the second of four is 2/4`)
+  }
+  return list.filter((_, index) => index % Number(of) === Number(at) - 1)
+}
+
 // Once before a run of tests on PostgreSQL, the program clears what runs that are over left there (a crashed test, a check
 // that was stopped: 403), writes PostgreSQL's own tables of tables anew when they have grown (325), and says what the server
 // lacks for this many tests at once.
 export function tidyCatalog(program, env = process.env) {
   if (env.STRATA_TEST_POSTGRES) {
-    spawnSync(resolve(program), ['--tidy', String(width())], { cwd: dirname(program), env, stdio: ['ignore', 'inherit', 'inherit'], timeout: 600_000 })
+    spawnSync(programToStart(program), ['--tidy', String(width())], { cwd: dirname(program), env, stdio: ['ignore', 'inherit', 'inherit'], timeout: 600_000 })
   }
 }
 
@@ -348,6 +381,11 @@ export const ceilingForBreak = (ms) => Math.max(20 * ms, 600_000)
 // Whether a test with a break in it is asked once more: one that died by itself may only have met a computer without
 // memory; one that was stopped (its work, the clock, its memory) has answered.
 export const asksAgain = (result) => result.crashed && !result.stopped
+// Whether a test noticed a break: it failed with it, and once more when it is asked again (`runAgain`), as one that fails now and then by
+// itself says nothing of a break. One that was stopped has had all its work, and is not asked twice.
+export async function failsWithBreak(first, runAgain) {
+  return testFailed(first) && (Boolean(first.stopped) || testFailed(await runAgain()))
+}
 
 // What is printed about a test that failed or crashed.
 function whatFailed(result, name) {
@@ -370,19 +408,25 @@ async function main() {
   const accept = own.includes('--accept')
   const env = { ...process.env, STRATA_ACCEPT: accept ? '1' : '' } // only said here: no setting left behind accepts anything
   if (!program) {
-    console.log('usage: node tools/tests.mjs <strata_tests program> [--match <words>] [--accept] [--slow] [-- <arguments for it>]')
+    console.log('usage: node tools/tests.mjs <strata_tests program> [--match <words>] [--part <n>/<of>] [--accept] [--slow] [--progress] [-- <arguments for it>]')
     return 2
   }
   tidyCatalog(program, env)
   const names = listTests(program, passed)
   const matched = own.includes('--match') ? chosenBy(own[own.indexOf('--match') + 1], names) : names
-  const wanted = new Set(accept ? names.filter((name) => /^(snapshot|released): /u.test(name)) : matched)
-  const chosen = names.map((name, at) => ({ name, at })).filter((test) => wanted.has(test.name))
+  const wanted = new Set(accept ? names.filter((name) => /^(snapshot|promise|released): /u.test(name)) : matched)
+  const all = names.map((name, at) => ({ name, at })).filter((test) => wanted.has(test.name))
+  const chosen = own.includes('--part') ? partOf(own[own.indexOf('--part') + 1], all) : all
+  let done = 0
   const results = await inParallel(
     chosen.map((test) => async () => {
       const result = await runTest(program, test.at, passed, env)
       if (result.crashed || testFailed(result)) {
         console.log(whatFailed(result, test.name)) // as it happens: a long run is not waited out to mend the first
+      }
+      done += 1
+      if (own.includes('--progress') && done % 100 === 0) {
+        console.log(`  ${done} of ${chosen.length} tests are done`)
       }
       return result
     }),

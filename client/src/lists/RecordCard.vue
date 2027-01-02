@@ -1,10 +1,11 @@
 <script>
 // One record on a phone, as a card: in a list, and a line inside a form. What stands where on it is worked out once for
 // the whole list (card-fields.js). Nothing on it is changed by a tap but what is tapped for: a tap opens the record.
-import { formatValue, saysNothing } from '../shared/format.js'
+import { saysNothing } from '../shared/format.js'
 import { pillTone } from '../shared/states.js'
 import { nameOf } from '../shared/store.js'
 import { dayAttrs } from './card-fields.js'
+import { textOfValue } from '../fields/looks.js'
 import { t } from '../shared/texts.js'
 import { isCellEmpty } from '../views/views.js'
 import FieldValue from '../fields/FieldValue.vue'
@@ -22,7 +23,7 @@ export default {
   setup(props, { expose }) {
     expose({})
     const saysThat = (column) => Boolean(column) && !isCellEmpty(column, props.record) // the view shows it of this record
-    return { dayAttrs, formatValue, personOf, pillTone, saysNothing, saysThat, t }
+    return { dayAttrs, personOf, pillTone, saysNothing, saysThat, t, textOfValue }
   },
 }
 </script>
@@ -41,7 +42,7 @@ export default {
     <div v-if="card.amount || card.day || card.state" class="list-card-side">
       <span v-if="saysThat(card.amount)" class="list-card-amount"><span v-if="card.amountLabel" class="list-card-label">{{ card.amountLabel }}</span><FieldValue :field="card.amount.field" :attrs="card.amount.node.attrs" :value="record[card.amount.name]" :record="record" /></span>
       <span v-if="saysThat(card.day) && !saysNothing(record[card.day.name])" class="list-card-day"><FieldValue :field="card.day.field" :attrs="dayAttrs(card.day)" :value="record[card.day.name]" :record="record" /></span>
-      <span v-if="saysThat(card.state) && !saysNothing(record[card.state.name])" class="pill" :class="pillTone(card.state.node.attrs, record[card.state.name], record)">{{ formatValue(record[card.state.name], card.state.field) }}</span>
+      <span v-if="saysThat(card.state) && !saysNothing(record[card.state.name])" class="pill" :class="pillTone(card.state.node.attrs, record[card.state.name], record)">{{ textOfValue(record[card.state.name], card.state.field, card.state.node.attrs, record) }}</span>
     </div>
     <slot />
   </article>

@@ -178,6 +178,10 @@ namespace Strata::Databases
 			{
 				return ServerFor(In) || HasManager(In);
 			}
+			std::optional<Server::FReply> AnswerToKey(const std::string& Path, const Server::FHeaders& In) const override
+			{
+				return Manager ? Manager->LetIn(Path, In) : std::nullopt;
+			}
 			bool IsKnown(const std::string& Path, const Server::FHeaders& In) override
 			{
 				return IsForManager(Path, In) ? Manager->IsKnown(In) : WhoSends(Path, In) != 0;

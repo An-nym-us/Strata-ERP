@@ -2421,6 +2421,12 @@ public:
   template <class Rep, class Period>
   Server &set_write_timeout(const std::chrono::duration<Rep, Period> &duration);
 
+  // Strata (560): how long a thread reads from a connection that is not
+  // encrypted and is parked while idle, before it has to be parked again or
+  // answered. The read timeout is for one wait alone, and a byte sent before
+  // each ended kept the thread. 0: no such limit.
+  Server &set_plain_reading_time(std::chrono::milliseconds time);
+
   Server &set_idle_interval(time_t sec, time_t usec = 0);
   template <class Rep, class Period>
   Server &set_idle_interval(const std::chrono::duration<Rep, Period> &duration);
@@ -2515,6 +2521,7 @@ protected:
   time_t keep_alive_timeout_sec_ = CPPHTTPLIB_KEEPALIVE_TIMEOUT_SECOND;
   time_t read_timeout_sec_ = CPPHTTPLIB_SERVER_READ_TIMEOUT_SECOND;
   time_t read_timeout_usec_ = CPPHTTPLIB_SERVER_READ_TIMEOUT_USECOND;
+  time_t plain_reading_msec_ = 0; // Strata (560)
   time_t write_timeout_sec_ = CPPHTTPLIB_SERVER_WRITE_TIMEOUT_SECOND;
   time_t write_timeout_usec_ = CPPHTTPLIB_SERVER_WRITE_TIMEOUT_USECOND;
   time_t idle_interval_sec_ = CPPHTTPLIB_IDLE_INTERVAL_SECOND;
@@ -14640,7 +14647,10 @@ struct Server::PlainConnection final : Server::KeepAliveConnection {
         strm(s, server.read_timeout_sec_, server.read_timeout_usec_,
              server.write_timeout_sec_, server.write_timeout_usec_) {}
 
-  bool serve() override { return serve_on(strm); }
+  bool serve() override {
+    strm.set_max_timeout(svr.plain_reading_msec_); // Strata (560)
+    return serve_on(strm);
+  }
   void release_buffers() override { strm.release_buffer(); }
 
   // Kept across requests: it may hold the start of a pipelined request.
@@ -15088,6 +15098,12 @@ inline Server &Server::set_keep_alive_timeout(
 inline Server &Server::set_read_timeout(time_t sec, time_t usec) {
   read_timeout_sec_ = sec;
   read_timeout_usec_ = usec;
+  return *this;
+}
+
+inline Server &
+Server::set_plain_reading_time(std::chrono::milliseconds time) {
+  plain_reading_msec_ = static_cast<time_t>(time.count());
   return *this;
 }
 

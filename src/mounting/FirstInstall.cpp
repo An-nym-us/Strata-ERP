@@ -215,11 +215,27 @@ namespace Strata::Core
 			}
 			return Names.empty() ? std::string() : "The role 'Public' is built on " + Listed(Names) + ": left as it is, as whether an app may do so waits for the owner (ROADMAP 458).";
 		}
+
+		// Tells the operator what of the public user was put back (`Taken`) and what was left as it is; nothing to say: nothing.
+		void TellOfPublicUser(const Strata::FEnv& AppEnv, const std::vector<std::string>& Taken, const std::string& LeftAsIs)
+		{
+			if (Taken.empty() && LeftAsIs.empty())
+			{
+				return;
+			}
+			const std::string PutBack = Taken.empty() ? std::string() : "The public user (base.user_public), as whom whoever is not logged in works, was not as base ships it, and was put back: " + Listed(Taken) + ".";
+			const std::string Text = PutBack + (PutBack.empty() || LeftAsIs.empty() ? "" : " ") + LeftAsIs;
+			std::cerr << "strata: " << Text << "\n";
+			Base::NoteForOperator(AppEnv, "server", "base.user_public", Text);
+		}
 	} // namespace
 
 	void PublicUser(FEnv& Env)
 	{
-		FindOrMakePublicUser(Env);
+		if (const std::string Found = FindOrMakePublicUser(Env); !Found.empty())
+		{
+			TellOfPublicUser(Strata::FEnv(&Env.Abi), {Found}, {}); // the look at the end of the sync finds nothing amiss any more (680)
+		}
 	}
 
 	void KeepPublicUserAsShipped(FEnv& Env)
@@ -237,20 +253,12 @@ namespace Strata::Core
 		Env.Store().LockRow("res_users", Public.Id());
 		const std::vector<std::string> Extras = PublicUserExtras(Public, Shipped);
 		Taken.insert(Taken.end(), Extras.begin(), Extras.end());
-		const std::string LeftAsIs = PublicRoleBases(Shipped);
-		if (Taken.empty() && LeftAsIs.empty())
-		{
-			return;
-		}
 		if (!Extras.empty())
 		{
 			Base::Unlink(Public.Related("role_limit_ids"));
 			Base::Write(Public, AppEnv.Vals({{"group_ids", FValue::Ids({Shipped.Id()})}, {"password", ""}, {"must_change_password", false}}));
 		}
-		const std::string PutBack = Taken.empty() ? std::string() : "The public user (base.user_public), as whom whoever is not logged in works, was not as base ships it, and was put back: " + Listed(Taken) + ".";
-		const std::string Text = PutBack + (PutBack.empty() || LeftAsIs.empty() ? "" : " ") + LeftAsIs;
-		std::cerr << "strata: " << Text << "\n";
-		Base::NoteForOperator(AppEnv, "server", "base.user_public", Text);
+		TellOfPublicUser(AppEnv, Taken, PublicRoleBases(Shipped));
 	}
 
 } // namespace Strata::Core

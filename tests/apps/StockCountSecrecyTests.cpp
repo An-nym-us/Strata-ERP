@@ -4,14 +4,45 @@
 #include "StockCountWorld.h"
 #include "Harness.h"
 #include "Strata/Base.h"
+#include "Strata/Model.h"
 #include "apps/StockEngineWorld.h"
 #include "stock/StockMoves.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/OfTest.h"
 
 #include <array>
 #include <cstddef>
+#include <functional>
+#include <stdexcept>
+#include <utility>
 
 using namespace StockCountWorld;
+
+namespace
+{
+	// What goes wrong the next time stock is moved.
+	constinit TOfTest<std::function<void()>> GWhilePosting;
+} // namespace
+
+struct FTMoveBreaks : TModel<FTMoveBreaks>
+{
+	STRATA_MODEL_CLASS(FTMoveBreaks)
+	static constexpr auto _inherit = "stock.move";
+
+	STRATA_CONSTRAINS("_t_check_posting", CheckPosting, "product_uom_qty")
+	void CheckPosting_Implementation()
+	{
+		if (const std::function<void()> Work = std::exchange(*GWhilePosting, {})) // once
+		{
+			Work();
+		}
+	}
+};
+
+STRATA_STATIC_APP(AppTposting, "tposting", "1.0", "stock")
+{
+	App.Register<FTMoveBreaks>();
+}
 
 namespace
 {
@@ -144,6 +175,22 @@ namespace
 			CHECK_EQ(FCountWorld::Read(World.AsClerk, "stock.count.line", TurnedLine, "qty_expected"), FJsonDoc(6.0));
 			CHECK_EQ(FCountWorld::Write(World.AsAdmin, "stock.count", Turned, {{"blind", true}}), std::string());
 			CHECK_EQ(FCountWorld::Read(World.AsClerk, "stock.count.line", TurnedLine, "qty_expected"), FJsonDoc(nullptr));
+		});
+
+		Run("stock counts: a refusal lets a blind count wait for an administrator, and a fault of the server is told as one and changes nothing (884)", []
+		{
+			const FBlindWorld World;
+			CHECK(Install({"tposting"}));
+			CHECK_EQ(On(World.AsAdmin, "res.config.settings", "call/set_values", FJsonDoc{{"args", {{{"count_approval_value", 1000}}}}}).Status, 200);
+			*GWhilePosting = Throwing(std::runtime_error("a bug, on purpose"));
+			const FRemote Broken = On(World.AsClerk, "stock.count", "call/action_finish", FJsonDoc{{"ids", {World.Blind}}});
+			CHECK_EQ(Broken.Status, 500);
+			CHECK(!Has(Broken.Body.dump(), "on purpose"));
+			CHECK_EQ(FCountWorld::State(World.Blind), "in_progress");
+			*GWhilePosting = Throwing(FError("not this lamp"));
+			const std::string Said = FCountWorld::Said(World.AsClerk, "stock.count", World.Blind, "action_finish");
+			CHECK(Has(Said, "administrator looks") && !Has(Said, "lamp"));
+			CHECK_EQ(FCountWorld::State(World.Blind), "to_approve");
 		});
 
 		Run("stock counts: the count sheet is printed, a blind one from the list without what stock says", []
@@ -306,4 +353,4 @@ namespace
 } // namespace
 
 extern const FArea AppsStockCountSecrecyTests;
-constinit const FArea AppsStockCountSecrecyTests("stock count secrecy", {}, AppsStockCountSecrecyTestsEach);
+constinit const FArea AppsStockCountSecrecyTests("stock count secrecy", {&AppTposting}, AppsStockCountSecrecyTestsEach);

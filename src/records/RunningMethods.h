@@ -4,6 +4,7 @@
 
 #include <Strata/Abi.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -25,12 +26,13 @@ namespace Strata::Core
 		{
 			const FModelClass* ModelClass = nullptr;
 			uint32_t Method = 0, Slot = 0; // none (0) for a related field, which no method works out; the field it was called for
+			size_t AsideBefore = 0;        // the columns its model's cache had put aside when it began (FCache::HowManyAside)
 			FAssigned Assigned{};
 		};
 
-		void Begin(const FModelClass* ModelClass, uint32_t Method, uint32_t Slot)
+		void Begin(const FModelClass* ModelClass, uint32_t Method, uint32_t Slot, size_t AsideBefore)
 		{
-			Running.emplace_back(ModelClass, Method, Slot);
+			Running.emplace_back(ModelClass, Method, Slot, AsideBefore);
 		}
 		// The innermost one is done. Gives what it has set.
 		FAssigned End()

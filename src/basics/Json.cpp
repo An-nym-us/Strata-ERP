@@ -9,7 +9,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 
 namespace Strata::Core
 {
@@ -51,11 +50,7 @@ namespace Strata::Core
 
 	std::optional<int64_t> WholeNumberIn(const nlohmann::ordered_json& Value)
 	{
-		if (!Value.is_number_integer() || (Value.is_number_unsigned() && !std::in_range<int64_t>(Value.get<uint64_t>())))
-		{
-			return std::nullopt;
-		}
-		return Value.get<int64_t>();
+		return Strata::WholeNumberIn(Value);
 	}
 
 } // namespace Strata::Core

@@ -10,7 +10,12 @@
 #include "login/Sessions.h"
 #include "records/Files.h"
 #include "server/ServerRequest.h"
+#include "storage/Store.h"
+
+#include <algorithm>
 #include <mutex>
+#include <string>
+#include <vector>
 
 inline const char* const SalPw = "sal's own password";
 inline const char* const NiaPw = "nia's own password";
@@ -24,6 +29,20 @@ inline void AsSystem(const std::function<void(Strata::FEnv&)>& Body)
 	Strata::FEnv Env(Handle.get());
 	Body(Env);
 }
+// The notices for the operator of this kind, as "<times>: <notice>".
+inline FStrings NoticesOf(const char* Kind)
+{
+	FStrings Out;
+	AsSystem([&](Strata::FEnv& Env)
+	{
+		for (const Strata::FRecordset&& Notice : Strata::Base::Search(Env["ir.notice"], Strata::FDomain{{.Field = "kind", .OperatorCode = ST_EQ, .Value = Kind}}.OrderBy("id")))
+		{
+			Out.push_back(std::to_string(Notice.Get("times").AsInt()) + ": " + std::string(Notice.Get("name").AsStr()));
+		}
+	});
+	return Out;
+}
+
 // Puts a value into a table past every check, as another program, or a database brought from
 // elsewhere, could have.
 inline void PutRaw(const char* Table, st_id Id, const char* Column, const Strata::FValue& Value)
@@ -31,6 +50,23 @@ inline void PutRaw(const char* Table, st_id Id, const char* Column, const Strata
 	AsSystem([&](Strata::FEnv& Env)
 	{
 		Strata::Core::Owner(Env.Raw())->Store().Update(Table, {Id}, {{Column, Strata::Core::FVal::From(Value.Raw)}});
+		Env.Commit();
+	});
+}
+// Empties these columns of these rows and takes away what is noted of them: to an upgrade they are columns just made.
+inline void AsJustMade(const char* Table, const std::vector<st_id>& Rows, const FStrings& Columns)
+{
+	AsSystem([&](Strata::FEnv& Env)
+	{
+		Strata::Core::IStore& Store = Strata::Core::Owner(Env.Raw())->Store();
+		for (const std::string& Column : Columns)
+		{
+			Store.Update(Table, Rows, {{Column, Strata::Core::FVal()}});
+		}
+		std::vector<Strata::Core::FFieldNote> Notes = Store.LoadFieldNotes();
+		std::erase_if(Notes, [&](const Strata::Core::FFieldNote& Note)
+		{ return Note.Table == Table && std::ranges::find(Columns, Note.Column) != Columns.end(); });
+		Store.KeepFieldNotes(Notes);
 		Env.Commit();
 	});
 }
@@ -47,7 +83,7 @@ inline std::string TokenOf(const Strata::Server::FHeaders& Who)
 // The answer to a login.
 inline Strata::Server::FReply In(const std::string& Login, const std::string& Password, const Strata::Server::FHeaders& Headers = {})
 {
-	return SayWhatBrokeLogin(Login, Strata::Server::Handle("POST", "/api/session/login", FJsonDoc{{"login", Login}, {"password", Password}}.dump(), Headers));
+	return AskToLogIn(Login, Password, Headers);
 }
 // Asks for an action on a model as someone.
 inline FRemote On(const Strata::Server::FHeaders& Who, const std::string& Model, const std::string& Action, const FJsonDoc& Body = FJsonDoc::object())
@@ -116,6 +152,7 @@ struct FLoginWorld
 	explicit FLoginWorld(bool bAdminKnown = true, const FStrings& Apps = {"sale", "thide"}) noexcept(false)
 	{
 		Strata::Server::GRequestSeconds = 3600; // no request of a test is stopped because the computer is busy; one that is about that sets its own
+		Strata::Core::EndServersIdleAfter(0);   // nor is a transaction that counts a wrong password
 		Begin(Apps);
 		OwnClock();
 		AsSystem([&](Strata::FEnv& Env)
@@ -171,8 +208,8 @@ struct FLoginWorld
 		Strata::Core::WithoutThrowing("giving the slowdown its clock back", []
 		{ Strata::Core::Auth::Slowdown().SetClock(nullptr, nullptr); });
 	}
-	// Forgets the waits so far and who made them; from here on failures of `Most` keys are kept.
-	void OwnClock(size_t Most = Strata::Core::Auth::MostKeys)
+	// Forgets the waits so far and who made them.
+	void OwnClock()
 	{
 		Waits.clear();
 		Strata::Core::Auth::Slowdown().SetClock([this]
@@ -184,9 +221,46 @@ struct FLoginWorld
 			std::scoped_lock<std::mutex> const Lock(ClockMutex);
 			Waits.push_back(Wait);
 			Time += Wait;
-		}, Most);
+		});
 	}
 };
+
+// How many of these keys wrong passwords are kept for, as they are written before they are hashed: "login\n...", "network\n...".
+inline size_t WrongKeptFor(const FStrings& Plain)
+{
+	std::vector<Strata::Core::FWrongKey> Keys;
+	for (const std::string& One : Plain)
+	{
+		Keys.push_back({.Key = Strata::Core::Crypto::Sha256Hex(One)});
+	}
+	size_t Out = 0;
+	AsSystem([&](Strata::FEnv& Env)
+	{
+		for (const Strata::Core::FWrongKept& One : Strata::Core::Owner(Env.Raw())->Store().LoadWrongPasswords(Keys))
+		{
+			Out += static_cast<size_t>(One.Wrong > 0);
+		}
+	});
+	return Out;
+}
+// How many of these networks and sites wrong passwords are kept for. A request of the tests comes from "", unless it says an address.
+inline size_t SlowedNetworks(const FStrings& Networks)
+{
+	FStrings Plain;
+	for (const std::string& One : Networks)
+	{
+		Plain.push_back("network\n" + One);
+	}
+	return WrongKeptFor(Plain);
+}
+// How many logins, browsers and people wrong passwords are kept for: all that is kept but for these networks and sites.
+inline size_t SlowedKeys(const FStrings& Networks = {""})
+{
+	int64_t All = 0;
+	AsSystem([&](Strata::FEnv& Env)
+	{ All = Strata::Core::Owner(Env.Raw())->Store().Count("strata_wrong_password", {}); });
+	return static_cast<size_t>(All) - SlowedNetworks(Networks);
+}
 
 // The user the administrator logs in as.
 inline st_id Administrator()

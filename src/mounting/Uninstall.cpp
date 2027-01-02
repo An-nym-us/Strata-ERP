@@ -5,11 +5,16 @@
 #include "models/Definitions.h"
 #include "models/Field.h"
 #include "models/Registry.h"
+#include "mounting/AppOrder.h"
 #include "mounting/Apps.h"
 #include "mounting/AppsTurn.h"
+#include "mounting/DataThatGoes.h"
+#include "mounting/DeclareHooks.h"
 #include "mounting/FirstInstall.h"
+#include "mounting/KeptData.h"
 #include "mounting/LeftOutOfViews.h"
 #include "mounting/MountedApps.h"
+#include "mounting/PartsThatGo.h"
 #include "mounting/Runtime.h"
 #include "records/Environment.h"
 #include "storage/Store.h"
@@ -21,6 +26,7 @@
 #include <cstdint>
 #include <exception>
 #include <format>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -33,200 +39,21 @@
 namespace Strata::Core
 {
 
-	namespace
-	{
-
-		// The tables these classes keep records in, each with its columns; a relation's table has none listed.
-		std::map<std::string, std::set<std::string>> ColumnsByTable(const FRegistry& Registry)
-		{
-			std::map<std::string, std::set<std::string>> Found;
-			for (const auto& Model : Registry.AllModels())
-			{
-				if (Model->bAbstract)
-				{
-					continue;
-				}
-				std::set<std::string>& Columns = Found[Model->Table];
-				for (const FField& Field : Model->Fields)
-				{
-					Columns.insert(Field.Column);         // one that is not stored has no column there, and nothing is deleted for it
-					if (!Field.RelationTableName.empty()) // untested (always so): the name of no table would be in both sets of classes
-					{
-						Found[Field.RelationTableName];
-					}
-				}
-			}
-			return Found;
-		}
-
-		// The models that are in the one set of classes and not in the other, those that keep records.
-		std::vector<const FModelClass*> ModelsOnlyIn(const FRegistry& With, const FRegistry& Without)
-		{
-			std::vector<const FModelClass*> Found;
-			for (const auto& Model : With.AllModels())
-			{
-				if (!Model->bAbstract && (Without.Get(Model->Name) == nullptr))
-				{
-					Found.push_back(Model.get());
-				}
-			}
-			return Found;
-		}
-
-		// Deletes every record that meets the conditions, a part of them at a time, however many there are.
-		void UnlinkAll(const FRecordset& Model, const FDomain& Conditions)
-		{
-			Model.ForEachBatch(Conditions, 1000, [](const FRecordset& Some)
-			{ Base::Unlink(Some); });
-		}
-
-		// Some models are about another model, which they name: its own row in ir.model, screens and jobs people
-		// made for it, external ids and the entries of people's inboxes, which name a record of it too. What is
-		// about a model that goes is deleted: it would be of no use, or, when the app is installed again and the
-		// numbers of its records start again, be about other records.
-		void DeleteWhatIsAbout(const Strata::FEnv& AppEnv, const FRegistry& Staying, const std::vector<const FModelClass*>& Gone)
-		{
-			for (const auto& Model : Staying.AllModels())
-			{
-				if (Model->NameText == "res.users.agent.deed") // what an AI agent did there stays written down
-				{
-					continue;
-				}
-				if (Model->bAbstract) // untested (never so): no model that only others build on names another one
-				{
-					continue; // untested: as above
-				}
-				for (const char* NamesModel : {"model", "res_model"})
-				{
-					const FField* const Field = Model->FieldNamed(FindPermanentName(NamesModel));
-					// untested (without "Field->Type != ST_F_CHAR"): no model here has another kind of field under these names
-					if ((Field == nullptr) || Field->Type != ST_F_CHAR)
-					{
-						continue;
-					}
-					for (const FModelClass* Left : Gone)
-					{
-						UnlinkAll(AppEnv[Model->NameText], FDomain{{.Field = NamesModel, .OperatorCode = ST_EQ, .Value = Left->NameText}}.WithArchived());
-					}
-				}
-			}
-		}
-
-		// The fields for files which the app that goes added to models that stay, with those models.
-		std::vector<std::pair<const FModelClass*, const FField*>> FileFieldsThatGo(const FRegistry& With, const FRegistry& Without)
-		{
-			std::vector<std::pair<const FModelClass*, const FField*>> Found;
-			for (const auto& Model : With.AllModels())
-			{
-				const FModelClass* const Stays = Model->bAbstract ? nullptr : Without.Get(Model->Name);
-				if (Stays == nullptr)
-				{
-					continue;
-				}
-				for (const uint32_t Slot : Model->FileSlots)
-				{
-					const FField& Field = Model->Fields.at(Slot);
-					if (std::ranges::none_of(Stays->FileSlots, [&](uint32_t Other)
-					{ return Stays->Fields.at(Other).Name == Field.Name; }))
-					{
-						Found.emplace_back(Model.get(), &Field);
-					}
-				}
-			}
-			return Found;
-		}
-		// The files in this field, also those a server of another build of the app wrote its own name of it into.
-		FDomain FilesIn(IStore& Store, const FModelClass* Model, const FField* Field)
-		{
-			FDomain Found{{.Field = "res_model", .OperatorCode = ST_EQ, .Value = Model->NameText}};
-			const std::vector<std::string> Names = Store.NamesOfColumn(Model->Table, Field->Column);
-			for (size_t More = 1; More < Names.size(); ++More)
-			{
-				Found.Operator(ST_OR);
-			}
-			for (const std::string& Name : Names)
-			{
-				Found.Where("res_field", ST_EQ, FValue(Name));
-			}
-			return Found.WithArchived();
-		}
-
-		// References of models that stay to records of the models that go are emptied: the numbers of those records start
-		// again when the app is installed again, and would be other ones. Nothing is told of it, as of a column that goes.
-		void EmptyReferences(FEnv& Env, const FRegistry& Staying, const std::vector<const FModelClass*>& Gone)
-		{
-			for (const auto& Model : Staying.AllModels())
-			{
-				for (const FField& Field : Model->Fields)
-				{
-					if (Model->bAbstract || Field.Type != ST_F_REFERENCE || !Field.Stored() || Field.bInherited)
-					{
-						continue;
-					}
-					for (const FModelClass* Left : Gone)
-					{
-						FStoreTerm Names;
-						Names.Column = Field.Column;
-						Names.OperatorCode = ST_LIKE;
-						// untested: "sale.order,5": without it more are read, and left alone below
-						Names.Value = FVal::OfStr(Left->NameText + ",");
-						// access: none, the app is uninstalled by the system, for everybody
-						Env.Store().ForEachBatch(Model->Table, {Names}, [&](std::vector<st_id> Ids)
-						{
-							const std::vector<std::vector<FVal>> Held = Env.Store().Read(Model->Table, Ids, {Field.Column}); // access: as above
-							size_t Place = 0;
-							std::erase_if(Ids, [&](st_id)
-							{
-								FReferred To;
-								return !FReferred::Parse(Held.at(Place++).at(0).StringValue, To) || To.Model != Left->NameText; // "other.sale.order,5"
-							});
-							Env.StoreToChange().Update(Model->Table, Ids, {{Field.Column, FVal{}}});
-						});
-					}
-				}
-			}
-		}
-
-	} // namespace
-
-	// review: parts are told apart by name: whether shared tables, link tables, optional parts and renamed columns ever count as one app's
-	FStoredParts PartsOnlyIn(const FRegistry& With, const FRegistry& Without)
-	{
-		const std::map<std::string, std::set<std::string>> Staying = ColumnsByTable(Without);
-		FStoredParts Parts;
-		for (const auto& [Table, Columns] : ColumnsByTable(With))
-		{
-			const auto Stays = Staying.find(Table);
-			if (Stays == Staying.end())
-			{
-				Parts.Tables.push_back(Table);
-			}
-			for (const std::string& Column : Columns)
-			{
-				if (Stays == Staying.end() || (!Stays->second.contains(Column)))
-				{
-					Parts.Counters.push_back(CounterNameStart(Table, Column)); // an app installed again counts from the start
-				}
-				if (Stays != Staying.end() && (!Stays->second.contains(Column)))
-				{
-					Parts.Columns.emplace_back(Table, Column);
-				}
-			}
-		}
-		return Parts;
-	}
-
-	void DeleteAppData(FEnv& Env, const FRegistry& With)
+	void DeleteAppData(FEnv& Env, const FRegistry& With, const std::string& App)
 	{
 		const Strata::FEnv AppEnv(&Env.Abi);
-		const std::vector<const FModelClass*> Gone = ModelsOnlyIn(With, *Env.ModelRegistry);
+		const FWhatGoes Goes(With, *Env.ModelRegistry, App);
+		FStoredParts Parts = Goes.Parts();
+		const std::vector<FFieldNote> Kept = KeptThatGo(Env.Store().LoadFieldNotes(), App, Parts.Tables); // access: none, what the app's versions left goes with it
+		std::vector<std::string> Gone = Goes.ModelNames();
+		std::ranges::copy(ModelsKept(*Env.ModelRegistry, Kept), std::back_inserter(Gone));
 		DeleteWhatIsAbout(AppEnv, *Env.ModelRegistry, Gone);
-		for (const auto& [Model, Field] : FileFieldsThatGo(With, *Env.ModelRegistry))
+		for (const auto& [Model, Field] : Goes.FileFields())
 		{ // without the field nobody would ever see them again, nor would they go before their record does
-			UnlinkAll(AppEnv["ir.attachment"], FilesIn(Env.Store(), Model, Field));
+			UnlinkAll(AppEnv["ir.attachment"], FilesIn(Env.Store(), Model->NameText, Model->Table, Field->Column));
 		}
 		EmptyReferences(Env, *Env.ModelRegistry, Gone);
-		Env.Store().DeleteStored(PartsOnlyIn(With, *Env.ModelRegistry));
+		static_cast<void>(DeletePlaces(Env, std::move(Parts), Kept)); // one that is in use otherwise stays, and so does its user
 	}
 
 } // namespace Strata::Core
@@ -273,9 +100,9 @@ namespace Strata::Host
 
 		// What an app added to models that stay: each field of its own there, with how many records have a value in it, and each
 		// list of files, with how many are in it.
-		void AddFieldsThatGo(Core::FEnv& Env, const FRegistry& With, const FRegistry& Without, std::vector<FDeletedRecords>& Deleted)
+		void AddFieldsThatGo(Core::FEnv& Env, const FRegistry& With, const FWhatGoes& Goes, std::vector<FDeletedRecords>& Deleted)
 		{
-			const FStoredParts Parts = PartsOnlyIn(With, Without);
+			const FStoredParts Parts = Goes.Parts();
 			const std::set<std::pair<std::string, std::string>> Going(Parts.Columns.begin(), Parts.Columns.end());
 			for (const auto& Model : With.AllModels())
 			{
@@ -296,10 +123,10 @@ namespace Strata::Host
 					}
 				}
 			}
-			for (const auto& [Model, Field] : FileFieldsThatGo(With, Without))
+			for (const auto& [Model, Field] : Goes.FileFields())
 			{
 				// access: as above
-				const int64_t Count = IsMany(Field->Type) ? Base::SearchCount(Strata::FEnv(&Env.Abi)["ir.attachment"], FilesIn(Env.Store(), Model, Field)) : 0;
+				const int64_t Count = IsMany(Field->Type) ? Base::SearchCount(Strata::FEnv(&Env.Abi)["ir.attachment"], FilesIn(Env.Store(), Model->NameText, Model->Table, Field->Column)) : 0;
 				if (Count > 0)
 				{
 					Deleted.push_back(FieldThatGoes(*Model, *Field, Count));
@@ -309,7 +136,7 @@ namespace Strata::Host
 
 		// The records of models that stay which are about a record of a model that goes, as its files and messages are:
 		// DeleteWhatIsAbout deletes them. What only describes the model itself (its screens, its ids) is not people's work.
-		void AddWhatIsAbout(Core::FEnv& Env, const FRegistry& Staying, const std::vector<const FModelClass*>& Gone, std::vector<FDeletedRecords>& Deleted)
+		void AddWhatIsAbout(Core::FEnv& Env, const FRegistry& Staying, const std::vector<std::string>& Gone, std::vector<FDeletedRecords>& Deleted)
 		{
 			for (const auto& Model : Staying.AllModels())
 			{
@@ -327,7 +154,7 @@ namespace Strata::Host
 						FStoreTerm Names;
 						Names.Column = Field->Column;
 						Names.OperatorCode = ST_EQ;
-						Names.Value = FVal::OfStr(Gone.at(At)->NameText);
+						Names.Value = FVal::OfStr(Gone.at(At));
 						Count += Env.Store().Count(Model->Table, {Names}); // access: none, as above
 					}
 				}
@@ -336,6 +163,22 @@ namespace Strata::Host
 					Deleted.push_back({.Model = Model->NameText, .Description = Model->Description.empty() ? Model->NameText : Model->Description, .Count = Count});
 				}
 			}
+		}
+
+		// Deletes what the app had, in the transaction its own hook ran in: `WithApp` still has its classes, `Database` works with
+		// those that stay.
+		void ClearWhatItHad(Core::FEnv& WithApp, FDatabase& Database, const FRegistry& Full, const FAppDef& App)
+		{
+			Core::FEnv Without(&Database);
+			WorkInTransactionOf(WithApp, Without, [&]
+			{
+				Database.ChangeColumns(Without.Store()); // where the app had given a field another type
+				DeleteAppData(Without, Full, App.Name);
+				DropAppRecords(Without, App);     // what its data files put in models that stay
+				KeepPublicUserAsShipped(Without); // what its hook gave the public user, as after any hook
+				NoteLeftOutOfViews(Without);      // changes of screens that wrote of what it had
+				Database.RenewFieldNotes(Without.Store());
+			});
 		}
 	} // namespace
 
@@ -349,15 +192,23 @@ namespace Strata::Host
 			RequireRemovable(Runtime.Apps, Database, App);
 			std::set<std::string> Staying = Database.Installed;
 			Staying.erase(App);
-			const std::shared_ptr<FRegistry> Without = MakeRegistry(Staying);
+			const std::shared_ptr<FRegistry> Without = ClassesWith(Staying, Database.Given);
 			Core::FEnv Env(&Database);
-			for (const FModelClass* Model : ModelsOnlyIn(*Database.ModelRegistry, *Without))
+			const FWhatGoes Goes(*Database.ModelRegistry, *Without, App);
+			for (const FModelClass* Model : Goes.Models())
 			{
 				// access: none, how many records go is for the administrator who removes the app
 				Deleted.push_back({.Model = Model->NameText, .Description = Model->Description.empty() ? Model->NameText : Model->Description, .Count = Env.Store().Count(Model->Table, {})});
 			}
-			AddFieldsThatGo(Env, *Database.ModelRegistry, *Without, Deleted);
-			AddWhatIsAbout(Env, *Without, ModelsOnlyIn(*Database.ModelRegistry, *Without), Deleted);
+			AddFieldsThatGo(Env, *Database.ModelRegistry, Goes, Deleted);
+			const std::vector<FFieldNote> Kept = KeptThatGo(Env.Store().LoadFieldNotes(), App, Goes.Parts().Tables); // access: none, as above
+			std::vector<std::string> Gone = Goes.ModelNames();
+			std::ranges::copy(ModelsKept(*Database.ModelRegistry, Kept), std::back_inserter(Gone));
+			AddWhatIsAbout(Env, *Without, Gone, Deleted);
+			for (const FKeptData& Left : CountKept(Env, Kept, App, Goes.Parts().Tables))
+			{
+				Deleted.push_back({.Model = Left.Model + (Left.Field.empty() ? "" : "." + Left.Field), .Description = Left.Description, .Count = Left.Count});
+			}
 			return true;
 		}
 		catch (const std::exception& Exception)
@@ -378,6 +229,7 @@ namespace Strata::Host
 			RefuseIfOthersChanged(Runtime, Database);
 			RequireRemovable(Runtime.Apps, Database, App);
 			const std::set<std::string> Before = Database.Installed;
+			const FGiven Given = Database.Given;
 			std::set<std::string> Staying = Before;
 			Staying.erase(App);
 			{
@@ -388,27 +240,23 @@ namespace Strata::Host
 				const std::shared_ptr<FRegistry> Full = Database.ModelRegistry;
 				try
 				{
-					Database.Rebuild(Staying);
-					WithApp.Store().LiftTimeLimits(); // untested: for an app without a hook whose records alone take longer to delete than a limit allows
+					Database.Rebuild(Staying, &Given); // what the others declared is not asked anew: one that could not say it now would lose it
+					WithApp.Store().LiftTimeLimits();  // untested: for an app without a hook whose records alone take longer to delete than a limit allows
 					RunHooks(WithApp, *Runtime.Apps.Find(App), ST_HOOK_UNINSTALL);
-					Core::FEnv Without(&Database);
-					WorkInTransactionOf(WithApp, Without, [&]
-					{
-						DeleteAppData(Without, *Full);
-						DropAppRecords(Without, *Runtime.Apps.Find(App)); // what its data files put in models that stay
-						KeepPublicUserAsShipped(Without);                 // what its hook gave the public user, as after any hook
-						NoteLeftOutOfViews(Without);                      // changes of screens that wrote of what it had
-					});
+					ClearWhatItHad(WithApp, Database, *Full, *Runtime.Apps.Find(App));
+					const int64_t Number = WithApp.Store().NewClassesNumber();
 					Turn.RequireHeld();
 					WithApp.Commit();
+					Database.ModelRegistry->NoteNumberInDatabase(Number);
 				}
 				catch (...)
 				{
 					WithApp.Rollback();
-					Database.Rebuild(Before);
+					Database.GoBack(Before, Given, *Full);
 					throw;
 				}
 			}
+			AskAnew(Database, Turn, SetUpOrder(Runtime, Staying));
 			Database.Connections.NoteTablesGone(); // an app that comes back, or another one, may make the same tables with other columns
 			if (Runtime.Apps.Newer().contains(App))
 			{ // nothing runs on the older one any more

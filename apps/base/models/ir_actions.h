@@ -51,7 +51,25 @@ namespace Strata
 				}
 			}
 		}
+
+		// How this window is shown otherwise than the app that ships it wrote it, as FIrUiMenu::MenuLooks is for menus: asked as the
+		// system, once it is known that the window is there for the person. JSON text, 1 MB at the most, each key only where
+		// something changes:
+		//   {"added": [{"kind": "pivot", "view": 12}], "removed": ["kanban"], "first": "pivot", "filters_on": ["mine"], "filters_off": []}
+		// "view" null is the model's own of that kind; one of another model or kind is left out. Neither the form nor the search can
+		// be added or removed, and where nothing but the form would be left the kinds stay as shipped. The filters are those of the
+		// search the window starts with or without, ten of each. Nothing else can be said, so the window never shows more records.
+		STRATA_METHOD("_window_looks", WindowLooks)
+		std::string WindowLooks_Implementation()
+		{
+			return "{}";
+		}
 	};
+
+	namespace Base
+	{
+		inline constexpr TMethod<std::string_view()> WindowLooksOf{"_window_looks"};
+	} // namespace Base
 
 	// class IrActionsServer(models.Model):
 	//     _name = 'ir.actions.server'

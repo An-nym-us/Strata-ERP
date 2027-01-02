@@ -219,6 +219,22 @@
         </field>
     </record>
 
+    <!-- Opened by buttons of the Settings screen, so they stand before it. -->
+    <record id="action_res_company_background" model="ir.actions.act_window">
+        <field name="name">Home Screen Pictures</field>
+        <field name="res_model">res.company.background</field>
+        <field name="view_mode">list,form</field>
+    </record>
+    <record id="action_ir_printer" model="ir.actions.act_window">
+        <field name="name">Printers</field>
+        <field name="res_model">ir.printer</field>
+        <field name="view_mode">list,form</field>
+    </record>
+    <record id="action_ir_printer_job" model="ir.actions.act_window">
+        <field name="name">Documents to Print</field>
+        <field name="res_model">ir.printer.job</field>
+        <field name="view_mode">list</field>
+    </record>
     <record id="res_config_settings_view_form" model="ir.ui.view">
         <field name="name">res.config.settings.form</field>
         <field name="model">res.config.settings</field>
@@ -280,6 +296,9 @@
                         <setting id="home_background_picture_id">
                             <field name="home_background_picture_id"/>
                         </setting>
+                        <setting id="home_background_pictures" string="Pictures to choose from" help="What this company and its people can put behind their home screen.">
+                            <button name="%(action_res_company_background)d" string="Home Screen Pictures" type="action"/>
+                        </setting>
                         <setting id="home_background_forced">
                             <field name="home_background_forced" confirm="Everyone gets the same background and nobody may pick their own. That is boring and no fun. Do it anyway?"/>
                         </setting>
@@ -293,6 +312,16 @@
                         </setting>
                         <setting id="number_format">
                             <field name="number_format"/>
+                        </setting>
+                    </block>
+                </app>
+                <app name="printers" string="Printers">
+                    <block title="Printers" name="printers_setting_container">
+                        <setting id="printers" string="Printers" help="Where documents can be sent to be printed at once, by which account's machine, and who may print there.">
+                            <button name="%(action_ir_printer)d" string="Printers" type="action"/>
+                        </setting>
+                        <setting id="printer_jobs" string="Documents to Print" help="What was sent to a printer and is not printed yet.">
+                            <button name="%(action_ir_printer_job)d" string="Documents to Print" type="action"/>
                         </setting>
                     </block>
                 </app>
@@ -516,11 +545,6 @@
             </form>
         </field>
     </record>
-    <record id="action_res_company_background" model="ir.actions.act_window">
-        <field name="name">Home Screen Pictures</field>
-        <field name="res_model">res.company.background</field>
-        <field name="view_mode">list,form</field>
-    </record>
 
     <record id="cron_clear_printer_jobs" model="ir.cron">
         <field name="name">Clear away documents no printer took</field>
@@ -560,11 +584,6 @@
             </form>
         </field>
     </record>
-    <record id="action_ir_printer" model="ir.actions.act_window">
-        <field name="name">Printers</field>
-        <field name="res_model">ir.printer</field>
-        <field name="view_mode">list,form</field>
-    </record>
     <record id="view_ir_printer_job_list" model="ir.ui.view">
         <field name="name">ir.printer.job.list</field>
         <field name="model">ir.printer.job</field>
@@ -578,13 +597,9 @@
                 <field name="create_uid" string="Sent by"/>
                 <field name="create_date" string="Sent on"/>
                 <field name="aside"/>
+                <field name="of_other_account"/>
             </list>
         </field>
-    </record>
-    <record id="action_ir_printer_job" model="ir.actions.act_window">
-        <field name="name">Documents to Print</field>
-        <field name="res_model">ir.printer.job</field>
-        <field name="view_mode">list</field>
     </record>
 
     <record id="view_ir_notice_list" model="ir.ui.view">
@@ -650,9 +665,6 @@
         <menuitem id="menu_action_res_groups" action="action_res_groups" sequence="2"/>
         <menuitem id="menu_action_res_company" action="action_res_company" sequence="3"/>
         <menuitem id="menu_action_country" action="action_country" sequence="4" groups="base.group_system"/>
-        <menuitem id="menu_action_res_company_background" action="action_res_company_background" sequence="5" groups="base.group_system"/>
-        <menuitem id="menu_action_printers" action="action_ir_printer" sequence="6" groups="base.group_system"/>
-        <menuitem id="menu_action_printer_jobs" action="action_ir_printer_job" sequence="7" groups="base.group_system"/>
         <menuitem id="menu_action_notices" action="action_ir_notice" sequence="8" groups="base.group_system"/>
         <menuitem id="menu_action_jobs" action="action_jobs" sequence="9" groups="base.group_system"/>
     </menuitem>

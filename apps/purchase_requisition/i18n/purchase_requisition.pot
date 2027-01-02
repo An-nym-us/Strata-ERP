@@ -1,0 +1,605 @@
+# Texts of the app 'purchase_requisition'. Written by `strata gather`.
+# Copy it to <language>.po (fr.po, pt_BR.po) and fill in each msgstr.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#: app.json
+msgctxt "app.purchase_requisition,summary"
+msgid "Purchase agreements: blanket orders at an agreed price, and templates for what is bought again and again"
+msgstr ""
+
+#: AgreementLine.cpp
+msgctxt "PurchaseAgreement,LinesStay"
+msgid "{0} is closed or cancelled: its lines stay as they are."
+msgstr ""
+
+#: AgreementLine.cpp
+msgctxt "PurchaseAgreement,PriceMissing"
+msgid "{0} has no price: a blanket order says what the vendor charges for it."
+msgstr ""
+
+#: AgreementLine.cpp
+msgctxt "PurchaseAgreement,NotBought"
+msgid "{0} is not a product that is bought: see \"Can be Purchased\" on the product."
+msgstr ""
+
+#: AgreementLine.cpp
+msgctxt "PurchaseAgreement,OtherKindOfUnit"
+msgid "{0} is not measured in that unit: choose one of the same kind as {1}."
+msgstr ""
+
+#: AgreementLine.cpp
+msgctxt "PurchaseAgreement,LineStays"
+msgid "A line stays with its agreement. Add another line there instead."
+msgstr ""
+
+#: AgreementLine.cpp
+msgctxt "PurchaseAgreement,ClosedLinesStay"
+msgid "The lines of a closed agreement are not deleted."
+msgstr ""
+
+#: AgreementOrder.cpp
+msgctxt "PurchaseAgreement,NotOpen"
+msgid "{0} is not confirmed: requests are made of confirmed agreements only."
+msgstr ""
+
+#: AgreementOrder.cpp
+msgctxt "PurchaseAgreement,MadeOf"
+msgid "This request goes by the agreement {0}."
+msgstr ""
+
+#: AgreementOrder.cpp
+msgctxt "PurchaseAgreement,OtherVendor"
+msgid "{0} goes by an agreement with {1}, so it goes to them. Take the agreement off to ask somebody else."
+msgstr ""
+
+#: AgreementOrder.cpp
+msgctxt "PurchaseAgreement,PlacedKeeps"
+msgid "{0} is no request any more: it stays with the agreement it was made of, or with none."
+msgstr ""
+
+#: AgreementOrder.cpp
+msgctxt "PurchaseAgreement,NothingAsked"
+msgid "{0} asks for nothing yet: say how many you want of at least one product before you confirm it."
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,VendorMissing"
+msgid "{0} is a blanket order: choose the vendor it is with before you confirm it."
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,QuantityMissing"
+msgid "{0} has no quantity: a blanket order says how much of it is to be bought in all."
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,TypeStays"
+msgid "{0} is no draft any more: its type and company stay."
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,VendorStays"
+msgid "{0} was agreed on with its vendor: vendor and currency stay. Close it and make a new one instead."
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,EndsFirst"
+msgid "{0} cannot end before it begins."
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,AnotherOne"
+msgid "There is a blanket order with {0} already: {1}. You may add to that one instead of making another."
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,AnotherOneTitle"
+msgid "Another agreement with this vendor"
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,NotDeleted"
+msgid "{0} is neither a draft nor cancelled: it is not deleted."
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,CancelFirst"
+msgid "{0} is not cancelled: only a cancelled agreement is made a draft again."
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,ClosedStays"
+msgid "{0} is closed: it is not cancelled any more."
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,CancelledBy"
+msgid "Cancelled together with its agreement {0}."
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,OnlyConfirmedCloses"
+msgid "{0} is not confirmed: only a confirmed agreement is closed."
+msgstr ""
+
+#: PurchaseAgreement.cpp
+msgctxt "PurchaseAgreement,RequestsWait"
+msgid "{0} still has the open request {1}: confirm or cancel it before you close the agreement."
+msgstr ""
+
+#: PurchaseAgreement.h
+msgctxt "PurchaseAgreement,RuleLineCompany"
+msgid "Lines of purchase agreements of the companies the user works in"
+msgstr ""
+
+#: PurchaseAgreement.h
+msgctxt "PurchaseAgreement,RuleCompany"
+msgid "Purchase agreements of the companies the user works in"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.requisition_id"
+msgid "Agreement"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,help.requisition_id"
+msgid "The request goes to the agreement's vendor at its prices. Its products are added to the request when you save it."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.requisition_type"
+msgid "Agreement Type"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,selection.requisition_type.blanket_order"
+msgid "Blanket Order"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,selection.requisition_type.purchase_template"
+msgid "Purchase Template"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.purchase_requisition_line_id"
+msgid "Agreement Line"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.purchase_requisition_id"
+msgid "Agreement"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,model"
+msgid "Purchase Agreement Line"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,rule.product_qty_not_negative"
+msgid "An agreement cannot be about less than nothing."
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,rule.price_unit_not_negative"
+msgid "An agreed price cannot be less than nothing."
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.requisition_id"
+msgid "Purchase Agreement"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.sequence"
+msgid "Sequence"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.product_id"
+msgid "Product"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.product_qty"
+msgid "Quantity"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.uom_id"
+msgid "Unit"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.uom_category_id"
+msgid "Kind of Unit"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.price_unit"
+msgid "Unit Price"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,help.price_unit"
+msgid "What one costs, in the agreement's currency."
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.technical_price_unit"
+msgid "Price Filled In"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.price_subtotal"
+msgid "Amount"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.qty_ordered"
+msgid "Ordered"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,help.qty_ordered"
+msgid "What the confirmed orders of this agreement ask for, in the line's unit."
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.supplier_info_ids"
+msgid "Vendor Prices"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model purchase.requisition.line
+msgctxt "purchase.requisition.line,field.currency_id"
+msgid "Currency"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,model"
+msgid "Purchase Agreement"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.name"
+msgid "Agreement"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.active"
+msgid "Active"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.reference"
+msgid "Reference"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,help.reference"
+msgid "The vendor's own number of the agreement, or what it is about."
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.requisition_type"
+msgid "Agreement Type"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,help.requisition_type"
+msgid "Blanket Order: the vendor sells at these prices while the agreement is confirmed. Purchase Template: a request with these products and quantities is made whenever it is needed."
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,selection.requisition_type.blanket_order"
+msgid "Blanket Order"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,selection.requisition_type.purchase_template"
+msgid "Purchase Template"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.vendor_id"
+msgid "Vendor"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.user_id"
+msgid "Purchase Representative"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.date_start"
+msgid "Start Date"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,help.date_start"
+msgid "Requests made of the agreement before this day are for this day."
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.date_end"
+msgid "End Date"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,help.date_end"
+msgid "When the agreement is to end. It holds until somebody closes it."
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.description"
+msgid "Terms and Conditions"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.currency_id"
+msgid "Currency"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.picking_type_id"
+msgid "Deliver To"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,help.picking_type_id"
+msgid "The receipts the goods come in by: those of the company's first warehouse, unless you choose others."
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.state"
+msgid "Status"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,selection.state.draft"
+msgid "Draft"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,selection.state.confirmed"
+msgid "Confirmed"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,selection.state.done"
+msgid "Closed"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,selection.state.cancel"
+msgid "Cancelled"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.line_ids"
+msgid "Products to Purchase"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.purchase_ids"
+msgid "Purchase Orders"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,field.order_count"
+msgid "Number of Orders"
+msgstr ""
+
+#: model purchase.requisition.message
+msgctxt "purchase.requisition.message,model"
+msgid "Message"
+msgstr ""
+
+#: model purchase.requisition.message
+msgctxt "purchase.requisition.message,field.res_id"
+msgid "Purchase Agreement"
+msgstr ""
+
+#: model purchase.requisition.activity
+msgctxt "purchase.requisition.activity,model"
+msgid "Activity"
+msgstr ""
+
+#: model purchase.requisition.activity
+msgctxt "purchase.requisition.activity,field.res_id"
+msgid "Purchase Agreement"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Purchase Agreement"
+msgid "Purchase Agreement"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Blanket Order"
+msgid "Blanket Order"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Purchase Template"
+msgid "Purchase Template"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Agreement Validity"
+msgid "Agreement Validity"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Contact"
+msgid "Contact"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Product"
+msgid "Product"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.My Agreements"
+msgid "My Agreements"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Blanket Orders"
+msgid "Blanket Orders"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Purchase Templates"
+msgid "Purchase Templates"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Draft"
+msgid "Draft"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Confirmed"
+msgid "Confirmed"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Closed"
+msgid "Closed"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Archived"
+msgid "Archived"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Purchase Representative"
+msgid "Purchase Representative"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Vendor"
+msgid "Vendor"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Status"
+msgid "Status"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,purchase_requisition.action_purchase_requisition_orders"
+msgid "RFQs/Orders"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.New Quotation"
+msgid "New Quotation"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Makes a request for quotation of what was agreed on."
+msgid "Makes a request for quotation of what was agreed on."
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Confirm"
+msgid "Confirm"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Requests can be made of it from now on. The prices of a blanket order become the vendor's prices."
+msgid "Requests can be made of it from now on. The prices of a blanket order become the vendor's prices."
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Close"
+msgid "Close"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Close this agreement? Its prices hold no longer."
+msgid "Close this agreement? Its prices hold no longer."
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Reset to Draft"
+msgid "Reset to Draft"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Cancel"
+msgid "Cancel"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Cancel this agreement? Its prices hold no longer, and its requests that are still drafts are cancelled with it."
+msgid "Cancel this agreement? Its prices hold no longer, and its requests that are still drafts are cancelled with it."
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.RFQs/Orders"
+msgid "RFQs/Orders"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Buyer"
+msgid "Buyer"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.e.g. PO0025"
+msgid "e.g. PO0025"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Products"
+msgid "Products"
+msgstr ""
+
+#: model purchase.requisition
+msgctxt "purchase.requisition,view.Terms and Conditions"
+msgid "Terms and Conditions"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,purchase_requisition.action_purchase_requisition"
+msgid "Purchase Agreements"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.state not in ('draft', 'sent', 'to approve') or requisition_type == 'blanket_order'"
+msgid "state not in ('draft', 'sent', 'to approve') or requisition_type == 'blanket_order'"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.{'order_vendor': partner_id, 'order_company': company_id, 'order_currency': currency_id, 'order_date': date_order, 'order_requisition': requisition_id}"
+msgid "{'order_vendor': partner_id, 'order_company': company_id, 'order_currency': currency_id, 'order_date': date_order, 'order_requisition': requisition_id}"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Agreement"
+msgid "Agreement"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,purchase_requisition.menu_purchase_requisition"
+msgid "Purchase Agreements"
+msgstr ""

@@ -259,7 +259,7 @@ namespace Strata::Core
 			const std::shared_ptr<FRegistry> Classes = MakeRegistry(Running);
 			for (const FAppNote& Found : Classes->AllNotes())
 			{
-				Problems.push_back(Problem(FAppProblem::Note, Found.App, Found.Text));
+				Problems.push_back(Problem(Found.bGoes ? FAppProblem::Warning : FAppProblem::Note, Found.App, Found.Text));
 			}
 		}
 		catch (const FError& Wrong)

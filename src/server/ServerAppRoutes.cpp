@@ -22,6 +22,7 @@
 #include "server/ServerRequest.h"
 #include "server/ServerRoutes.h"
 #include "server/SessionHeaders.h"
+#include "storage/PostgresConnection.h"
 #include "storage/Store.h"
 
 #include <Strata/Server.h>
@@ -248,21 +249,31 @@ namespace Strata::Server
 			const std::string Target = PathAsSent(Path) + (Query.empty() ? "" : "?" + Query);
 			const st_route_request Request{.method = Method.data(), .method_len = Method.size(), .path = Target.data(), .path_len = Target.size(), .body = Body.data(), .body_len = Body.size()};
 			st_route_reply Reply{};
-			Route.FunctionPointer(RawEnv, &Request, &Reply);
-			if (Core::Owner(RawEnv)->HasClashed())
-			{ // whatever the app made of it, even a 500 of its own: the work is done again from the start (DoAgainOnClash)
-				throw FError(std::string(Core::RefusalWords("40001")));
-			}
-			if (const char* const Why = Reply.status >= 500 ? Core::FHeldMemory::TakeRefusal() : nullptr)
-			{ // the app says only that it could not answer
-				throw FError(Why);
-			}
-			// review: changes are kept whatever the method was, a GET's too: what guards such requests from other websites
-			if (Reply.status >= 100 && Reply.status < 400)
+			NeverKeepTwice(*Core::Owner(RawEnv), [&]
 			{
-				KeepChanges();
+				Route.FunctionPointer(RawEnv, &Request, &Reply);
+				if (Core::Owner(RawEnv)->HasClashed())
+				{ // whatever the app made of it, even a 500 of its own: the work is done again from the start (DoAgainOnClash)
+					throw FError(std::string(Core::RefusalWords("40001")));
+				}
+				if (const char* const Why = Reply.status >= 500 ? Core::FHeldMemory::TakeRefusal() : nullptr)
+				{ // the app says only that it could not answer
+					throw FError(Why);
+				}
+				// review: changes are kept whatever the method was, a GET's too: what guards such requests from other websites
+				if (Reply.status >= 100 && Reply.status < 400)
+				{
+					KeepChanges();
+				}
+			});
+			try
+			{
+				return ToServerReply(Reply, Route.Access, Method);
 			}
-			return ToServerReply(Reply, Route.Access, Method);
+			catch (const Core::FMemoryRefused&) // untested: it takes a server whose memory is used up between the work and its answer
+			{
+				return NoRoomForAnswer();
+			}
 		}
 
 		// How long the sender of a request is to wait before this route answers them again; 0: not at all. `bCount`: this is
@@ -273,13 +284,6 @@ namespace Strata::Server
 			const FSenderCounts::FLimit Limit{.Most = Route.MostRequests, .Seconds = Route.WithinSeconds};
 			const FSenderCounts::FMoment Now = std::chrono::steady_clock::now();
 			return bCount ? SenderCounts().Count(Route.Prefix, Address, Limit, Now) : SenderCounts().WaitOf(Route.Prefix, Address, Limit, Now);
-		}
-
-		FReply TooMany(int64_t Wait)
-		{
-			FReply Out = Problem(429, "too many requests came from here: try again in " + std::to_string(Wait) + " seconds", "busy");
-			Out.Headers.emplace_back("Retry-After", std::to_string(Wait));
-			return Out;
 		}
 
 		// Whether a form this long is for this route; if not, why.
@@ -297,8 +301,8 @@ namespace Strata::Server
 		}
 
 		// A public route's changes kept. What the database refuses at the end is told to the stranger without its words,
-		// which go to the log; a clash stays one (its words are the same for everyone), so that the work is done again, and a
-		// fault goes on to be answered as one, with its notice for the operator.
+		// which go to the log; a clash stays one (its words are the same for everyone), so that the work is done again, a
+		// fault goes on to be answered as one, with its notice for the operator, and a database that is away as what to ask again.
 		void KeepStrangersChanges(Core::FEnv* Env)
 		{
 			try
@@ -311,7 +315,7 @@ namespace Strata::Server
 			}
 			catch (const FError& Exception)
 			{
-				if (Core::IsClash(Exception.what()))
+				if (Core::IsClash(Exception.what()) || Core::IsNoConnection(Exception))
 				{
 					throw;
 				}
@@ -335,7 +339,7 @@ namespace Strata::Server
 			return Refused;
 		}
 		const int64_t Wait = WaitFor(RequirePointed(Route), In, false);
-		return (Wait != 0) ? std::optional(TooMany(Wait)) : std::nullopt;
+		return (Wait != 0) ? std::optional(TooManyFromHere(Wait)) : std::nullopt;
 	}
 
 	namespace
@@ -365,6 +369,7 @@ namespace Strata::Server
 			}
 			Core::FEnv* const Env = Core::Owner(Environment.get());
 			Env->RouteCall = &Call;
+			Env->Named.WorkForOutside();
 			LimitToRequestTime(Env);
 			return CallRoute(Route, Environment.get(), Method, Path, bForm ? std::string() : Body, In, [&]
 			{ KeepStrangersChanges(Env); });
@@ -381,7 +386,7 @@ namespace Strata::Server
 			}
 			if (const int64_t Wait = bCounted ? 0 : WaitFor(*Route, In, true))
 			{
-				return TooMany(Wait);
+				return TooManyFromHere(Wait);
 			}
 			bCounted = true;
 			std::optional<FPersonsTurn> Turn;
@@ -411,8 +416,27 @@ namespace Strata::Server
 	std::optional<FReply> AnswerPublicAppRoute(const std::string& Method, const std::string& Path, const std::string& Body, const FHeaders& In, bool& bCounted)
 	{
 		const bool bFront = Path == "/";
-		std::optional<FReply> Out = AnswerPublic([&]
-		{ return bFront ? FindFrontPage(Method, In) : FindRoute(Path, ST_ROUTE_PUBLIC); }, Method, Path, Body, In, bCounted);
+		std::optional<FReply> Out;
+		try
+		{
+			Out = AnswerPublic([&]
+			{ return bFront ? FindFrontPage(Method, In) : FindRoute(Path, ST_ROUTE_PUBLIC); }, Method, Path, Body, In, bCounted);
+		}
+		catch (const FError& Problem)
+		{
+			if (Core::IsConnectionLost(Problem))
+			{
+				Out = NotCarriedOut(); // as for any other fault: that it was the database is not for strangers
+			}
+			else if (bFront && Core::IsNoConnection(Problem))
+			{
+				Out = DatabaseAway(); // an app's page may be chosen: nobody can say now
+			}
+			else
+			{
+				throw;
+			}
+		}
 		if (Out && bFront)
 		{
 			Out->Headers.emplace_back(Behind::FrontPage, "1"); // whatever it is, a 404 of the app's own too, no client's page covers it

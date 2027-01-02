@@ -68,12 +68,10 @@
         <field name="inherit_id" ref="base.res_config_settings_view_form"/>
         <field name="priority">20</field>
         <field name="arch" type="xml">
-            <xpath expr="//app[@name='stock']" position="inside">
-                <block title="Operations" name="operations_setting_container">
-                    <setting id="group_warning_stock">
-                        <field name="group_warning_stock"/>
-                    </setting>
-                </block>
+            <xpath expr="//block[@name='operations_setting_container']" position="inside">
+                <setting id="group_warning_stock">
+                    <field name="group_warning_stock"/>
+                </setting>
             </xpath>
         </field>
     </record>

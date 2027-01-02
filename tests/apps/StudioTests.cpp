@@ -929,8 +929,8 @@ namespace
 			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({SetAttribute(Root, "type", "line"), SetAttribute(Root, "order", "desc"), SetAttribute(Root, "stacked", "0"), Without("partner_id"), Without("state"), AddTo("field", "date_order", "inside", Root), SetAttribute(FieldAt("date_order"), "interval", "week")}), 0, "", Chart), 1);
 			const FReadScreen Line(FStudioWorld::ScreenOf(World.Seller, "sale.order", "graph"));
 			CHECK_EQ(Line.Drawn("type") + " " + Line.Drawn("order") + " " + Line.Drawn("stacked"), "line desc 0");
-			CHECK(!Line.Shows("partner_id") && !Line.Shows("state") && Line.Shows("total_amount"));
-			CHECK_EQ(Line.PlaceOf("date_order") + " " + Line.AttributeOf("date_order", "interval"), "graph/total_amount week");
+			CHECK(!Line.Shows("partner_id") && !Line.Shows("state") && Line.Shows("total_in_company"));
+			CHECK_EQ(Line.PlaceOf("date_order") + " " + Line.AttributeOf("date_order", "interval"), "graph/total_in_company week");
 			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({SetAttribute(FieldAt("state"), "type", "row")}), 0, "", Table), 1);
 			CHECK_EQ(FReadScreen(World.ScreenOf(World.Seller, "sale.order", "pivot")).AttributeOf("state", "type"), "row");
 			// An empty value takes the attribute away.

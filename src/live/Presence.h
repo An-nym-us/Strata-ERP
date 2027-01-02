@@ -2,7 +2,6 @@
 // gone by itself.
 #pragma once
 
-#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -32,9 +31,10 @@ namespace Strata::Live
 		static constexpr std::chrono::seconds Lasts{12};   // longer than two looks of a screen are ever apart
 		static constexpr std::chrono::seconds Trusted{30}; // how long after a check that they may read it, the next one is due
 		// The person still has the record open. False when they were not known to, or their right to it was last checked a while
-		// ago: whoever asks then checks that they may, and adds them.
-		bool Renew(const FOpened& Record, int64_t Person, FMoment At);
-		void Add(const FOpened& Record, int64_t Person, FMoment At);
+		// ago or under other rights: whoever asks then checks that they may, and adds them. `Rights` is any text that is
+		// another one once anybody's rights were changed (510).
+		bool Renew(const FOpened& Record, int64_t Person, const std::string& Rights, FMoment At);
+		void Add(const FOpened& Record, int64_t Person, const std::string& Rights, FMoment At);
 		// The others who have it open, in the order of their numbers.
 		std::vector<int64_t> Others(const FOpened& Record, int64_t Person, FMoment At) const;
 
@@ -42,8 +42,9 @@ namespace Strata::Live
 		mutable std::mutex Mutex{};
 		struct FStay
 		{
-			FMoment Until{};   // when they count as gone
-			FMoment Checked{}; // that they may read the record
+			FMoment Until{};      // when they count as gone
+			FMoment Checked{};    // that they may read the record
+			std::string Rights{}; // under which that was
 		};
 		std::map<FOpened, std::map<int64_t, FStay>> Open{}; // who is on which record
 		FMoment Swept{};
@@ -62,60 +63,17 @@ namespace Strata::Live
 
 		static constexpr int Soonest = 1000, Latest = 4000; // milliseconds
 		static constexpr double MostASecond = 1250;         // looks the server takes on before it spreads them out
-		int Next(FMoment At);
+		// Of one person this many looks in five seconds count, those of ten screens: whoever sends more makes nobody else's
+		// screens slower (510).
+		static constexpr int MostOfOne = 50;
+		int Next(FMoment At, int64_t Looker);
 
 	private:
 		std::mutex Mutex{};
 		FMoment Began{};
-		double Asked = 0;      // since `Began`
-		double Wait = Soonest; // what screens are told now
+		double Asked = 0;                 // since `Began`
+		std::map<int64_t, int> AskedBy{}; // the same of each person
+		double Wait = Soonest;            // what screens are told now
 	};
-
-	// How many looks are answered at the same moment, so that what people do themselves never waits behind a crowd of screens that only
-	// look: one too many is told to come again.
-	class FTurns
-	{
-	public:
-		explicit FTurns(int InMost) noexcept
-			: Most(InMost)
-		{
-		}
-		FTurns(const FTurns&) = delete;
-		FTurns& operator=(const FTurns&) = delete;
-		FTurns(FTurns&&) = delete;
-		FTurns& operator=(FTurns&&) = delete;
-		~FTurns() = default;
-		// One look's turn, for as long as it lives.
-		class FTurn
-		{
-		public:
-			explicit FTurn(FTurns& InTurns) noexcept
-				: Turns(InTurns), bMine(Turns.Taken.fetch_add(1) < Turns.Most)
-			{
-			}
-			~FTurn()
-			{
-				--Turns.Taken;
-			}
-			FTurn(const FTurn&) = delete;
-			FTurn& operator=(const FTurn&) = delete;
-			FTurn(FTurn&&) = delete;
-			FTurn& operator=(FTurn&&) = delete;
-			[[nodiscard]] bool IsMine() const noexcept
-			{
-				return bMine;
-			}
-
-		private:
-			FTurns& Turns;
-			bool bMine;
-		};
-
-	private:
-		std::atomic<int> Taken{0};
-		int Most;
-	};
-	// Of this server: as many as the computer has cores. A look waits for the database most of its time.
-	FTurns& Looks() noexcept;
 
 } // namespace Strata::Live

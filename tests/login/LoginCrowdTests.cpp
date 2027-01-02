@@ -533,8 +533,8 @@ namespace
 				const Server::FReply Busy = In("sal", Password);
 				CHECK(Busy.Status == 503 && Busy.Header("Retry-After") == "1" && CookieSet(Busy, "session_id").empty());
 			}
-			CHECK_EQ(Core::Auth::Slowdown().SlowedKeys(), size_t{0}); // what ran no hash leaves nothing to remember
-			Line.SetSize({.Turns = 0, .Places = 1, .ForKnown = 0});   // room for one, and no turn
+			CHECK_EQ(SlowedKeys({}), size_t{0});                    // what ran no hash leaves nothing to remember
+			Line.SetSize({.Turns = 0, .Places = 1, .ForKnown = 0}); // room for one, and no turn
 			std::thread Waiting([&]
 			{ CHECK_EQ(In("nia", NiaPw).Status, 200); });
 			CHECK(Becomes([&]
@@ -542,7 +542,7 @@ namespace
 			CHECK_EQ(In("eva", EvaPw).Status, 503);
 			Line.SetSize();
 			Waiting.join();
-			CHECK_EQ(Core::Auth::Slowdown().SlowedKeys(), size_t{0});
+			CHECK_EQ(SlowedKeys({}), size_t{0}); // nor does a right one without wrong ones before it
 			CHECK_EQ(In("sal", "a guess").Status, 401);
 			CHECK(World.Waits.empty()); // the guesses turned away were no guesses: this first one waits for nothing
 		});
@@ -570,14 +570,16 @@ namespace
 			auto& Line = Core::Auth::PasswordLine();
 			Line.SetSize({.Turns = 0});
 			Core::Auth::EResult Got = Core::Auth::EResult::Ok;
-			std::thread Changing([&]
-			{ Got = Core::Auth::ChangePassword({.Uid = World.Sal, .Token = Token}, SalPw, "a new one of sal's").Result; });
+			FBeside Changing([&]
+			{ Got = Core::Auth::ChangePassword({.Uid = World.Sal, .Token = Token}, SalPw, "a new one of sal's").Result; },
+			                 [&]
+			{ Line.SetSize(); });
 			CHECK(Becomes([&]
 			{ return Line.WaitingNow() == 1; })); // what it is checked against was read before it waits
 			// Past the model, so that the login stays open: the password alone says that it is too late.
 			PutRaw("res_users", World.Sal, "password", FValue(std::string_view(Core::Crypto::HashPassword("another horse"))));
 			Line.SetSize();
-			Changing.join();
+			Changing.Join();
 			CHECK(Got == Core::Auth::EResult::Wrong);
 			CHECK(LogIn("sal", "a new one of sal's").empty() && !LogIn("sal", "another horse").empty());
 		});
@@ -595,7 +597,8 @@ namespace
 			AwaitLeftUnchecked(Line);
 			CHECK_EQ(Core::Crypto::Argon2idRuns(), uint64_t{0});
 			CHECK(Becomes([]
-			{ return Core::Auth::Slowdown().SlowedKeys() == 0; })); // nor does it leave anything to remember
+			{ return Core::Auth::Slowdown().KeysUnderWay() == 0; }));
+			CHECK_EQ(SlowedKeys({}), size_t{0}); // nor does it leave anything to remember
 			Line.SetSize();
 			CHECK_EQ(In("sal", "a guess").Status, 401);
 			CHECK(World.Waits.empty()); // the one that went was no guess: this first one waits for nothing
@@ -733,11 +736,11 @@ namespace
 			Core::Auth::RunBetweenHashAndLetIn([&](int) noexcept
 			{ bHashed = true; });
 			Server::FReply Late;
-			std::thread Trying;
+			std::jthread Trying; // waited for also when what follows fails, which lets go of the login first
 			AsSystem([&](FEnv& Env)
 			{
 				Core::Auth::LockUser(Env, World.Sal);
-				Trying = std::thread([&]
+				Trying = std::jthread([&]
 				{
 					Late = In("sal", SalPw);
 					bAnswered = true;

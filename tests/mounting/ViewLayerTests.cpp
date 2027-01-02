@@ -389,16 +389,24 @@ namespace
 			{
 				const auto Written = [&](const std::string& Arch)
 				{ Base::Write(Env["ir.ui.view"].Browse({World.Form}), Env.Vals({{"arch_db", Arch}})); };
-				CHECK_ERROR("and_groups on the outermost element", Env.Atomic([&]
-				{ Written(R"(<form and_groups="base.group_user"><field name="name"/></form>)"); }));
+				for (const char* Whole : {R"(<form and_groups="base.group_user"><field name="name"/></form>)", R"(<form groups="base.group_system"><field name="name"/></form>)"})
+				{ // nor is one taken for a view of those roles (669)
+					CHECK_ERROR("groups on the outermost element", Env.Atomic([&]
+					{ Written(Whole); }));
+				}
 				Written(R"(<form><separator string="Two" groups="base.group_partner_manager" and_groups="base.group_allow_import"/><separator string="Lists" and_groups="base.group_user;base.group_partner_manager"/>)"
-				        R"(<separator string="Either" and_groups="base.group_allow_import,base.group_partner_manager"/><separator string="Odd" groups="base.group_user;base.group_partner_manager"/><separator string="Empty" groups=""/><separator string="Blank" and_groups=""/><separator string="Comma" and_groups="base.group_user;,"/></form>)");
+				        R"(<separator string="Either" and_groups="base.group_allow_import,base.group_partner_manager"/><separator string="Odd" groups="base.group_user;base.group_partner_manager"/><separator string="Empty" groups=""/><separator string="Blank" and_groups=""/><separator string="Comma" and_groups="base.group_user;,"/>)"
+				        R"(<separator string="Lost" and_groups="base.group_user;!base.group_nobody_has"/><separator string="Beside" and_groups="base.group_user,! base.group_nobody_has"/><separator string="Shipped" groups="!base.group_nobody_has"/>)"
+				        R"(<separator string="Switch" and_groups="!base.group_multi_company"/><separator string="Known" and_groups="!base.group_allow_import"/></form>)");
 				Env.Commit();
 			});
 			CHECK_EQ(World.SeenBy("Two"), "both ");
 			CHECK_EQ(World.SeenBy("Lists"), "boss both ");
 			CHECK_EQ(World.SeenBy("Either"), "boss both ");
-			for (const char* ForNobody : {"Odd", "Empty", "Blank", "Comma"}) // a list with a role nobody has, or with none
+			CHECK_EQ(World.SeenBy("Shipped"), "clerk boss both "); // an app's own, for another app that is not there: for everybody, as in Odoo
+			CHECK_EQ(World.SeenBy("Switch"), "clerk boss both ");  // a switch that is off is known all the same
+			CHECK_EQ(World.SeenBy("Known"), "clerk boss ");
+			for (const char* ForNobody : {"Odd", "Empty", "Blank", "Comma", "Lost", "Beside"}) // a list with a role nobody has, or with none; or that keeps out one nobody knows (1112)
 			{
 				CHECK_EQ(World.SeenBy(ForNobody), "");
 			}
@@ -487,7 +495,7 @@ namespace
 			const FLayWorld World;
 			CHECK(Install({"tlayadds"}));
 			World.Change("mine", R"(<field name="code" position="after"><field name="extra"/></field>)");
-			World.Change("the app's", R"(<field name="gone" position="after" optional="1"><field name="size"/></field>)", false);
+			World.Change("the app's", R"(<field name="gone" position="after" optional = '1'><field name="size"/></field>)", false); // with blanks, as XML allows (777)
 			CHECK_EQ(World.Notices().size(), size_t{0}); // told at the next start or change of apps
 			std::string Why;
 			CHECK(Host::Uninstall("tlayadds", Why));

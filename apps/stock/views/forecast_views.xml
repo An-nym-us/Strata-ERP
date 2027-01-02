@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The forecast of a product: how much there is and will be, day by day, and when it runs out. The way to it is the
-     product's Forecasted button, or the menu for any product. -->
+     product's Forecasted button; another product can be chosen there. -->
 <odoo>
     <record id="view_stock_forecast_line_graph" model="ir.ui.view">
         <field name="name">stock.forecast.line.graph</field>
@@ -74,10 +74,4 @@
             </form>
         </field>
     </record>
-    <record id="action_stock_forecast" model="ir.actions.act_window">
-        <field name="name">Forecast</field>
-        <field name="res_model">stock.forecast</field>
-        <field name="view_mode">form</field>
-    </record>
-    <menuitem id="menu_stock_forecast" name="Forecast" parent="menu_stock_reporting" action="action_stock_forecast" sequence="15" groups="stock.group_stock_user"/>
 </odoo>

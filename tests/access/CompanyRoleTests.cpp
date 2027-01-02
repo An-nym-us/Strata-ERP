@@ -11,6 +11,7 @@
 #include "login/Sessions.h"
 #include "models/ModelClass.h"
 #include "records/Environment.h"
+#include "sale/Sale.h"
 
 #include <atomic>
 #include <cstddef>
@@ -392,17 +393,22 @@ namespace
 					const Core::FModelClass* const Partners = Own->ModelRegistry->Get(Core::MakePermanentName("res.partner"));
 					const auto Shown = [&](const char* Field)
 					{ return Core::FieldShown(Own, Partners, *Partners->FieldNamed(Core::MakePermanentName(Field))); };
-					for (const bool bHolds : {Env.HasGroup("sale.group_sale_manager"), Env.Sudo().HasGroup("sale.group_sale_salesman"), Core::HoldsNamed(Own, {"sale.group_sale_manager"}), Core::HoldsNamed(Own, {"!sale.group_sale_manager"}), Core::HoldsAny(Own, {World.Manager}), Shown("t_remark"), Shown("t_house")})
+					for (const bool bHolds : {Env.HasGroup("sale.group_sale_manager"), Env.Sudo().HasGroup("sale.group_sale_salesman"), Core::HoldsNamed(Own, {"sale.group_sale_manager"}), Core::HoldsNamed(Own, {"!sale.group_sale_manager"}), Core::HoldsAny(Own, {World.Manager}), Base::IsRoleHeldAnywhere(Env["res.groups"].Browse({World.Manager})), Shown("t_remark"), Shown("t_house")})
 					{
 						Out += bHolds ? 'y' : '-';
 					}
 				});
 				return Out;
 			};
-			CHECK_EQ(Says({World.Company}), std::string("yyy-yy-"));
-			CHECK_EQ(Says({World.West}), std::string("---y--y"));
-			CHECK_EQ(Says({World.Company, World.West}), std::string("----y--")); // a menu opens what is checked record by record
+			CHECK_EQ(Says({World.Company}), std::string("yyy-yyy-"));
+			CHECK_EQ(Says({World.West}), std::string("---y---y"));
+			CHECK_EQ(Says({World.Company, World.West}), std::string("----yy--")); // a menu opens what is checked record by record
 			CHECK_EQ(Says({}), Says({World.West, World.Company}));
+			World.AsAnn({World.West}, [&](FEnv& Env)
+			{
+				const FRecordset Roles = Env["res.groups"];
+				CHECK(!Base::IsRoleHeldAnywhere(Roles) && !Base::IsRoleHeldAnywhere(Roles.Browse({World.Manager})) && Base::IsRoleHeldAnywhere(Roles.Sudo().Browse({World.Manager})));
+			});
 			// A branch is shown what its parent shares, so a field kept for a role asks for it there too.
 			st_id Branch = 0;
 			AsSystem([&](FEnv& Env)
@@ -412,9 +418,9 @@ namespace
 				Env.Commit();
 			});
 			World.Change({{"company_ids", FValue::Ids({Branch})}});
-			CHECK_EQ(Says({Branch}), std::string("yyy-y--"));
+			CHECK_EQ(Says({Branch}), std::string("yyy-yy--"));
 			World.Change({{"company_ids", FValue::Ids({Branch, World.West})}});
-			CHECK_EQ(Says({Branch}), std::string("yyy-yy-"));
+			CHECK_EQ(Says({Branch}), std::string("yyy-yyy-"));
 		});
 
 		Run("company roles: a change counts at once, and a company that goes leaves a role that counts nowhere", []
@@ -479,13 +485,39 @@ namespace
 			{
 				const FRecordset Orders = Env["sale.order"];
 				CHECK(MayWrite(Env, "sale.order", World.Here) && !MayWrite(Env, "sale.order", World.There));
-				Base::Write(Env.Sudo()["sale.order"].Browse({World.Here}), Env.Vals({{"state", "draft"}})); // nobody deletes a confirmed one
+				// Nor are the lines of one that may not be touched, which its amounts are made of (548).
+				const FRecordset Lines = Env["sale.order.line"];
+				const auto MayAdd = [&](st_id Order)
+				{ return May(Env, [&]
+				  { Base::Create(Lines, Env.Vals({{"name", "more"}, {"order_id", FValue::Ref(Order)}})); }); };
+				CHECK(May(Env, [&]
+				{ Base::Write(Lines.Browse({World.HereLine}), Env.Vals({{"price", 6.0}})); }));
+				CHECK(!May(Env, [&]
+				{ Base::Write(Lines.Browse({World.ThereLine}), Env.Vals({{"price", 6.0}})); }));
+				CHECK(!May(Env, [&]
+				{ Base::Write(Lines.Browse({World.HereLine, World.ThereLine}), Env.Vals({{"route_ids", FValue::Ids({})}})); }));
+				CHECK(!May(Env, [&]
+				{ Base::Unlink(Lines.Browse({World.ThereLine})); }));
+				CHECK(MayAdd(World.Here) && !MayAdd(World.There));
+				// Nobody deletes a confirmed one
+				for (const char* State : {"cancel", "draft"})
+				{
+					Base::Write(Env.Sudo()["sale.order"].Browse({World.Here}), Env.Vals({{"state", State}}));
+				}
 				CHECK(May(Env, [&]
 				{ Base::Unlink(Orders.Browse({World.Here})); }));
-				Base::Write(Env.Sudo()["sale.order"].Browse({World.There}), Env.Vals({{"state", "draft"}}));
+				for (const char* State : {"cancel", "draft"})
+				{
+					Base::Write(Env.Sudo()["sale.order"].Browse({World.There}), Env.Vals({{"state", State}}));
+				}
 				CHECK(MayWrite(Env, "sale.order", World.There));
 				CHECK(!May(Env, [&]
 				{ Base::Unlink(Orders.Browse({World.There})); }));
+				CHECK(MayAdd(World.There));
+				CHECK(May(Env, [&]
+				{ Base::Write(Lines.Browse({World.ThereLine}), Env.Vals({{"price", 7.0}})); }));
+				CHECK(Sale::Confirm(Orders.Browse({World.There}))); // with its lines, and is then out of their hands
+				CHECK(!MayAdd(World.There));
 			});
 			CHECK_EQ(Core::Auth::SessionLife(World.Ann), int64_t{2} * 24 * 3600); // a login is one, wherever its person works
 		});

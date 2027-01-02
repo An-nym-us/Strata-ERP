@@ -57,7 +57,7 @@ namespace Strata::Core
 	struct FProgramResult
 	{
 		int Code = 0;                     // what it ended with: 0 when all went well
-		std::vector<std::string> Lines{}; // the last it printed, a hundred at the most
+		std::vector<std::string> Lines{}; // the last it printed, two hundred at the most
 	};
 	// Runs a program to its end; `Given` is a line it reads. `MayGoOn` is asked while it runs: it is ended when that says no,
 	// and this throws.

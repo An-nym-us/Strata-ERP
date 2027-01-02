@@ -31,6 +31,7 @@ namespace Strata::Documents
 		double Size = 9.5; // in points, as everything here; 72 to the inch
 		bool bBold = false;
 		FColor Color{};
+		bool bItalic = false; // the same letters, leaning
 	};
 
 	// A picture as a page takes it: its points, three bytes each, and how much of each is there when it can be seen through;
@@ -41,14 +42,22 @@ namespace Strata::Documents
 		std::string Colors{}, Cover{}, Jpeg{};
 	};
 
-	// A PNG or a JPEG, as far as they are read here; nothing for anything else, or one that is broken or too large.
-	std::optional<FPicture> ReadPicture(std::string_view Bytes);
+	// Rows of points a logo has in the file: on paper it is 46 points of 72 to the inch high at the most.
+	inline constexpr uint32_t RowsOfLogo = 400;
+	// A PNG or a JPEG, as far as they are read here; nothing for anything else, or one that is broken or too large. A PNG of more
+	// than `MostRows` is made smaller.
+	std::optional<FPicture> ReadPicture(std::string_view Bytes, uint32_t MostRows = RowsOfLogo);
+	// Whether a file with these first eight bytes may be one of them.
+	bool BeginsAsPicture(std::string_view Bytes) noexcept;
 
 	enum class ELetters : uint8_t
 	{
 		Sans,
 		Serif
 	};
+
+	// How many bytes the end of a line takes with which a text begins: "\r\n" is one end, and so is each of the two alone.
+	size_t SizeOfLineEnd(std::string_view Text) noexcept;
 
 	struct IPaper
 	{

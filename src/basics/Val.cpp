@@ -123,6 +123,10 @@ namespace Strata::Core
 		{
 			return Left.IsText() ? 1 : -1;
 		}
+		if (Left.Type == Right.Type && Left.Type != ST_FLOAT)
+		{ // exactly: two large whole numbers may be one and the same with decimals
+			return (Left.IntValue > Right.IntValue ? 1 : 0) - (Left.IntValue < Right.IntValue ? 1 : 0);
+		}
 		const double LeftNumber = Left.Num();
 		const double RightNumber = Right.Num();
 		return (LeftNumber > RightNumber ? 1 : 0) - (LeftNumber < RightNumber ? 1 : 0);

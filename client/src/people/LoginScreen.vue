@@ -61,10 +61,16 @@ export default {
       }
       second.value = true
     }
+    // What was typed stays where no answer came, for the same button to try again. Nothing tries by itself: a code counts as an
+    // attempt, and is used up where the login went well and only its answer was lost. That too many attempts are waiting ('busy') is
+    // said in words of its own.
     const refused = (failure) => {
+      if (failure.unanswered) {
+        return failure.code ? '' : t('The server cannot be reached at the moment. What you typed is still here: try again in a moment.')
+      }
       const wrongBackup = failure.code === 'wrong_code' && backup.value
       code.value = ''
-      if (!['wrong_code', 'code_locked', 'busy'].includes(failure.code)) {
+      if (!['wrong_code', 'code_locked'].includes(failure.code)) {
         back()
       }
       return wrongBackup ? t('That backup code is wrong, or it was used already.') : ''

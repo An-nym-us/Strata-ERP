@@ -22,11 +22,10 @@ namespace Strata::Server
 	// authority said (`AskedSeconds`, 0 for nothing), up to a month.
 	int64_t MinutesToWaitAfter(int64_t Failures, int64_t AskedSeconds);
 
-	// What the authority is to be shown for a token while it checks; none for a token nobody asked about.
-	std::optional<std::string> ChallengeAnswer(const std::string& Token);
-
 	// The plain HTTP server the authority asks at (Acme::FAcmePlace::ChallengePort): it answers its challenges, sends
-	// whoever else comes to the encrypted address of the names asked for, and does nothing else.
+	// whoever else comes to the encrypted address of the names asked for, and does nothing else. Anybody may connect to it: one
+	// connection is one request, which has five seconds to arrive, and however many ask for a token at once, the database is
+	// asked for all of them together (560).
 	class FChallengeServer
 	{
 	public:

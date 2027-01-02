@@ -162,6 +162,7 @@ struct FStockCountLine : Strata::TModel<FStockCountLine>
 	STRATA_MODEL_CLASS(FStockCountLine)
 	static constexpr auto _name = "stock.count.line";
 	static constexpr auto _description = "Stock Count Line";
+	static constexpr auto _rec_name = "product_id";
 	static constexpr auto _order = "location_id, product_id, id";
 
 	Strata::FMany2one CountId = Many2one("count_id", "stock.count").String("Count").Required().Index().OnDelete(Strata::Cascade);
@@ -169,6 +170,7 @@ struct FStockCountLine : Strata::TModel<FStockCountLine>
 	Strata::FMany2one LocationId = Many2one("location_id", "stock.location").String("Location").Required().OnDelete(Strata::Restrict).Index();
 	Strata::FMany2one ProductId = Many2one("product_id", "product.product").String("Product").Required().OnDelete(Strata::Restrict).Index();
 	Strata::FMany2one LotId = Many2one("lot_id", "stock.lot").String("Lot/Serial Number").Groups("stock.group_production_lot").OnDelete(Strata::Restrict);
+	Strata::FBoolean HasLots = Boolean("has_lots").String("Has Lots or Serial Numbers").Related("product_id.has_lots").Groups("stock.group_production_lot").Readonly();
 	Strata::FChar LotName = Char("lot_name").String("New Lot/Serial").Groups("stock.group_production_lot").Help("The number on the goods, when it is not among the known ones yet.");
 	Strata::FMany2one PackageId = Many2one("package_id", "stock.package").String("Package").Groups("stock.group_tracking_lot").OnDelete(Strata::Restrict);
 	Strata::FMany2one OwnerId = Many2one("owner_id", "res.partner").String("Owner").OnDelete(Strata::Restrict);

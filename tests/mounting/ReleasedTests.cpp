@@ -1,8 +1,9 @@
 // Apps that were built for an earlier Strata, and what they were built on. The app of tests/fixtures/Kept.cpp uses what this Strata
-// offers. At a release `node tools/interface.mjs --release` keeps it in a folder tests/released/<number>, with the headers of that
-// day (headers.tar.gz); run with STRATA_ACCEPT, the tests write there what that app tells of itself (story.txt) and every method and
-// field the base app has (promise.txt), and never touch an older one's. From then on that app, built with those headers, has to
-// run with every later Strata as it did then, and once more, unchanged, with the headers of the later one.
+// offers, the one of KeptFiles.cpp brings views and data files. At a release `node tools/interface.mjs --release` keeps both in a
+// folder tests/released/<number>, with the headers of that day (headers.tar.gz); run with STRATA_ACCEPT, the tests write there what
+// those apps tell of themselves (story.txt, files-story.txt) and every method and field the base app has (promise.txt), and never
+// touch an older one's. From then on those apps, built with those headers, have to run with every later Strata as they did then, and
+// once more, unchanged, with the headers of the later one.
 #include "Harness.h"
 #include "Strata/Host.h"
 #include "Strata/Sdk.h"
@@ -37,7 +38,7 @@ namespace
 		" | with many pieces large, with none of them 2, under the root 3; revenue 33.000000, then 36.000000, then 6.000000, of 1"
 		" | 1 made when ready, first shelf 3.000000 in 2 lines, then 2.000000; kept: one line for a shelf and a lot; had 3, then none, left 1; free 1; numbers 7, 12, next 17, again from 40; in the hall 2; 79f076ab"
 		" | stock there, elsewhere not there, its lot there, its color not there; numbers on from 140"
-		" | 2 remarks, 1 of them for somebody from outside, 2 for a colleague";
+		" | 2 remarks, 1 of them for somebody from outside, 2 for a colleague; its kind has 2 choices, and it is reached through its topic";
 
 	// Every method and field of the base app's models, in a line each: what an app may name or build on.
 	std::string PromiseText(const FEnv& Env)
@@ -110,6 +111,17 @@ namespace
 		CHECK_EQ(Server::Handle("POST", "/keptform", "name=Ann", {{Server::BodyKind, "application/x-www-form-urlencoded"}, {Server::RemoteAddress, "203.0.113.7"}}).Body, std::string("kept hears Ann from somewhere"));
 	}
 
+	// The app with the files, from its library `File`: what it tells of what they made is still what `Kept` says.
+	void RunKeptFiles(const std::string& File, const std::filesystem::path& Kept)
+	{
+		std::string Why;
+		CHECK(Host::LoadApp(STRATA_FIXTURES_DIR "/" + File + STRATA_LIB_EXT, Why));
+		CHECK_EQ(Why, std::string());
+		Begin({"files"});
+		auto Handle = Host::NewEnv();
+		CheckStillSo(Kept, std::string(FEnv(Handle.get())["files.shelf"].CallDynamic("files_story").AsStr()));
+	}
+
 	void MountingReleasedTestsEach()
 	{
 		Run("libraries: one of an interface that is taken is read, and none of another, with other structs or another table of functions (407)", []
@@ -125,6 +137,9 @@ namespace
 			constexpr uint64_t Ours = STRATA_LAYOUT_HASH;
 			constexpr unsigned TableBits = STRATA_LAYOUT_TABLE_BITS;
 			constexpr uint64_t OneFunction = uint64_t{sizeof(void*)} << TableBits;
+			constexpr size_t TableOfEighteen = offsetof(st_host_api, declared_field);
+			constexpr uint64_t SinceEighteen = sizeof(st_host_api) - TableOfEighteen;
+			constexpr uint64_t OfEighteen = Ours - (SinceEighteen << TableBits);
 			constexpr size_t Size = sizeof(st_app_info);
 			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours, Size), std::string());
 			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours, Size - sizeof(void*)), std::string()); // before the last field was added
@@ -135,7 +150,9 @@ namespace
 			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours, Size + 1), Differs);
 			// One built while its interface was still being made: another function may stand where this host's stands.
 			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours - OneFunction, Size), "it was built with a table of host functions its interface was never released with: it has to be rebuilt");
-			CHECK_EQ(Why(STRATA_ABI_OLDEST, Ours, Size), std::string());
+			CHECK_EQ(Why(STRATA_ABI_VERSION, OfEighteen, Size), "it was built with a table of host functions its interface was never released with: it has to be rebuilt");
+			CHECK_EQ(Why(STRATA_ABI_OLDEST, OfEighteen, Size), std::string());
+			CHECK_EQ(Why(STRATA_ABI_OLDEST, Ours, Size), "it was built with a table of host functions its interface was never released with: it has to be rebuilt");
 			const auto Refused = [](uint32_t Version, const std::string& Then)
 			{ return "it was built for Strata interface v" + std::to_string(Version) + ", this host speaks v" + std::to_string(STRATA_ABI_VERSION) + Then; };
 			CHECK_EQ(Why(STRATA_ABI_OLDEST - 1, Ours, Size), Refused(STRATA_ABI_OLDEST - 1, ": it has to be rebuilt for this one"));
@@ -164,6 +181,12 @@ namespace
 			const std::string Again = "released: an app written for interface " + Number + " builds unchanged with today's headers, and then runs as it did";
 			Run(Again.c_str(), [&]
 			{ RunKept("now-" + Number, CheckStory); });
+			const std::string Files = "released: the views and data files of an app built for interface " + Number + " are read as they were then";
+			Run(Files.c_str(), [&]
+			{ RunKeptFiles("released-files-" + Number, Folder.path() / "files-story.txt"); });
+			const std::string FilesAgain = "released: an app with views and data files written for interface " + Number + " builds unchanged with today's headers, and they are read as they were then";
+			Run(FilesAgain.c_str(), [&]
+			{ RunKeptFiles("now-files-" + Number, Folder.path() / "files-story.txt"); });
 			const std::string There = "released: what apps built for interface " + Number + " build on is still there";
 			Run(There.c_str(), [&]
 			{

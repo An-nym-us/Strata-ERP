@@ -16,6 +16,7 @@
 #include "server/ServerOutput.h"
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
+#include "storage/PostgresConnection.h"
 #include "storage/Store.h"
 
 #include <chrono>
@@ -60,8 +61,8 @@ namespace Strata::Server
 			ErrorText = {.Code = CodeOfStatus(Problem.Status()), .Message = Problem.what()};
 		}
 		catch (const FFault& Exception)
-		{ // a bug in an app
-			ErrorText = Broken(Exception);
+		{ // a bug in an app, or the connection to the database broke, maybe after all was kept: whoever called looks first
+			ErrorText = Core::IsConnectionLost(Exception) ? FRpcError{.Code = -32603, .Message = Exception.what()} : Broken(Exception);
 		}
 		catch (const FError& Exception)
 		{ // a model refused
@@ -195,11 +196,16 @@ namespace Strata::Server
 						RunWithin(*Shared);
 						return;
 					}
+					const auto& Method = Call->at("method").get_ref<const std::string&>();
+					const size_t DotAt = Method.rfind('.');
+					const bool bOnlyReads = DotAt != std::string::npos && OnlyReads(Method.substr(DotAt + 1));
 					DoAgainOnClash([&]
 					{
-						FRequest ClientRequest(Who);
-						RunWithin(ClientRequest);
-						ClientRequest.KeepChanges();
+						WorkInRequest(Who, bOnlyReads, [&](FRequest& ClientRequest)
+						{
+							RunWithin(ClientRequest);
+							ClientRequest.KeepChanges();
+						});
 					});
 				}, ErrorText);
 				if (!bDone)
@@ -279,22 +285,27 @@ namespace Strata::Server
 		size_t RunInOne(const Core::Auth::FWho& Who, std::vector<FRpcCall>& Calls)
 		{
 			Core::FWorkMeasure::AnswerIs(0); // a try before this one is done again from its first call
-			FRequest ClientRequest(Who);
-			for (size_t Index = 0; Index < Calls.size(); ++Index)
+			size_t Done = 0;
+			WorkInRequest(Who, false, [&](FRequest& ClientRequest)
 			{
-				FRpcCall& Call = Calls.at(Index);
-				Call.Run(Who, &ClientRequest);
-				if (Call.HasClashed())
+				ClientRequest.Env()->bSavedAsWhole = true;
+				for (; Done < Calls.size(); ++Done)
 				{
-					throw FError(std::string(Core::RefusalWords("40001")));
+					FRpcCall& Call = Calls.at(Done);
+					ClientRequest.Env()->Transaction.AskChangesAgain(); // a batch may take minutes, and the rights of whoever sent it go meanwhile (602)
+					Call.Run(Who, &ClientRequest);
+					if (Call.HasClashed())
+					{
+						throw FError(std::string(Core::RefusalWords("40001")));
+					}
+					if (!Call.IsDone())
+					{
+						return;
+					}
 				}
-				if (!Call.IsDone())
-				{
-					return Index;
-				}
-			}
-			ClientRequest.KeepChanges();
-			return Calls.size();
+				ClientRequest.KeepChanges();
+			});
+			return Done;
 		}
 
 		// Runs the calls in one environment and one transaction: all of them are kept, or none.
@@ -373,7 +384,7 @@ namespace Strata::Server
 			Answer.Status = 204;
 			return Answer;
 		}
-		Answer = Reply(bBatch ? Out : Out[0]);
+		Answer = ReplyOfDone(bBatch ? Out : Out[0]);
 		return Answer;
 	}
 

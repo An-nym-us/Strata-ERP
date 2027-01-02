@@ -12,4 +12,6 @@
     <function model="stock.warehouse" name="_apply_chain_routes"/>
     <!-- The numbering and places of operation types made by hand before this version. -->
     <function model="stock.picking.type" name="_bring_up_to_date"/>
+    <!-- Locations were called by all there is above them; now by their way from the warehouse. -->
+    <function model="stock.location" name="_name_anew"/>
 </odoo>

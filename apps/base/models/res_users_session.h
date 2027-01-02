@@ -30,6 +30,8 @@ namespace Strata
 		FChar Address = Char("address");
 		// A device row: until when a login there is not asked for a second code.
 		FDatetime TrustedUntil = Datetime("trusted_until");
+		// A device row: the wrong codes of two-factor login typed there since the last login. It is known no longer after a few.
+		FInteger WrongCodes = Integer("wrong_codes").Default(0);
 		// The passkey that opened it, if one did: it is then held to have passed the second step, whatever the settings
 		// ask, and ends when the passkey is taken away.
 		TMany2one<FResUsersPasskey> PasskeyId = Many2one("passkey_id", "res.users.passkey").Index().OnDelete(SetNull);

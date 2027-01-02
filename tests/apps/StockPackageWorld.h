@@ -50,6 +50,11 @@ namespace StockPackageWorld
 		{
 			return One(Env, Package).Related("parent_package_id").Id();
 		}
+		// The package it stands in once its transfer is done.
+		static st_id GoesInto(const FEnv& Env, st_id Package)
+		{
+			return One(Env, Package).Related("package_dest_id").Id();
+		}
 		static st_id MakeType(const FEnv& Env, std::string_view Use, double Weight = 0, double Greatest = 0)
 		{
 			return Base::Create(Env["stock.package.type"], Env.Vals({{"name", Use}, {"package_use", Use}, {"base_weight", FValue(Weight)}, {"max_weight", FValue(Greatest)}})).Id();

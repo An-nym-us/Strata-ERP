@@ -26,6 +26,7 @@ import { givenForLife } from '../shared/for-life.js'
 import AppIcon from '../shared/AppIcon.vue'
 import CertificateSetting from './CertificateSetting.vue'
 import DialogBox from '../shared/DialogBox.vue'
+import EmailState from './EmailState.vue'
 import FieldWidget from '../fields/FieldWidget.vue'
 import LowBar from '../shared/LowBar.vue'
 import OwnMailbox from '../chatter/OwnMailbox.vue'
@@ -40,7 +41,7 @@ MarkedText.props = ['text', 'typed']
 export default {
   name: 'SettingsView',
   directives: { focus },
-  components: { AppIcon, CertificateSetting, DialogBox, FieldWidget, LowBar, MarkedText, OwnMailbox },
+  components: { AppIcon, CertificateSetting, DialogBox, EmailState, FieldWidget, LowBar, MarkedText, OwnMailbox },
   // trail: the window action's, when the screen is one (the company link opens under it)
   props: { model: String, screens: Object, title: String, trail: Object },
 
@@ -300,6 +301,7 @@ export default {
                       </div>
                       <OwnMailbox v-else-if="node.tag === 'widget' && node.attrs.name === 'own_mailbox'" />
                       <CertificateSetting v-else-if="node.tag === 'widget' && node.attrs.name === 'certificate'" />
+                      <EmailState v-else-if="node.tag === 'widget' && node.attrs.name === 'email_state'" :key="version" />
                       <template v-else-if="isSecret(node)">
                         <input
                           type="password" class="f-input" autocomplete="off" :disabled="form.locked" :value="form.values[node.attrs.name] === KEPT ? '' : form.values[node.attrs.name] ?? ''"

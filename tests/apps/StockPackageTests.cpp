@@ -371,10 +371,16 @@ namespace
 				CHECK_EQ(LineOf(World.Product).Related("result_package_id").Id(), First.Id());
 				CHECK_EQ(std::string(First.Get("content_description").AsStr()), "6 Lamp"); // not in it yet, on its way
 				Transfer.Call(Stock::PutInPack);
-				const st_id Around = First.Related("parent_package_id").Id();
-				CHECK(Around != 0 && Second.Related("parent_package_id").Id() == Around);
+				const st_id Around = First.Related("package_dest_id").Id();
+				CHECK(Around != 0 && Second.Related("package_dest_id").Id() == Around);
+				CHECK(First.Related("parent_package_id").IsEmpty()); // only once the transfer is done
+				CHECK_EQ(std::string(FPackageWorld::One(Env, Around).Get("content_description").AsStr()), "6 Lamp, 4 Desk");
 				LineOf(World.Desk).Call(Stock::TakeOutOfPack);
+				CHECK(Second.Related("package_dest_id").IsEmpty()); // nothing brings it there any more
+				CHECK_EQ(First.Related("package_dest_id").Id(), Around);
 				Transfer.Call(Stock::ValidateTransfer);
+				CHECK_EQ(First.Related("parent_package_id").Id(), Around);
+				CHECK(First.Related("package_dest_id").IsEmpty());
 				CHECK_EQ(First.Related("location_id").Id(), World.Customers);
 				CHECK_EQ(FPackageWorld::PlaceOf(Env, Around), World.Customers);
 				CHECK_EQ(std::string(FPackageWorld::One(Env, Around).Get("content_description").AsStr()), "6 Lamp");
@@ -393,17 +399,86 @@ namespace
 				const st_id Stays = World.MakeFull(Env, 1, 0, Pallet);
 				const FRecordset Transfer = World.MoveWhole(Env, {First, Second});
 				Transfer.Call(Stock::PutInPack);
-				const st_id Around = FPackageWorld::ContainerOf(Env, First);
-				CHECK(Around != Pallet && Around == FPackageWorld::ContainerOf(Env, Second));
-				CHECK_EQ(FPackageWorld::ContainerOf(Env, Stays), Pallet);
+				const st_id Around = FPackageWorld::GoesInto(Env, First);
+				CHECK(Around != 0 && Around != Pallet && Around == FPackageWorld::GoesInto(Env, Second));
+				CHECK_EQ(FPackageWorld::GoesInto(Env, Stays), 0);
+				CHECK_EQ(FPackageWorld::ContainerOf(Env, First), Pallet); // it stands there until it goes
 				Transfer.Call(Stock::ValidateTransfer);
+				CHECK_EQ(FPackageWorld::ContainerOf(Env, First), Around);
+				CHECK_EQ(FPackageWorld::ContainerOf(Env, Second), Around);
+				CHECK_EQ(FPackageWorld::ContainerOf(Env, Stays), Pallet);
 				CHECK_EQ(FPackageWorld::PlaceOf(Env, Around), World.Bin);
 				CHECK_EQ(FPackageWorld::PlaceOf(Env, Pallet), World.Shelf);
 				// A pallet all of whose boxes go is packed as one.
 				const FRecordset Rest = World.MoveWhole(Env, {Stays});
 				Rest.Call(Stock::PutInPack);
 				CHECK_EQ(FPackageWorld::ContainerOf(Env, Stays), Pallet);
-				CHECK(FPackageWorld::ContainerOf(Env, Pallet) != 0);
+				const st_id Larger = FPackageWorld::GoesInto(Env, Pallet);
+				CHECK(Larger != 0 && FPackageWorld::GoesInto(Env, Stays) == 0);
+				Rest.Call(Stock::PutInPack); // once more: what is packed already is packed as one
+				CHECK_EQ(FPackageWorld::GoesInto(Env, Pallet), Larger);
+				CHECK(FPackageWorld::GoesInto(Env, Larger) != 0);
+				Rest.Call(Stock::ValidateTransfer);
+				CHECK_EQ(FPackageWorld::ContainerOf(Env, Pallet), Larger);
+				CHECK(FPackageWorld::ContainerOf(Env, Larger) != 0);
+				CHECK_EQ(FPackageWorld::PlaceOf(Env, FPackageWorld::ContainerOf(Env, Larger)), World.Bin);
+				FPackageWorld::CheckPlaces(Env);
+			});
+		});
+
+		Run("packages: boxes packed on a transfer that is cancelled stand where they stood, in nothing", []
+		{
+			const FPackageWorld World;
+			World.AsSal([&](FEnv& Env)
+			{
+				const st_id Box = World.MakeFull(Env, 1);
+				const st_id Other = World.MakeFull(Env, 1);
+				const FRecordset Transfer = World.MoveWhole(Env, {Box, Other});
+				Transfer.Call(Stock::PutInPack);
+				const st_id Around = FPackageWorld::GoesInto(Env, Box);
+				CHECK(Around != 0 && FPackageWorld::GoesInto(Env, Other) == Around);
+				CHECK_EQ(FPackageWorld::PlaceOf(Env, Around), 0); // nothing is in it yet
+				Transfer.Related("move_ids").Call(Stock::CancelMoves);
+				for (const st_id One : {Box, Other})
+				{
+					CHECK_EQ(FPackageWorld::GoesInto(Env, One), 0);
+					CHECK_EQ(FPackageWorld::ContainerOf(Env, One), 0);
+					CHECK_EQ(FPackageWorld::PlaceOf(Env, One), World.Shelf);
+				}
+				CHECK_EQ(std::string(FPackageWorld::One(Env, Around).Get("content_description").AsStr()), "");
+				World.MoveWhole(Env, {Box}).Call(Stock::ValidateTransfer); // another transfer leaves it in none
+				CHECK_EQ(FPackageWorld::ContainerOf(Env, Box), 0);
+				FPackageWorld::CheckPlaces(Env);
+			});
+		});
+
+		Run("packages: of two boxes packed as one the first goes ahead in it, and the second joins it with the backorder", []
+		{
+			const FPackageWorld World;
+			World.AsSal([&](FEnv& Env)
+			{
+				World.Fill(Env, 0, 2);
+				World.Fill(Env, 0, 3, World.Desk);
+				const FRecordset Transfer = Env["stock.picking"].Browse({World.MakeTransfer(Env, {{World.Product, 2}, {World.Desk, 3}})});
+				Transfer.Call(Stock::ReserveTransfer);
+				const auto LineOf = [&](const FRecordset& On, st_id Item)
+				{ return On.Related("move_line_ids").Filtered([&](const FRecordset& Line)
+				  { return Line.Related("product_id").Id() == Item; }); };
+				LineOf(Transfer, World.Product).Call(Stock::PutInPack);
+				LineOf(Transfer, World.Desk).Call(Stock::PutInPack);
+				Transfer.Call(Stock::PutInPack);
+				const st_id First = LineOf(Transfer, World.Product).Related("result_package_id").Id();
+				const st_id Second = LineOf(Transfer, World.Desk).Related("result_package_id").Id();
+				const st_id Around = FPackageWorld::GoesInto(Env, First);
+				CHECK(First != Second && Around != 0 && FPackageWorld::GoesInto(Env, Second) == Around);
+				Base::Write(LineOf(Transfer, World.Product), Env.Vals({{"picked", true}}));
+				Transfer.Call(Stock::ValidateTransfer);
+				CHECK_EQ(FPackageWorld::ContainerOf(Env, First), Around);
+				CHECK_EQ(FPackageWorld::ContainerOf(Env, Second), 0);
+				const FRecordset Rest = Base::Search(Env["stock.picking"], FDomain{{.Field = "backorder_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Transfer.Id())}});
+				CHECK_EQ(Rest.Num(), 1);
+				Rest.Call(Stock::ValidateTransfer);
+				CHECK_EQ(FPackageWorld::GoesInto(Env, Second), 0);
 				FPackageWorld::CheckPlaces(Env);
 			});
 		});

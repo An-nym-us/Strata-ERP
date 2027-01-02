@@ -47,7 +47,7 @@
                     <field name="line_ids" readonly="state == 'done'" invisible="not line_ids">
                         <list editable="bottom">
                             <field name="product_id" domain="[('type', '=', 'consu')]" readonly="quantity_done"/>
-                            <field name="lot_id" groups="stock.group_production_lot" readonly="quantity_done"/>
+                            <field name="lot_id" groups="stock.group_production_lot" readonly="quantity_done" invisible="not lot_id and not has_lots"/>
                             <field name="package_id" groups="stock.group_tracking_lot" readonly="quantity_done"/>
                             <field name="result_package_id" groups="stock.group_tracking_lot" readonly="quantity_done"/>
                             <field name="location_id" groups="stock.group_stock_multi_locations" readonly="quantity_done or not location_id"/>
@@ -111,7 +111,7 @@
                 <button name="%(action_transfer_corrections)d" string="Correct" type="action" groups="stock.group_stock_manager" invisible="state != 'done'" help="This transfer says something else than what was moved."/>
             </xpath>
             <xpath expr="//div[@name='button_box']" position="inside">
-                <button type="linked" name="stock.correction.picking_id" string="Corrections" icon="pencil" action="%(action_transfer_corrections)d" invisible="state != 'done'"/>
+                <button type="linked" hide_empty="1" name="stock.correction.picking_id" string="Corrections" icon="pencil" action="%(action_transfer_corrections)d" invisible="state != 'done'"/>
             </xpath>
         </field>
     </record>

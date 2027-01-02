@@ -146,6 +146,7 @@ STRATA_STATIC_APP(AppFuzz, "fuzz", "1.0", "sale")
 {
 	App.Register<FFuzzLine, FFuzzThing>();
 	App.Data("data/fuzz.xml", FuzzData);
+	App.Data("static/note.html", "<p>Note</p>").Data("static/form.xml", "<form><field name=\"name\"/></form>"); // for file="..."
 	App.Texts("fr", FuzzFrench);
 }
 

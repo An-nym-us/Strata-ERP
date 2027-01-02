@@ -23,6 +23,8 @@ const settle = async () => {
   await nextTick()
 }
 
+const classesIn = (node) => [node.given?.class || '', ...(node.children || []).flatMap(classesIn)]
+
 // `part` drawn with `props`, which a test changes as the part above would.
 function drawn(part, props, { around = {}, others = {} } = {}) {
   const root = {}
@@ -63,6 +65,22 @@ test('what a part is given for life may not change under it, and what else it is
 })
 
 const formOf = (fields, values) => reactive({ model: 'order', fields, values, id: 1, busy: false, locked: false, touched: 0, lines: {}, lineFields: {}, tabs: {}, press() {}, setValue() {}, commit() {} })
+
+test('words the view gives a tone stand in a frame of that tone while there are any', async () => {
+  const fields = { warned: { type: 'text', label: 'Warned', readonly: true }, state: { type: 'char', label: 'State', readonly: true } }
+  const form = formOf(fields, { warned: 'Over the limit', state: 'draft' })
+  const props = shallowReactive({ node: parseXml('<field name="warned" nolabel="1" decoration-warning="state == \'draft\'"/>') })
+  const page = drawn(FormNode, props, { around: { form } })
+  const frames = () => classesIn(page.root).filter((one) => one.includes('banner'))
+  assert.deepEqual(frames(), ['f-wide banner warning'])
+  form.values.state = 'sale'
+  await settle()
+  assert.deepEqual(frames(), [])
+  Object.assign(form.values, { state: 'draft', warned: '' })
+  await settle()
+  assert.deepEqual(frames(), [])
+  page.close()
+})
 
 test('a form draws the button, the page and the group it is given in place of the ones before', async () => {
   const props = shallowReactive({ node: parseXml('<header><button name="a" type="object" string="Send" class="btn-primary"/></header>') })

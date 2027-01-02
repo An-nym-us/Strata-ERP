@@ -70,7 +70,6 @@
                             <field name="type"/>
                             <field name="categ_id"/>
                             <field name="uom_id"/>
-                            <field name="route_ids" widget="many2many_tags" groups="stock.group_stock_multi_locations"/>
                             <field name="list_price"/>
                             <field name="active"/>
                         </group>
@@ -78,20 +77,28 @@
                             <field name="sale_ok"/>
                             <field name="purchase_ok"/>
                             <field name="company_id"/>
-                            <field name="weight"/>
-                            <field name="volume"/>
                         </group>
                     </group>
                     <notebook>
-                        <!-- New notes go below the messages. One written here before is shown until somebody empties it. -->
-                        <page string="Internal Note" name="internal_note" invisible="not description">
-                            <field name="description"/>
+                        <!-- All about storing and moving it: the other files of the app add theirs here. -->
+                        <page string="Inventory" name="inventory" invisible="type == 'service'">
+                            <group>
+                                <group name="logistics" string="Logistics">
+                                    <field name="route_ids" widget="many2many_tags" groups="stock.group_stock_multi_locations"/>
+                                    <field name="weight"/>
+                                    <field name="volume"/>
+                                </group>
+                            </group>
                         </page>
                         <page string="Sales" name="sales_description">
                             <field name="description_sale"/>
                         </page>
                         <page string="Purchase" name="purchase_description">
                             <field name="description_purchase"/>
+                        </page>
+                        <!-- New notes go below the messages. One written here before is shown until somebody empties it. -->
+                        <page string="Internal Note" name="internal_note" invisible="not description">
+                            <field name="description"/>
                         </page>
                     </notebook>
                 </sheet>

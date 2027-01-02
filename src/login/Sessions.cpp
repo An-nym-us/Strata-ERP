@@ -109,11 +109,23 @@ namespace Strata::Core::Auth
 		return Base::Search(System["res.users.session"], FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Uid)}, {.Field = "kind", .OperatorCode = ST_EQ, .Value = "device"}, {.Field = "trusted_until", .OperatorCode = ST_GT, .Value = FValue(FDatetimeValue::Now())}}.OrderBy("last_seen desc, id desc"));
 	}
 
+	void FSessionRows::CountWrongCode(st_id Browser) const
+	{
+		const FRecordset Row = System["res.users.session"].Browse({Browser});
+		const int64_t Wrong = Row.Get("wrong_codes").AsInt() + 1;
+		if (Wrong >= TwoFactor::FreeTries)
+		{
+			Base::Unlink(Row);
+			return;
+		}
+		ChangeKeyRows(Row, System.Vals({{"wrong_codes", Wrong}}));
+	}
+
 	FKnownBrowser KnownBrowser(const Strata::FEnv& System, std::string_view Device)
 	{
 		const int64_t Now = FDatetimeValue::Now().Micros;
 		const FRecordset Known = FSessionRows(System).Browser(Device);
-		// untested: to the microsecond
+		// untested (> as >=): to the microsecond
 		const bool bLasts = !Known.IsEmpty() && Known.Get("expires").AsDatetime().Micros > Now;
 		if (!bLasts)
 		{
@@ -173,11 +185,11 @@ namespace Strata::Core::Auth
 			return Who;
 		}
 		const bool bSetUp = !Session.Related("passkey_id").IsEmpty() || !TwoFactor::MustSetUp(SystemLogin.Env, User.Id()); // a passkey is a second step itself
-		Who = FWho{.Uid = User.Id(), .bMustChange = User.Get("must_change_password").AsBool(), .bMustSetUp = !bSetUp, .bKey = false, .bNoted = false, .Companies = {}};
+		Who = FWho{.Uid = User.Id(), .bMustChange = User.Get("must_change_password").AsBool(), .bMustSetUp = !bSetUp, .bKey = false, .bNoted = false, .bJustSaved = false, .Companies = {}};
 		const FValue Kept = Session.Get("companies");
 		if (!Kept.IsNull())
-		{ // written by KeepCompanies alone: a list of ids
-			Who.Companies = ReadOutsideJson(Kept.AsStr(), true).get<std::vector<st_id>>();
+		{ // written by KeepCompanies alone: a list of ids. What is none counts as none chosen, as in a login just made
+			Who.Companies = KeptList<st_id>(Kept.AsStr()).value_or(std::vector<st_id>());
 		}
 		if (bLongAgo)
 		{

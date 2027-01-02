@@ -175,6 +175,17 @@ namespace
 				{ return Has(std::string(Note.Get("body").AsStr()), "SP/00001"); });
 				CHECK_EQ(Notes.Num(), 1U);
 			});
+			// From the transfer's gear: a new document that names it; not of one that has moved nothing and holds nothing.
+			const FRemote Opened = On(World.AsClerk, "stock.picking", "call/action_scrap_goods", FJsonDoc{{"ids", {Receipt}}});
+			CHECK_EQ(Opened.Status, 200);
+			CHECK(Has(Opened.Body.dump(), "stock.scrap") && Has(Opened.Body.dump(), "default_picking_id"));
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Draft = Base::Create(Env["stock.picking"], Env.Vals({{"picking_type_id", FValue::Ref(World.Deliveries)}}));
+				CHECK_ERROR("no goods to scrap", Draft.Call(Stock::ScrapGoods));
+				Draft.Call(Strata::TMethod<bool()>{"action_cancel"});
+				CHECK_ERROR("no goods to scrap", Draft.Call(Stock::ScrapGoods));
+			});
 			// The form a clerk opens, from the transfer and by itself: no place is left for them to look for.
 			for (const FJsonDoc& Context : {FJsonDoc{{"default_picking_id", Receipt}}, FJsonDoc::object()})
 			{

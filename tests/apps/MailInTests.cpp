@@ -8,9 +8,11 @@
 #include "Strata/Server.h"
 #include "mail/wire/Mime.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/OfTest.h"
 #include "worlds/PretendMail.h"
 
 #include <base/models/ir_attachment.h>
+#include <base/models/ir_follow.h>
 
 #include "jobs/Jobs.h"
 
@@ -22,6 +24,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -31,6 +34,29 @@ using namespace Strata;
 
 // The daily job that clears the tray.
 static constexpr TMethod<void()> ClearLetters{"_cron_clear"};
+
+namespace
+{
+	constinit TOfTest<FStrings> GTold; // "made tmail.ticket outside" for each time t.ears was told
+} // namespace
+
+struct FTEars : TModel<FTEars>
+{
+	STRATA_MODEL_CLASS(FTEars)
+	static constexpr auto _name = "t.ears";
+	static constexpr auto _inherit = "ir.follower";
+
+	STRATA_METHOD("_told_of_followed", ToldOfFollowed)
+	void ToldOfFollowed_Implementation(std::string_view What, FRecordset Records, bool bFromOutside)
+	{
+		GTold->push_back(std::string(What) + " " + std::string(Records.Model()) + (bFromOutside ? " outside" : ""));
+	}
+};
+
+STRATA_STATIC_APP(AppTears, "tears", "1.0", "tmail")
+{
+	App.Register<FTEars>();
+}
 
 namespace
 {
@@ -294,6 +320,13 @@ namespace
 				Offered.push_back(One["email"].get<std::string>() + " " + One["reason"].get<std::string>());
 			}
 			CHECK_EQ(Sorted(Offered), FStrings({"bob@customer.example took part", "carol@customer.example took part", "dora@customer.example took part", "s%l@house.example took part", "s_l@house.example took part"}));
+			// While a new address of a colleague waits, the one before it is theirs still, and the new one may be anybody's (754).
+			PutRaw("res_users", World.Sal, "email_awaits_confirmation", FValue(true));
+			PutRaw("res_users", World.Sal, "email_until_confirmed", FValue("Dora@customer.example"));
+			const std::string Waiting = FInWorld::Receivers(World.AsSal, World.Own)["people"].dump();
+			CHECK(!Has(Waiting, "dora@") && Has(Strata::Ascii::Lower(Waiting), "sal@house.example"));
+			PutRaw("res_users", World.Sal, "email_awaits_confirmation", FValue(false)); // and once it counts, the old one is nobody's
+			CHECK(Has(FInWorld::Receivers(World.AsSal, World.Own)["people"].dump(), "dora@"));
 			HideFromSal(World, World.Partner); // a contact of another company from now on: nobody here is shown it
 			const FJsonDoc Left = FInWorld::Receivers(World.AsSal, World.Own)["people"];
 			CHECK(Left.size() == 4 && !Has(Left.dump(), "bob@"));
@@ -773,6 +806,27 @@ namespace
 			CHECK_EQ(World.Office.Taken().size(), 0U); // nobody is sent anything back
 		});
 
+		Run("email in: what a letter makes comes from outside, for whoever follows it, also where a colleague put it there", []
+		{
+			FInWorld World({"sale", "thide", "tmail", "tears"});
+			AddAddress("support@house.example");
+			AsSystem([](FEnv& Env)
+			{
+				Base::Follow(Env["t.ears"], {{.Model = "tmail.ticket", .bMade = true}, {.Model = "sale.order.message", .bMade = true}});
+				Env.Commit();
+			});
+			GTold->clear();
+			World.Comes(FInWorld::Letter("bob@customer.example", "Broken", "It broke.", "support@house.example"));
+			CHECK_EQ(*GTold, FStrings{"made tmail.ticket outside"});
+			GTold->clear();
+			World.Comes(FInWorld::Letter("bob@customer.example", "Which order", "Mine."));
+			CHECK_EQ(*GTold, FStrings());
+			const st_id Letter = InTray(World.AsAdmin, {"subject"})[0]["id"].get<st_id>();
+			CHECK_EQ(On(World.AsAdmin, "mail.received", "write", {{"ids", {Letter}}, {"values", {{"target_id", "sale.order," + std::to_string(World.Own)}}}}).Status, 200);
+			CHECK_EQ(World.Call(World.AsAdmin, "mail.received", {Letter}, "action_place").Status, 200);
+			CHECK_EQ(*GTold, FStrings{"made sale.order.message outside"});
+		});
+
 		Run("email in: an address's values for a new record may be a text as well as a number", []
 		{
 			FInWorld World;
@@ -965,6 +1019,18 @@ namespace
 			World.Comes(FInWorld::Letter("bob@customer.example", "Listed", "x", "listed@house.example"));
 			const FJsonDoc Listed = ToSort(World.AsAdmin);
 			CHECK(Listed.size() == 3 && Has(Listed[0]["reason"].get<std::string>(), "\"urgent\" is neither a whole number nor a text"));
+			// Nor does a number larger than any field holds become a negative one (870).
+			AddAddress("many@house.example", R"({"urgent": 18446744073709551615})");
+			World.Comes(FInWorld::Letter("bob@customer.example", "Many", "x", "many@house.example"));
+			CHECK(Has(ToSort(World.AsAdmin)[0]["reason"].get<std::string>(), "\"urgent\" is neither a whole number nor a text"));
+			// Nor defaults that are no object at all, or no JSON (575).
+			AddAddress("broken@house.example", R"({"urgent": )");
+			AddAddress("list@house.example", "[1]");
+			for (const char* Address : {"broken@house.example", "list@house.example"})
+			{
+				World.Comes(FInWorld::Letter("bob@customer.example", Address, "x", Address));
+				CHECK(Has(ToSort(World.AsAdmin)[0]["reason"].get<std::string>(), "the alias's defaults are no JSON object"));
+			}
 		});
 
 		Run("email in: each letter is saved by itself: one that cannot be placed takes nothing from the one before", []
@@ -1086,6 +1152,13 @@ namespace
 			// No letter is hidden because its writer had a notice before: it is kept whole, for a person to sort.
 			const FJsonDoc Kept = ToSort(World.AsAdmin);
 			CHECK(Kept.size() == 2 && Kept[1]["body"] == "then" && Has(Kept[1]["reason"].get<std::string>(), "enough were sent back already"));
+			// One who keeps a new address waiting is known by the one before it (754): nothing goes back to them.
+			PutRaw("res_users", World.Sal, "email_awaits_confirmation", FValue(true));
+			PutRaw("res_users", World.Sal, "email_until_confirmed", FValue("sal.before@old.example"));
+			World.Comes(FInWorld::Letter("Sal.Before@old.example", "From home", "It is me"));
+			CHECK_EQ(World.Received().back(), "unsorted sal.before@old.example From home");
+			FInWorld::Deliver();
+			CHECK_EQ(World.Office.Taken().size(), 2U);
 		});
 
 		Run("email in: the addresses of one domain get five notices a day, and all together sixty an hour", []
@@ -1569,6 +1642,33 @@ namespace
 			CHECK(SavedBefore == 1 && World.Received().size() == 2);
 		});
 
+		Run("email in: a letter the mail server refuses to give out is passed over with a note once the next one is given out, and waits until then (772)", []
+		{
+			FInWorld World;
+			const auto Comes = [&](const char* Subject)
+			{ return World.Box.Put(Mail::Wire::Compose(FInWorld::Letter("bob@customer.example", Subject, "x"))); };
+			const auto Refuses = [&](uint32_t Letter, const char* Words)
+			{ World.Box.Says["UID FETCH " + std::to_string(Letter) + " "] = std::string("% NO ") + Words + "\r\n"; };
+			const uint32_t One = Comes("One");
+			Refuses(One, "it is broken");
+			FInWorld::Fetch();
+			CHECK(Has(MailboxProblem(), "it is broken") && ToSort(World.AsAdmin).empty()); // nothing waits behind it
+			const uint32_t Two = Comes("Two");
+			Refuses(Two, "nor this");
+			FInWorld::Fetch();
+			CHECK(Has(MailboxProblem(), "nor this") && ToSort(World.AsAdmin).empty()); // it refuses all alike
+			World.Box.Says.erase("UID FETCH " + std::to_string(Two) + " ");
+			Refuses(One, "[UNAVAILABLE] later");
+			FInWorld::Fetch();
+			CHECK(!MailboxProblem().empty() && ToSort(World.AsAdmin).empty()); // the server's own trouble
+			Refuses(One, "it is broken");
+			FInWorld::Fetch();
+			CHECK_EQ(MailboxProblem(), "");
+			const FJsonDoc Kept = ToSort(World.AsAdmin);
+			CHECK(Kept.size() == 2 && Kept[0]["subject"] == "Two" && Has(Kept[1]["reason"].get<std::string>(), "does not give out one of the emails"));
+			CHECK(World.Box.Read() == std::vector<uint32_t>{Two});
+		});
+
 		Run("email in: a letter another server placed meanwhile is not placed again", []
 		{
 			FInWorld World;
@@ -1694,4 +1794,4 @@ namespace
 } // namespace
 
 extern const FArea AppsMailInTests;
-constinit const FArea AppsMailInTests("email in", {}, AppsMailInTestsEach);
+constinit const FArea AppsMailInTests("email in", {&AppTears}, AppsMailInTestsEach);

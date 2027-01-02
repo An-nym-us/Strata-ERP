@@ -149,11 +149,16 @@ namespace Strata::Core
 		{
 			throw FError("field '" + Model->NameText + "." + NameToText(Field.Name) + "' " + ErrorText);
 		}
+		RequireKeepable(Model, Field, Value);
+		return Value;
+	}
+
+	void RequireKeepable(const FModelClass* Model, const FField& Field, const FVal& Value)
+	{
 		if (Value.Type == ST_STR && (Strata::HasPart(Value.StringValue, '\0') || !IsUtf8(Value.StringValue)))
 		{ // neither can be kept by PostgreSQL, nor sent to a client
 			throw FError("field '" + Model->NameText + "." + NameToText(Field.Name) + "' takes UTF-8 text without zero bytes");
 		}
-		return Value;
 	}
 
 	// The company the work is being done for: the one in the context, else the first there is. 0: there is none.

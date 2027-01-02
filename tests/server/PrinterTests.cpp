@@ -333,6 +333,20 @@ namespace
 			CHECK_EQ(Takes(Eva), std::vector<st_id>{Taken});
 			CHECK(Takes(Eva).empty());
 			CHECK(Opens(Eva, Waiting) == 404 && Opens(Sal, Waiting) == 200);
+
+			// Which of them no station takes is said, and its sender alone gives it to the account the printer has now (786).
+			const auto Lost = [&](const Server::FHeaders& Who)
+			{ return On(Who, "ir.printer.job", "search_read", {{"domain", {{"of_other_account", "=", true}}}, {"fields", {"id"}}}); };
+			CHECK_EQ(On(Sal, "ir.printer.job", "read", {{"ids", {Taken, Later}}, {"fields", {"of_other_account"}}}).Body.at("records"), ParseJsonWithIds(R"([{"id": #, "of_other_account": false}, {"id": #, "of_other_account": true}])", {Taken, Later}));
+			CHECK(Lost(Sal).Status >= 400); // worked out as it is read, not searched
+			CHECK(Has(Call(Admin, "ir.printer.job", "print_again", {Later}).Error(), "only its sender"));
+			CHECK_EQ(Opens(Eva, Later), 404);
+			CHECK(Has(Call(Sal, "ir.printer.job", "print_again", {Later}).Error(), "being printed at this moment")); // the account before has it still
+			EndsIn(Later, 0);
+			CHECK_EQ(Call(Sal, "ir.printer.job", "print_again", {Taken, Waiting, Later}).Status, 200);
+			CHECK(Opens(Eva, Later) == 200 && Opens(Admin, Later) == 404);
+			CHECK_EQ(Takes(Eva), std::vector<st_id>{Waiting}); // Taken is Eva's already, as before
+			CHECK_EQ(Takes(Eva), std::vector<st_id>{Later});
 		});
 
 		Run("printers: no more than fifty documents wait for one printer", []

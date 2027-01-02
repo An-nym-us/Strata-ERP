@@ -51,11 +51,11 @@ namespace Project
 	// table of millions is never held whole.
 	inline void KeepFirstPlanOfAll(const Strata::FRecordset& Model, const FPlanFields& Plan)
 	{
-		const Strata::FDomain Without = Strata::FDomain{{.Field = Plan.Begin, .OperatorCode = ST_NE, .Value = Strata::FValue()}, {.Field = Plan.End, .OperatorCode = ST_NE, .Value = Strata::FValue()}, {.Field = Plan.FirstBegin, .OperatorCode = ST_EQ, .Value = Strata::FValue()}}.WithArchived().Limit(5000);
-		for (Strata::FRecordset Next = Strata::Base::Search(Model, Without); !Next.IsEmpty(); Next = Strata::Base::Search(Model, Without))
-		{
-			KeepFirstPlan(Next, Plan);
-		}
+		Strata::FDomain Without{{.Field = Plan.Begin, .OperatorCode = ST_NE, .Value = Strata::FValue()}, {.Field = Plan.End, .OperatorCode = ST_NE, .Value = Strata::FValue()}, {.Field = Plan.FirstBegin, .OperatorCode = ST_EQ, .Value = Strata::FValue()}};
+		// Each batch begins after the last one: the rows changed before it, kept twice until the transaction ends, are not gone
+		// through again, which made every batch slower than the one before (958).
+		Model.ForEachBatch(Without.WithArchived(), 5000, [&Plan](const Strata::FRecordset& Some)
+		{ KeepFirstPlan(Some, Plan); });
 	}
 } // namespace Project
 

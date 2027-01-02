@@ -12,6 +12,13 @@ export function cellLook(field) {
   return { num: isNumber(field), cut, whole: !cut }
 }
 
+// How wide the cells of a column are whose view says so (width="120"), as styles. What is cut is cut off there, and said whole
+// beside its cell as ever; a number, a date or a choice takes more room where it needs it.
+export function widthOf({ width, field }) {
+  const size = `${width}px`
+  return width ? { width: size, minWidth: size, ...(cellLook(field).cut ? { maxWidth: size } : {}) } : null
+}
+
 const isCut = (element) => element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1
 
 function wordsOf(cell) {

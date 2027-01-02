@@ -28,7 +28,7 @@ namespace Strata::Commands
 		// What was asked for.
 		struct FAllowOptions
 		{
-			std::vector<std::string> Libraries{}; // --library: these files alone
+			std::vector<std::string> Libraries{}; // --library: these files alone, by name or by their whole path
 			std::string HashList{};               // --from: those this list has, with its bytes
 			bool bWholeList = false;              // the settings' own folders: what is in none of them is on the list no more
 			[[nodiscard]] bool Asks() const noexcept
@@ -79,9 +79,21 @@ namespace Strata::Commands
 			return true;
 		}
 
+		// The library a word of --library names, by its file name or by the path of the file; the end when none of the folders has it.
+		FHashesByFile::const_iterator Named(const FHashesByFile& Found, const std::vector<std::string>& Folders, const std::string& Word)
+		{
+			const FileSystem::path Path = Core::PathFrom(Word);
+			const bool bOfFolder = !Path.has_parent_path() || std::ranges::any_of(Folders, [&](const std::string& Folder)
+			{
+				std::error_code NotThere; // a path that leads nowhere is of no folder
+				return FileSystem::equivalent(Path.parent_path(), Core::PathFrom(Folder), NotThere);
+			});
+			return bOfFolder ? Found.find(Core::Utf8Of(Path.filename())) : Found.end();
+		}
+
 		// Which of the libraries found are to be on the list. False, and says why, when one that was named is not there or has other
 		// bytes than the list given says.
-		bool Choose(const FAllowOptions& Options, const FHashesByFile& Found, FHashesByFile& Chosen)
+		bool Choose(const FAllowOptions& Options, const std::vector<std::string>& Folders, const FHashesByFile& Found, FHashesByFile& Chosen)
 		{
 			if (Options.Asks())
 			{
@@ -91,7 +103,7 @@ namespace Strata::Commands
 			bool bOk = true;
 			for (const std::string& File : Options.Libraries)
 			{
-				const auto There = Found.find(File);
+				const auto There = Named(Found, Folders, File);
 				if (There == Found.end())
 				{
 					std::cerr << File << " is in none of the apps folders\n";
@@ -223,7 +235,7 @@ namespace Strata::Commands
 		const FHashesByFile Before = bHad ? Core::ReadAllowedLibraries(File).HashesByFile() : FHashesByFile();
 		FHashesByFile Found;
 		FHashesByFile Chosen;
-		if (!HashFolders(Settings.AppsFolders, Found) || !Choose(Options, Found, Chosen))
+		if (!HashFolders(Settings.AppsFolders, Found) || !Choose(Options, Settings.AppsFolders, Found, Chosen))
 		{
 			return 1;
 		}

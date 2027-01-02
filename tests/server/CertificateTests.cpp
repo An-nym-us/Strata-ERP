@@ -5,18 +5,13 @@
 #include "Strata/Sdk.h"
 #include "Strata/Server.h"
 #include "basics/OpenSslLists.h"
-#include "server/OpenSslParts.h"
 #include "worlds/KeyFolder.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/MadeCertificates.h"
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
-#include <openssl/asn1.h>
-#include <openssl/bio.h>
 #include <openssl/crypto.h>
-#include <openssl/evp.h>
-#include <openssl/obj_mac.h>
 #include <openssl/safestack.h>
 #include <openssl/x509.h>
 #include <string>
@@ -31,105 +26,13 @@
 #include <server/Certificate.h>
 #include <server/ServerCertificate.h>
 
-#include <openssl/pem.h>
 #include <openssl/pkcs12.h>
-#include <openssl/x509v3.h>
 
 using namespace Strata;
+using namespace MadeCertificates;
 
 namespace
 {
-	using FKey = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
-	using FX509 = std::unique_ptr<X509, decltype(&X509_free)>;
-
-	// A certificate and its key made here, as PEM.
-	struct FMade
-	{
-		std::string Certificate, Key;
-	};
-
-	template <typename Write>
-	std::string Written(const Write& Into)
-	{
-		BIO* const Memory = BIO_new(BIO_s_mem());
-		Into(Memory);
-		char* Bytes = nullptr;
-		const auto Size = BIO_get_mem_data(Memory, &Bytes);
-		std::string Out(Bytes, NumberAs<size_t>(Size));
-		BIO_free(Memory);
-		return Out;
-	}
-	std::string PemOf(X509* Certificate)
-	{
-		return Written([&](BIO* Memory) noexcept
-		{ PEM_write_bio_X509(Memory, Certificate); });
-	}
-	std::string PemOf(EVP_PKEY* Key, const char* Password = nullptr)
-	{
-		return Written([&](BIO* Memory)
-		{ PEM_write_bio_PrivateKey(Memory, Key, Password ? EVP_aes_256_cbc() : nullptr, Password ? Detail::BytesOf(Password).data() : nullptr, Password ? NumberAs<int>(std::string_view(Password).size()) : 0, nullptr, nullptr); });
-	}
-	FX509 Read(const std::string& Text)
-	{
-		BIO* const Memory = BIO_new_mem_buf(Text.data(), NumberAs<int>(Text.size()));
-		FX509 Out(PEM_read_bio_X509(Memory, nullptr, nullptr, nullptr), X509_free);
-		BIO_free(Memory);
-		return Out;
-	}
-	FKey ReadKey(const std::string& Text)
-	{
-		BIO* const Memory = BIO_new_mem_buf(Text.data(), NumberAs<int>(Text.size()));
-		FKey Out(PEM_read_bio_PrivateKey(Memory, nullptr, nullptr, nullptr), EVP_PKEY_free);
-		BIO_free(Memory);
-		return Out;
-	}
-
-	// What one made here is: an authority signs others; a server's is for names, and for `Use` ("serverAuth").
-	struct FAsked
-	{
-		std::string Name;
-		std::string Names = {}; // "DNS:erp.example.com,IP:127.0.0.1"; empty for an authority
-		const FMade* Signer = nullptr;
-		int From = -1, To = 30; // days from now
-		std::string Use = "serverAuth";
-		bool bShortKey = false;
-	};
-	FMade Make(const FAsked& Asked)
-	{
-		const Core::OpenSsl::FPrivateKey Key = Asked.bShortKey ? Core::OpenSsl::NewKeyOf("RSA", nullptr, 1024) : Core::OpenSsl::NewKey();
-		FX509 Made(X509_new(), X509_free);
-		X509_set_version(Made.get(), 2);
-		static int32_t Serial = 100;
-		++Serial;
-		ASN1_INTEGER_set(X509_get_serialNumber(Made.get()), Serial);
-		X509_NAME* const Subject = X509_get_subject_name(Made.get());
-		X509_NAME_add_entry_by_txt(Subject, "CN", MBSTRING_UTF8, Detail::BytesOf(Asked.Name).data(), NumberAs<int>(Asked.Name.size()), -1, 0);
-		const FX509 Signer = (Asked.Signer != nullptr) ? Read(Asked.Signer->Certificate) : FX509(nullptr, X509_free);
-		X509_set_issuer_name(Made.get(), Signer ? X509_get_subject_name(Signer.get()) : Subject);
-		X509_time_adj_ex(X509_getm_notBefore(Made.get()), Asked.From, 0, nullptr);
-		// Half a day more than asked: days left are counted in whole days, and one made to end in exactly 20 would read 19 a
-		// second later, on a busy computer between two checks of the same test.
-		X509_time_adj_ex(X509_getm_notAfter(Made.get()), Asked.To, 43200, nullptr);
-		X509_set_pubkey(Made.get(), Key.get());
-		X509V3_CTX Context{};
-		X509V3_set_ctx(&Context, Signer ? Signer.get() : Made.get(), Made.get(), nullptr, nullptr, 0);
-		const auto Add = [&](int Kind, const std::string& Value) noexcept
-		{
-			X509_EXTENSION* const Extension = X509V3_EXT_conf_nid(nullptr, &Context, Kind, Value.c_str());
-			X509_add_ext(Made.get(), Extension, -1);
-			X509_EXTENSION_free(Extension);
-		};
-		Add(NID_basic_constraints, Asked.Names.empty() ? "critical,CA:TRUE" : "CA:FALSE");
-		if (!Asked.Names.empty())
-		{
-			Add(NID_subject_alt_name, Asked.Names);
-			Add(NID_ext_key_usage, Asked.Use);
-		}
-		const FKey SignerKey = (Asked.Signer != nullptr) ? ReadKey(Asked.Signer->Key) : FKey(nullptr, EVP_PKEY_free);
-		X509_sign(Made.get(), SignerKey ? SignerKey.get() : Key.get(), EVP_sha256());
-		return {.Certificate = PemOf(Made.get()), .Key = PemOf(Key.get())};
-	}
-
 	// A .pfx of a certificate, its key and those it was signed by.
 	std::string PfxOf(const FMade& Own, const std::vector<std::string>& Signers, const char* Password)
 	{
@@ -159,18 +62,6 @@ namespace
 		}
 		return Count;
 	}
-
-	// An authority, one in between, and a server's certificate for erp.example.com and 127.0.0.1 that the second signed.
-	struct FAuthorities
-	{
-		FMade Root = Make({.Name = "Test Root", .To = 3650});
-		FMade Between = Make({.Name = "Test Between", .Signer = &Root, .To = 365});
-		FMade Server = Make({.Name = "erp.example.com", .Names = "DNS:erp.example.com,IP:127.0.0.1", .Signer = &Between});
-		[[nodiscard]] std::string Chain() const
-		{
-			return Server.Certificate + Between.Certificate;
-		}
-	};
 
 	void ReadingTests()
 	{
@@ -391,7 +282,7 @@ namespace
 			CHECK_EQ(AskAs(Admin, "GET", "/api/certificate").Body, FJsonDoc({{"stored", false}}));
 			// Given over the network, the server shows it from the next connection on (a browser trusts the authority that signed it).
 			std::string const Token = TokenOf(Admin);
-			const Server::FHeaders Cookie{{"Cookie", "__Secure-session_id=" + Token}};
+			const Server::FHeaders Cookie{{"Cookie", "__Host-session_id=" + Token}};
 			const Server::FReply Kept = Server::Request("127.0.0.1", Http.Port(), "POST", "/api/certificate", Given(PfxOf(Made.Server, {Made.Between.Certificate}, "sesame"), "", "sesame").dump(), Cookie, "application/json", Old.Certificate);
 			CHECK_EQ(Kept.Status, 200);
 			CHECK_EQ(Server::Request("127.0.0.1", Http.Port(), "GET", "/api/certificate", "", Cookie, "application/json", Made.Root.Certificate).Status, 200);

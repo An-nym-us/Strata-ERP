@@ -42,17 +42,15 @@
                 <xpath expr="//field[@name='categ_id']" position="after">
                     <field name="product_tag_ids" widget="many2many_tags"/>
                 </xpath>
-                <xpath expr="//field[@name='sale_ok']" position="after">
+                <xpath expr="//group[@name='logistics']" position="inside">
                     <field name="sale_delay" invisible="not sale_ok"/>
                 </xpath>
-                <xpath expr="//notebook" position="inside">
-                    <page string="Transfers" name="transfer_notes" invisible="type == 'service'">
-                        <group>
-                            <field name="description_pickingin" placeholder="e.g. Look for broken glass before you sign"/>
-                            <field name="description_pickingout" placeholder="e.g. Wrap in two layers"/>
-                            <field name="description_picking" placeholder="e.g. Two people to lift it"/>
-                        </group>
-                    </page>
+                <xpath expr="//page[@name='inventory']" position="inside">
+                    <group string="Notes on Transfers" name="transfer_notes">
+                        <field name="description_pickingin" placeholder="e.g. Look for broken glass before you sign"/>
+                        <field name="description_pickingout" placeholder="e.g. Wrap in two layers"/>
+                        <field name="description_picking" placeholder="e.g. Two people to lift it"/>
+                    </group>
                 </xpath>
             </data>
         </field>

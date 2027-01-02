@@ -2,6 +2,8 @@
 #include "SaleCredit.h"
 
 #include "Sale.h"
+#include "SaleDelivery.h"
+#include "SalePrices.h"
 #include "Strata/Base.h"
 #include "Strata/Model.h"
 
@@ -113,13 +115,13 @@ double Sale::NotInvoiced(const FRecordset& Customer, const FRecordset& Company)
 	const std::vector<st_id> Family = FamilyOf(Holder);
 	const FRecordset Orders = Holder.Env()["sale.order"];
 	const FDomain Confirmed{{.Field = "partner_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Family)}, {.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Company.Id())}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "sale"}};
-	const std::vector<std::vector<FValue>> Lines = Orders.ReadGroup(Confirmed, {}, {"total_amount:sum"});
+	const std::vector<std::vector<FValue>> Lines = Orders.ReadGroup(Confirmed, {}, {"total_in_company:sum"});
 	double Sum = Lines.empty() || Lines.at(0).at(0).IsNull() ? 0.0 : Lines.at(0).at(0).AsFloat();
 	Orders.ForEachBatch(Confirmed && FDomain{{.Field = "amount", .OperatorCode = ST_NE, .Value = 0.0}}, OrdersAtOnce, [&Sum](const FRecordset& Some)
 	{
 		for (const FRecordset&& Order : Some)
 		{
-			Sum += Order.Get(Amount);
+			Sum += InCompanyCurrency(Order, Order.Get(Amount));
 		}
 	});
 	return RoundTo(Sum, 0.01);
@@ -177,11 +179,11 @@ void FSaleOrder::ComputeCreditWarning_Implementation()
 		const FRecordset Customer = Order.Related("partner_id");
 		const FRecordset Company = Order.Related("company_id");
 		std::string Warning;
-		if (Order.Get("state").AsStr() == "draft" && !Customer.IsEmpty() && Sale::IsSwitchedOn(Company, "use_credit_limit"))
+		if (Sale::IsQuotation(Order) && !Customer.IsEmpty() && Sale::IsSwitchedOn(Company, "use_credit_limit"))
 		{
 			const double Limit = Sale::CreditLimitOf(Customer, Company);
 			const double Before = Limit > 0 ? Sale::NotInvoiced(Customer, Company) : 0.0;
-			const double Due = RoundTo(Before + Order.AmountTotal, 0.01);
+			const double Due = RoundTo(Before + Sale::InCompanyCurrency(Order, Order.AmountTotal), 0.01);
 			if (Limit > 0 && Due > Limit)
 			{
 				const std::string Customers(Sale::HolderOf(Customer.Sudo()).Get("name").AsStr()); // access: the name of the company a customer belongs to

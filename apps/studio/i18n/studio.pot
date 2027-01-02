@@ -125,6 +125,16 @@ msgid "Change of a screen"
 msgstr ""
 
 #: model ir.notice
+msgctxt "ir.notice,selection.kind.deprecated"
+msgid "Goes in a later version"
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,selection.kind.declared"
+msgid "Made in this database"
+msgstr ""
+
+#: model ir.notice
 msgctxt "ir.notice,selection.kind.studio"
 msgid "Arranged screen"
 msgstr ""

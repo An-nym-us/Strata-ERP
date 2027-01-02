@@ -547,7 +547,7 @@ namespace Strata::Core
 
 	FProgramResult RunToEnd(const std::filesystem::path& Program, const std::vector<std::string>& Words, const FEnvironment& Environment, const std::string& Given, const std::function<bool()>& MayGoOn, ESurroundings Surroundings)
 	{
-		constexpr size_t MostLines = 100;
+		constexpr size_t MostLines = 200;
 		FProgramResult Result;
 		{ // its last lines have all been read once it is gone
 			FChildProcess Child(Program, Words, [&Result](const std::string& Line)

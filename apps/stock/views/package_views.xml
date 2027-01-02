@@ -51,6 +51,7 @@
                         </group>
                         <group string="Use" name="use">
                             <field name="package_use" widget="radio"/>
+                            <field name="route_ids" widget="many2many_tags" groups="stock.group_stock_multi_locations"/>
                             <field name="barcode"/>
                             <field name="company_id" groups="base.group_multi_company"/>
                             <field name="active"/>
@@ -125,7 +126,7 @@
         <field name="arch" type="xml">
             <list>
                 <header>
-                    <button name="action_put_in_pack" string="Put in Pack" type="object"/>
+                    <button name="action_put_in_pack" string="Nest" type="object" help="Puts the packages chosen into one bigger package."/>
                     <button name="unpack" string="Unpack" type="object" confirm="Take everything out of these packages, where they are?"/>
                 </header>
                 <field name="name"/>
@@ -163,7 +164,7 @@
         <field name="arch" type="xml">
             <form string="Package">
                 <header>
-                    <button name="action_put_in_pack" string="Put in Pack" type="object" invisible="parent_package_id" help="Put this package into a new one."/>
+                    <button name="action_put_in_pack" string="Nest" type="object" invisible="parent_package_id" help="Puts this package into a new, bigger one."/>
                     <button name="unpack" string="Unpack" type="object" invisible="not content_description" confirm="Take everything out of this package, where it is?"/>
                 </header>
                 <sheet>
@@ -177,6 +178,7 @@
                         <group name="main">
                             <field name="package_type_id"/>
                             <field name="parent_package_id"/>
+                            <field name="package_dest_id" invisible="not package_dest_id"/>
                             <field name="location_id" readonly="1"/>
                             <field name="company_id" groups="base.group_multi_company" readonly="1"/>
                         </group>
@@ -193,7 +195,7 @@
                             <field name="contained_quant_ids" readonly="1">
                                 <list>
                                     <field name="product_id"/>
-                                    <field name="lot_id" groups="stock.group_production_lot"/>
+                                    <field name="lot_id" groups="stock.group_production_lot" invisible="not lot_id"/>
                                     <field name="package_id"/>
                                     <field name="quantity" string="On Hand"/>
                                     <field name="reserved_quantity" string="Held Back"/>
@@ -224,13 +226,12 @@
         <field name="help" type="html"><p>No packages yet.</p><p>Put goods into a package on a transfer, with "Put in Pack". From then on the package is moved like one thing, and is where its contents are.</p></field>
     </record>
 
-    <!-- review: a document cannot draw a barcode yet; the number is printed large instead -->
     <record id="document_package_label" model="ir.ui.view">
         <field name="name">stock.package.document.label</field>
         <field name="model">stock.package</field>
         <field name="arch" type="xml">
             <document string="Package Label">
-                <title string="Package"><field name="name"/></title>
+                <title string="Package"><field name="name"/><field name="name" widget="barcode"/></title>
                 <group>
                     <field name="package_type_id"/>
                     <field name="pack_date"/>
@@ -254,9 +255,6 @@
                 <!-- A step that asks for packages is offered them, whether or not "Packages" is on in the settings. -->
                 <button name="action_open_packing" string="Put in Pack" type="object" groups="!stock.group_tracking_lot" invisible="not package_required or state in ('draft', 'done', 'cancel')" help="Say how much of what is packed together."/>
                 <field name="package_required" invisible="1"/>
-            </xpath>
-            <xpath expr="//group[@name='schedule']" position="inside">
-                <field name="package_ids" widget="many2many_tags" groups="stock.group_tracking_lot" readonly="state in ('done', 'cancel')" placeholder="Add packages to move whole"/>
             </xpath>
             <xpath expr="//field[@name='move_line_ids']/list/field[@name='location_id']" position="before">
                 <field name="package_id" groups="stock.group_tracking_lot"/>
@@ -297,12 +295,10 @@
         <field name="model">res.config.settings</field>
         <field name="inherit_id" ref="res_config_settings_view_form"/>
         <field name="arch" type="xml">
-            <xpath expr="//app[@name='stock']" position="inside">
-                <block title="Packages" name="packages_setting_container">
-                    <setting id="group_tracking_lot">
-                        <field name="group_tracking_lot"/>
-                    </setting>
-                </block>
+            <xpath expr="//block[@name='operations_setting_container']" position="inside">
+                <setting id="group_tracking_lot">
+                    <field name="group_tracking_lot"/>
+                </setting>
             </xpath>
         </field>
     </record>

@@ -1128,6 +1128,21 @@ namespace
 			}
 		});
 
+		Run("boards: sample projects that somebody has deleted stay deleted, and an upgrade goes on without them", []
+		{
+			Begin({"project_demo"});
+			AsSystem([](FEnv& Env)
+			{
+				Base::Unlink(Base::Search(Env["project.project"], FDomain())); // the sample people are there still, whose logins are unique
+				Env.Commit();
+			});
+			std::string Why;
+			CHECK(Host::Upgrade({"project_demo"}, Why));
+			CHECK_EQ(Why, "");
+			AsSystem([](FEnv& Env)
+			{ CHECK_EQ(Base::SearchCount(Env["project.project"], FDomain().WithArchived()), 0); });
+		});
+
 		Run("boards: the sample projects are made once, and a project is filled with as many tasks as asked", [&]
 		{
 			Begin({"project_demo"});

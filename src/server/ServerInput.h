@@ -31,6 +31,8 @@ namespace Strata::Server
 	// A value whose type the request itself decides (search values, "any value" arguments).
 	st_value ValueOfAnyType(FRequest& ClientRequest, const FJson& Json, const std::string& What);
 
+	// Refuses a value for a read-only field: those are an app's own code's to set.
+	void RequireSettable(const FRequest& ClientRequest, const FModelClass* Model, const Core::FField& Field);
 	FVals ValsFrom(FRequest& ClientRequest, const FModelClass* Model, const FJson& Json, const std::string& What);
 
 	// Search conditions as Odoo writes them; null for none.

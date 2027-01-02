@@ -3,15 +3,18 @@
 // below it what was said and changed, day by day, the newest first. The notes have a place of their own under it (NotesPanel.vue).
 // The form is drawn anew after each save, so what was read and typed is kept outside it: the
 // messages with the form (`form.chat`), a text not sent yet with the session (`state.drafts`).
-import { computed, inject, onMounted, reactive, ref } from 'vue'
+import { computed, inject, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 
 import { api, session } from '../server/api.js'
 import { activityKinds, changesOf, daysOf, gathered, newLetter } from './chatter.js'
 import { idsOf } from '../shared/format.js'
 import { look } from './inbox.js'
+import { actionAddress } from '../settings/settings.js'
+import { prepareLetter } from './letters.js'
 import { useMessages } from './messages.js'
 import { formatMoment } from '../server/moments.js'
-import { attempt, nameOf, offerUndo, state, sure } from '../shared/store.js'
+import { attempt, nameOf, notify, offerUndo, state, sure } from '../shared/store.js'
 import { t } from '../shared/texts.js'
 import ActivityCard from './ActivityCard.vue'
 import ActivityIcon from './ActivityIcon.vue'
@@ -25,7 +28,7 @@ import NotesPanel from './NotesPanel.vue'
 
 export default {
   name: 'ChatterPanel',
-  components: { ActivityCard, ActivityIcon, ActivityPlan, ChatterMessage, ChatterReceivers, ChatterWriter, FaceMark, FilesField, NotesPanel },
+  components: { ActivityCard, ActivityIcon, ActivityPlan, ChatterMessage, ChatterReceivers, ChatterWriter, FaceMark, FilesField, NotesPanel, RouterLink },
 
   setup(_props, { expose }) {
     expose({})
@@ -67,6 +70,27 @@ export default {
         Object.assign(letter.value, { asked: true, to: offers.value.from ? offers.value.people.filter((one) => one.ticked) : [] })
       }
     }
+    // A letter a button of the form asks for: got ready here, in sight, for the writer to read and send. Where no email can go
+    // out, why is said instead.
+    const place = shallowRef(null)
+    const offered = ref(false)
+    const prepare = async () => {
+      const asked = form.letterWanted
+      if (!asked || !offered.value) {
+        return
+      }
+      form.letterWanted = null
+      writing.value = 'comment'
+      place.value.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      if (!offers.value.from) {
+        notify(offers.value.why)
+        return
+      }
+      await prepareLetter({ record: form, letter: letter.value, change: changeLetter, offers: offers.value }, asked)
+    }
+    watch([() => form.letterWanted, offered], prepare, { flush: 'post' })
+    // Where whoever may set email up does it: the Settings screen, opened at its page about email.
+    const mending = computed(() => ({ ...actionAddress(offers.value.settings), query: { app: 'mail' } }))
     onMounted(async () => {
       if (plans) {
         attempt(async () => (icons.value = Object.fromEntries((await activityKinds()).map((kind) => [kind.id, kind.icon]))))
@@ -74,7 +98,8 @@ export default {
       if (form.id) {
         await reload()
         if (talks) {
-          attempt(askReceivers)
+          await attempt(askReceivers)
+          offered.value = true
         }
       }
     })
@@ -122,13 +147,13 @@ export default {
     // A change of nothing this person may see is none to them.
     const days = computed(() => daysOf(gathered(chat.messages).filter((one) => one.kind !== 'change' || changesOf(one.tracking, fields).length)))
     const names = computed(() => chat.followers.map((id) => ({ id, name: nameOf('res.users', id) })))
-    return { form, chat, talks, plans, letter, changeLetter, offers, attaching, writing, icons, mine, days, names, editing, busy, deeds, load, post, follow, planned, changed, changeFiles, formatMoment, attempt, t }
+    return { place, mending, form, chat, talks, plans, letter, changeLetter, offers, attaching, writing, icons, mine, days, names, editing, busy, deeds, load, post, follow, planned, changed, changeFiles, formatMoment, attempt, t }
   },
 }
 </script>
 
 <template>
-  <section class="chatter" :aria-label="t('Chatter')">
+  <section ref="place" class="chatter" :aria-label="t('Chatter')">
     <p v-if="!form.id" class="chatter-new muted">{{ t('Comments and activities start once the record is saved.') }}</p>
     <template v-else>
       <div class="chatter-tabs">
@@ -147,6 +172,7 @@ export default {
         >
           <FilesField v-if="attaching || letter.files.length" v-model="letter.files" several />
           <ChatterReceivers v-if="offers.from" :record="form" :letter="letter" :change="changeLetter" :offers="offers" :about="offers.subject" />
+          <p v-else-if="offers.why" class="muted receivers-none">{{ offers.why }} <RouterLink v-if="offers.settings" :to="mending">{{ t('Set it up') }}</RouterLink></p>
         </ChatterWriter>
       </div>
       <div v-if="talks && chat.ready && (!form.locked || chat.files.length)" class="chatter-files">

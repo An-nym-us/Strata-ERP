@@ -33,10 +33,10 @@ const daysToMidQuarter = () => {
   const now = new Date()
   return Math.round((Date.UTC(now.getUTCFullYear(), (Math.floor(now.getUTCMonth() / 3) * 3) + 4, 15) - now.getTime()) / DAY)
 }
-// The chart of the tasks of one project: the quarter that holds the first of them.
-async function openChart({ page, menus, until }, project, first) {
+// The chart of the tasks of one project: the quarter, or another `scale`, that holds the first of them.
+async function openChart({ page, menus, until }, project, first, scale = 'quarter') {
   const action = actionsOf(menus).find((one) => /all tasks/iu.test(one.way))
-  await page.go(`/a/${action.id}?v=gantt&z=quarter&y=-&t=${first.planned_date_begin.slice(0, 10)}&d=${encodeURIComponent(JSON.stringify([['project_id', '=', project]]))}&dn=Chain`)
+  await page.go(`/a/${action.id}?v=gantt&z=${scale}&y=-&t=${first.planned_date_begin.slice(0, 10)}&d=${encodeURIComponent(JSON.stringify([['project_id', '=', project]]))}&dn=Chain`)
   await until('the first bar', () => page.run(`Boolean(${barOf('First')})`))
 }
 
@@ -147,7 +147,21 @@ async function takesPlanAnew({ page, menus, until, ask, boss }, project) {
   })
 }
 
+// A bar that begins before the time shown has its words at the edge where it comes into sight.
+async function wordsStayInSight({ page, ask, boss, menus, until }) {
+  page.at('a chart, a bar that began long ago')
+  const at = (days) => new Date(Date.now() + (days * DAY)).toISOString().slice(0, 19).replace('T', ' ')
+  const project = (await ask(boss, '/models/project.project/create', { values: { name: 'Long walk' } })).id
+  await ask(boss, '/models/project.task/create', { values: { name: 'First of long', project_id: project, planned_date_begin: at(-60), date_deadline: at(60) } })
+  await openChart({ page, menus, until }, project, { planned_date_begin: at(0) }, 'month')
+  const off = await page.run(`${barOf('First')}.querySelector('.gantt-text').getBoundingClientRect().left - document.querySelector('.gantt-names').getBoundingClientRect().right`)
+  if (off < -1 || off > 8) {
+    page.wrong(`the words of a bar that began before the month stand ${Math.round(off)} pixels from where it comes into sight`)
+  }
+}
+
 export async function planOnChart(given) {
+  await wordsStayInSight(given)
   await followsDrag(given)
   const project = await acceptsLate(given)
   await takesPlanAnew(given, project)

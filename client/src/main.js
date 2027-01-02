@@ -14,17 +14,14 @@ import HomeScreen from './app/HomeScreen.vue'
 import PasswordLink from './people/PasswordLink.vue'
 import PreferencesScreen from './people/PreferencesScreen.vue'
 import PrintStation from './documents/PrintStation.vue'
-import { keepManagerKey } from './databases/manager-key.js'
 import { session } from './server/api.js'
 import { followDevice } from './shared/device.js'
 import { slideOf } from './shared/motion.js'
 import { followBack, followRouter } from './shared/sheets.js'
 import { sameQuery, withoutNames } from './shared/trail.js'
-import { setTheme, state } from './shared/store.js'
+import { setTheme, startScreen, state } from './shared/store.js'
 import './style.css'
 
-keepManagerKey() // before anything is asked of the server
-window.addEventListener('hashchange', () => keepManagerKey()) // the address given to a tab that shows Strata already
 followBack() // before the router listens to the browser's Back itself
 const history = createWebHashHistory()
 const router = createRouter({
@@ -58,6 +55,7 @@ router.beforeEach((to, from) => {
 setTheme(session.theme) // before anything is drawn
 followDevice() // what the screen is (phone, touch): before the first screen is drawn, for the styles and the screens
 followDebugAddress() // the address turns debug mode on or off; this tab remembers it
+router.afterEach((to, from, failure) => !failure && to.path !== from.path && startScreen())
 router.afterEach(() => applyDebugAddress()) // a router-driven hash change fires no hashchange event
 
 const app = createApp(App)

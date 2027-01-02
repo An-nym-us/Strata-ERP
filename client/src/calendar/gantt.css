@@ -124,7 +124,7 @@
 
 .gantt-track {
   position: relative;
-  overflow: hidden;
+  overflow: clip; /* not hidden: the words of a bar would then stay in sight of the track, and not of what scrolls */
 }
 
 .gantt-grid {

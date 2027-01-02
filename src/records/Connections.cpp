@@ -4,8 +4,10 @@
 #include "basics/FairTurns.h"
 #include "basics/KeptToTheEnd.h"
 #include "basics/WithoutThrowing.h"
+#include "live/ChangeLog.h"
 #include "storage/Store.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -21,6 +23,7 @@ namespace Strata::Core
 {
 	constinit std::atomic<int> GTurnPatienceMs{60000};
 	constinit std::atomic<int> GMostConnections{64};
+	constinit std::atomic<int> GReadersRestMs{10000};
 
 	namespace
 	{
@@ -161,6 +164,7 @@ namespace Strata::Core
 
 	FConnectionTurn FConnections::TakeTurn()
 	{
+		constexpr std::chrono::milliseconds AMoment{100};
 		const std::chrono::milliseconds Patience = bWithoutHurry ? std::chrono::hours(24) : std::chrono::milliseconds(GTurnPatienceMs.load());
 		FCountedHere Here{ThisThread()};
 		const int Now = HeldByThread().Add(Here.Thread) + 1;
@@ -169,7 +173,7 @@ namespace Strata::Core
 		{
 			Turns.TakeAnyway(TheServer);
 		}
-		else if (Turns.Take(TheServer, Patience) != ECame::Mine)
+		else if (Turns.Take(TheServer, ConnectReader ? std::min(Patience, AMoment) : Patience) != ECame::Mine)
 		{
 			throw FError(NoTurnCame);
 		}
@@ -219,7 +223,38 @@ namespace Strata::Core
 			}
 			OpenedFrom = SchemaStore; // kept while the new one opens, should LiveSchema() put another in its place meanwhile
 		}
-		return Timed(OpenedFrom->Connect());
+		return Timed(ConnectReader ? OpenReader() : OpenedFrom->Connect());
+	}
+
+	// One that does not answer is found out after a while, which not every request is to wait for.
+	std::unique_ptr<IStore> FConnections::OpenReader()
+	{
+		try
+		{
+			return ConnectReader();
+		}
+		catch (...)
+		{
+			const std::scoped_lock<std::mutex> Lock(Mutex);
+			RestUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(GReadersRestMs.load());
+			throw;
+		}
+	}
+
+	void FConnections::ReadFrom(FConnect InConnect)
+	{
+		Readers = std::make_unique<FConnections>(std::move(InConnect));
+		Live::Changes().KeepSavers();
+	}
+
+	bool FConnections::HasReaders()
+	{
+		if (!Readers)
+		{
+			return false;
+		}
+		const std::scoped_lock<std::mutex> Lock(Readers->Mutex);
+		return std::chrono::steady_clock::now() >= Readers->RestUntil;
 	}
 
 	size_t FConnections::WaitingNow()
@@ -250,6 +285,10 @@ namespace Strata::Core
 			return Now;
 		}
 		std::shared_ptr<IStore> const Again = Now.Connect();
+		if (Readers)
+		{
+			Readers->NoteTablesGone();
+		}
 		std::scoped_lock<std::mutex> const Lock(Mutex);
 		SchemaStore = Again;
 		Idle.clear();
@@ -264,13 +303,13 @@ namespace Strata::Core
 	// A connection that waited may have been dropped by the server meanwhile (a restart) with no word
 	// of it. Nothing has been asked of it yet, so the next one is taken, and at last a new one: the
 	// request goes on as if nothing had happened (the owner, 2026-12-12). One that answers is not at fault.
-	void FConnections::Begin(std::unique_ptr<IStore>& Connection, uint64_t& TablesThen)
+	void FConnections::Begin(std::unique_ptr<IStore>& Connection, uint64_t& TablesThen, EClassesShare Share)
 	{
 		for (size_t Tries = 0;; ++Tries)
 		{
 			try
 			{
-				Connection->Begin();
+				Share == EClassesShare::Take ? Connection->Begin() : Connection->BeginBeside();
 				return;
 			}
 			catch (...)
@@ -280,12 +319,21 @@ namespace Strata::Core
 					throw; // untested: as above
 				}
 			}
+			if (ConnectReader) // untested (always so; never so): the others that wait would be found gone one after the other, which a silent computer makes long
+			{
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				Idle.clear(); // untested: as above
+			}
 			Connection = Take(TablesThen);
 		}
 	}
 
 	void FConnections::NoteTablesGone()
 	{
+		if (Readers)
+		{
+			Readers->NoteTablesGone();
+		}
 		const std::scoped_lock<std::mutex> Lock(Mutex);
 		++TablesGone;
 		Idle.clear();

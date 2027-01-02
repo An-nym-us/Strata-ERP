@@ -147,6 +147,11 @@ namespace Strata::Core
 				});
 				if (!Shared.empty() && !bEveryOne)
 				{
+					// Named only for whoever may see it: to anybody else it is one that is not there.
+					if (Strata::FEnv(&Env->Abi)[Field.LinkedModel->NameText].Browse({Linked[At].Id()}).Seen().IsEmpty())
+					{
+						throw FError("'" + Field.Label + "' links to a record that does not exist");
+					}
 					throw FError(FLocText::Format(NSLOCTEXT("Access", "NotShared", "{0}: '{1}' is not shared with every company this record belongs to"), DeclaredText(Model, "field." + NameToText(Field.Name), Field.Label), std::string(Base::DisplayName(Linked[At]))));
 				}
 			}

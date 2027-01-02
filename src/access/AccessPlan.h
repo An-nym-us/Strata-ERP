@@ -118,7 +118,7 @@ namespace Strata::Core
 	{
 		uint64_t Generation = 0; // FSharedAccess::Generation when it was made
 		std::string Noted{};     // IStore::ChangesNoted just before
-		const FRegistry* ModelRegistry = nullptr;
+		uint64_t Classes = 0;    // FRegistry::SerialNumber
 	};
 
 	// What one user may do, worked out once from the access tables (AccessPlan.cpp) and shared by the

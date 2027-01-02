@@ -59,7 +59,10 @@ namespace Strata::Core
 			{
 				Index = (Index + 1) & Mask;
 			}
-			Table.at(Index) = st_field_slot{.name = Field.Name, .slot = Field.Slot, .type = Field.Type, .flags = Field.Flags};
+			// A value that is its reader's alone is asked for each time: a direct read would find the one another reader had (596).
+			// (Whether it has an inverse method goes by its name here: the methods are bound later.)
+			const bool bAsk = Field.WorkedOutAsReader() && Field.InverseName.empty();
+			Table.at(Index) = st_field_slot{.name = Field.Name, .slot = Field.Slot, .type = Field.Type, .flags = Field.Flags | (bAsk ? uint32_t{ST_FF_INDIRECT} : 0U)};
 		}
 	}
 

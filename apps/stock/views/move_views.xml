@@ -155,7 +155,10 @@
         <field name="name">stock.move.line.list</field>
         <field name="model">stock.move.line</field>
         <field name="arch" type="xml">
-            <list create="0" edit="0" delete="0">
+            <list create="0" edit="0" delete="0" default_order="id desc">
+                <header>
+                    <button name="action_open_wave" string="Add to Wave" type="object" groups="stock.group_stock_picking_batch" help="Puts these goods on one pick round, whichever transfers they are of. What else those transfers move stays behind."/>
+                </header>
                 <field name="date"/>
                 <field name="picking_id"/>
                 <field name="reference"/>
@@ -207,19 +210,22 @@
             </pivot>
         </field>
     </record>
-
-    <record id="action_moves" model="ir.actions.act_window">
-        <field name="name">Moves Analysis</field>
-        <field name="res_model">stock.move</field>
-        <field name="view_mode">pivot,graph,list,form</field>
-        <field name="context">{'search_default_done': 1}</field>
-        <field name="search_view_id" ref="view_move_search"/>
-        <field name="help" type="html"><p>Nothing has moved yet.</p><p>Here you see which products moved, how much, when, and by which operation.</p></field>
+    <record id="view_move_line_graph" model="ir.ui.view">
+        <field name="name">stock.move.line.graph</field>
+        <field name="model">stock.move.line</field>
+        <field name="arch" type="xml">
+            <graph string="Moved Goods">
+                <field name="date" interval="month"/>
+                <field name="location_dest_id"/>
+                <field name="quantity_product_uom" type="measure"/>
+            </graph>
+        </field>
     </record>
+
     <record id="action_move_lines" model="ir.actions.act_window">
         <field name="name">Move History</field>
         <field name="res_model">stock.move.line</field>
-        <field name="view_mode">list,pivot,form</field>
+        <field name="view_mode">list,pivot,graph,form</field>
         <field name="context">{'search_default_done': 1}</field>
         <field name="search_view_id" ref="view_move_line_search"/>
         <field name="help" type="html"><p>Nothing has moved yet.</p><p>Every quantity that left one place for another is kept here, and never changes afterwards.</p></field>
@@ -227,12 +233,11 @@
     <record id="action_product_moves" model="ir.actions.act_window">
         <field name="name">Moves of the Product</field>
         <field name="res_model">stock.move</field>
-        <field name="view_mode">list,pivot,form</field>
+        <field name="view_mode">list,pivot,graph,form</field>
         <field name="domain">[('product_id', '=', active_id)]</field>
         <field name="search_view_id" ref="view_move_search"/>
         <field name="help" type="html"><p>This product has not moved yet.</p></field>
     </record>
 
     <menuitem id="menu_move_history" name="Move History" parent="menu_stock_reporting" action="action_move_lines" sequence="20" groups="stock.group_stock_user"/>
-    <menuitem id="menu_moves_analysis" name="Moves Analysis" parent="menu_stock_reporting" action="action_moves" sequence="30" groups="stock.group_stock_user"/>
 </odoo>

@@ -135,7 +135,7 @@ if ($Analyze) {
 
 # ---- sanitizers: everything built with them, the whole suite run under them ----
 if ($Sanitize) {
-    $env:STRATA_TEST_SECONDS = "2700" # the longest, the stock sweeps, need about 1400 of processor time here (2026-12-24)
+    $env:STRATA_TEST_SECONDS = "5400" # the longest, the stock sweeps in 4 parts, needed 1600 to over 2700 of processor time, by how busy the computer was (2026-12-29); now in 8
     $sets = @(@{ Name = "address sanitizer (cl)"; Dir = "$build-asan"; Compiler = "cl"; Kinds = "address"; Probes = @("heap") })
     if (Test-Path $clang) {
         $sets += @{ Name = "address + undefined (clang-cl)"; Dir = "$build-asan-clang"; Compiler = ($clang -replace '\\', '/'); Kinds = "address;undefined"; Probes = @("heap", "overflow") }

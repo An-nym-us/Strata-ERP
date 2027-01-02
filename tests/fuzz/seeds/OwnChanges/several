@@ -1,0 +1,5 @@
+<data>
+<xpath expr="//field[@name='name']" position="attributes"><attribute name="string">Called</attribute></xpath>
+<field name="no_such" position="before"/>
+<field name="name" position="replace"><group>$0</group></field>
+</data>

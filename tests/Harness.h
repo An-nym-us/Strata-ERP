@@ -490,6 +490,8 @@ void DropConnections(const std::string& Storage);
 int HowManyWaitForALock(const std::string& Storage = Program().Opened);
 // Whether at least one of them does.
 bool SomeoneWaitsForALock(const std::string& Storage = Program().Opened);
+// How many connections to storage written the way FreshSchema writes it stand still in a transaction; 0 for any other storage.
+std::optional<int64_t> HowManyStandStill(const std::string& Storage = Program().Opened);
 // How many names (IStore::LockKey) the connections to storage written the way FreshSchema writes it keep now, as PostgreSQL
 // says; 0 for any other storage.
 std::optional<int64_t> NamesKept(const std::string& Storage = Program().Opened);
@@ -524,6 +526,36 @@ inline bool OnPostgres() noexcept
 {
 	return !Program().Postgres.empty();
 }
+// Work on a thread of its own beside the test. When a statement of the test fails while the work still waits for something the test
+// holds, that is let go of (`LetGo`) and the work's end is waited for, so that the test says what failed: a plain thread would end
+// the program without a word (684).
+class FBeside
+{
+public:
+	FBeside(std::function<void()> Work, std::function<void()> InLetGo)
+		: LetGo(std::move(InLetGo)), Thread(std::move(Work))
+	{
+	}
+	FBeside(const FBeside&) = delete;
+	FBeside& operator=(const FBeside&) = delete;
+	FBeside(FBeside&&) = delete;
+	FBeside& operator=(FBeside&&) = delete;
+	~FBeside()
+	{
+		if (Thread.joinable())
+		{
+			Strata::Core::WithoutThrowing("letting go of what the work beside a test waits for", LetGo);
+		}
+	}
+	void Join()
+	{
+		Thread.join();
+	}
+
+private:
+	std::function<void()> LetGo;
+	std::jthread Thread; // last: it is waited for before the rest goes
+};
 // Two pieces of work of the same moment, on PostgreSQL: the first is done and not saved yet while the second runs, on another
 // thread, to its end or until it waits for the first. Gives what the second was refused with, or nothing.
 inline std::string InTheSameMoment(const std::function<void(const Strata::FEnv&)>& First, const std::function<void(const Strata::FEnv&)>& Second)
@@ -573,6 +605,7 @@ inline void Begin(const FStrings& Apps)
 }
 FStrings StoredColumns(const std::string& Storage, const std::string& Table);
 FStrings StoredTriggers(const std::string& Storage, const std::string& Table);
+FStrings LocksHeld(const std::string& Storage, const std::string& Table);
 FStrings StoredIndexes(const std::string& Storage, const std::string& Table);
 // The names of the btree indexes a table really has over one column.
 FStrings StoredIndexNames(const std::string& Storage, const std::string& Table, const std::string& Column);
@@ -664,25 +697,26 @@ void KeepRefusedLogin(const std::string& Login, const Strata::Server::FReply& Re
 // What there is to a login that was refused, looked at anew: whether the user is found, and how often of three times the
 // password kept is this one. A right password is refused once in thousands of logins (ROADMAP 422): this tells where.
 std::string WhyLoginRefused(const std::string& Login, const std::string& Password);
-// A login answered with an error raised inside it (422), or one the server could not give (5xx): no test expects either, a
-// refused login is 401, 403 or 429. Said with its body, which the test's own check does not show (ROADMAP 422).
-inline Strata::Server::FReply SayWhatBrokeLogin(const std::string& Login, Strata::Server::FReply Reply)
+// Sends a login and gives the answer, which the test looks at itself; one that let nobody in is said when the test fails.
+inline Strata::Server::FReply AskToLogIn(const std::string& Login, const std::string& Password, const Strata::Server::FHeaders& Headers = {})
 {
-	if (Reply.Status >= 500 || Reply.Status == 422)
-	{
-		std::cout << "  FAIL a login was answered " << Reply.Status << ": " << Reply.Body << "\n";
-	}
-	else if (Reply.Status != 200)
+	Strata::Server::FReply Reply = Strata::Server::Handle("POST", "/api/session/login", FJsonDoc{{"login", Login}, {"password", Password}}.dump(), Headers);
+	if (Reply.Status != 200)
 	{
 		KeepRefusedLogin(Login, Reply);
 	}
 	return Reply;
 }
 // Logs in and gives the headers a request of that user carries. Empty when the login is refused: with what is printed, and
-// shown (tools/tests.mjs) where the test fails.
+// shown (tools/tests.mjs) where the test fails. An error raised inside the login (422) and one the server could not give (5xx) are
+// no refusal, which is 401, 403 or 429: they fail the test, as nobody who has the headers alone could tell them apart (581).
 inline Strata::Server::FHeaders LogIn(const std::string& Login, const std::string& Password)
 {
-	const Strata::Server::FReply Reply = SayWhatBrokeLogin(Login, Strata::Server::Handle("POST", "/api/session/login", FJsonDoc{{"login", Login}, {"password", Password}}.dump()));
+	const Strata::Server::FReply Reply = AskToLogIn(Login, Password);
+	if (Reply.Status >= 500 || Reply.Status == 422)
+	{
+		Fail(__FILE__, __LINE__, "the login of " + Login + " was answered " + std::to_string(Reply.Status) + ": " + Reply.Body);
+	}
 	const std::string Token = CookieSet(Reply, "session_id");
 	if (Token.empty())
 	{
@@ -751,6 +785,11 @@ inline FRemote Post(const std::string& Path, const FJsonDoc& Body = FJsonDoc::ob
 inline FRemote Get(const std::string& Path)
 {
 	return Remote("GET", Path);
+}
+// Whether a value of an answer is a text without anything in it. (Its own empty() is of lists and objects.)
+inline bool IsBlank(const FJsonDoc& Value)
+{
+	return Value.is_string() && Value.get_ref<const std::string&>().empty();
 }
 inline bool Has(const std::string& Text, std::string_view Part) noexcept
 {

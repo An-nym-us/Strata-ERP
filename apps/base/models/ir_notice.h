@@ -18,7 +18,7 @@ namespace Strata
 		static constexpr auto _description = "Notice to the operator";
 		static constexpr auto _order = "last_date desc, id desc";
 
-		FSelection Kind = Selection("kind", {{"job", "Failed job"}, {"schedule", "Missed schedule"}, {"server", "Server error"}, {"certificate", "Certificate"}, {"view", "Change of a screen"}}).String("Kind").Required().Readonly().Index();
+		FSelection Kind = Selection("kind", {{"job", "Failed job"}, {"schedule", "Missed schedule"}, {"server", "Server error"}, {"certificate", "Certificate"}, {"view", "Change of a screen"}, {"deprecated", "Goes in a later version"}, {"declared", "Made in this database"}}).String("Kind").Required().Readonly().Index();
 		FChar Key = Char("key").String("About").Required().Readonly().Index().Help("What makes two notices the same: a scheduled action, a request, a certificate.");
 		FChar Name = Char("name").String("Notice").Required().Readonly();
 		FInteger Times = Integer("times").String("Times").Default(1).Readonly();

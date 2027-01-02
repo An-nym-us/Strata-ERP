@@ -24,16 +24,20 @@ export function answerUnsaved(answer) {
   }
 }
 
-// The screens shown that may have edits to save: { dirty, save }. `dirty` says whether there are
-// unsaved edits, and `save` saves them and says whether that worked.
+// The screens shown that may have edits to save: { dirty, save, beside }. `dirty` says whether there are
+// unsaved edits, and `save` saves them and says whether that worked; `beside`: it stands beside the screen and is not
+// drawn anew with it (debug/ViewEditor.vue).
 const shown = new Set()
 
 // A screen signs up while it is shown; gives what takes it back out (done when it unmounts).
-export function registerUnsaved(dirty, save) {
-  const screen = { dirty, save }
+export function registerUnsaved(dirty, save, beside = false) {
+  const screen = { dirty, save, beside }
   shown.add(screen)
   return () => shown.delete(screen)
 }
+
+// Whether drawing the screen anew would lose edits.
+export const unsavedOnScreen = () => [...shown].some((screen) => !screen.beside && screen.dirty())
 
 // Asks what to do with edits and does it: save goes on only once saving worked, discard goes on,
 // stay does nothing. Gives whether to go on.
@@ -46,9 +50,10 @@ export async function settleUnsaved(save) {
 }
 
 // Before the screen is replaced or thrown away (logging out, changing the password, the language
-// or the companies): with edits open, asks what to do with them. Gives whether to go on.
-export async function leaveWithChanges() {
-  const dirty = [...shown].filter((screen) => screen.dirty())
+// or the companies): with edits open, asks what to do with them. Gives whether to go on. `drawnAnew`: only the screen itself is
+// replaced, and what stands beside it stays.
+export async function leaveWithChanges(drawnAnew = false) {
+  const dirty = [...shown].filter((screen) => !(drawnAnew && screen.beside) && screen.dirty())
   if (!dirty.length) {
     return true
   }

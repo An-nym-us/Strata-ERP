@@ -2,6 +2,7 @@
 #pragma once
 
 #include "storage/MemoryTables.h"
+#include "storage/RolledUp.h"
 
 #include <map>
 #include <set>
@@ -45,7 +46,7 @@ namespace Strata::Core
 				return;
 			}
 			++Filled;
-			Whole += Value.Type == ST_FLOAT ? 0 : Value.IntValue;
+			Whole = AddedWithin(Whole, Value.Type == ST_FLOAT ? 0 : Value.IntValue);
 			Sum += Value.Type == ST_FLOAT ? Value.FloatValue : NumberCutTo<double>(Value.IntValue);
 			if (Least.IsNull() || Compare(Value, Least) < 0) // untested (< as <=): one as small is the same
 			{

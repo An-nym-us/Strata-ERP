@@ -1,5 +1,6 @@
 // Counting what is on the shelves, in a real browser (tools/journeys/journeys.mjs).
 import { actionsOf } from './journeys.mjs'
+import { pressing } from './stock-package-journeys.mjs'
 
 // ---- counting what is on the shelves ----
 //
@@ -27,12 +28,14 @@ export async function countStock({ page, boss, ask, until, people }) {
   phone.at('counting on a phone')
   await phone.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true })
   try {
-    const action = actionsOf(await ask(clerk.who, '/menus')).find((menu) => menu.way === 'Inventory / Operations / Count Now')
+    const action = actionsOf(await ask(clerk.who, '/menus')).find((menu) => menu.way === 'Inventory / Operations / Counts')
     if (!action) {
-      phone.wrong('there is no Count Now menu')
+      phone.wrong('there is no Counts menu')
       return
     }
     await phone.go(`/a/${action.id}`)
+    await pressing(phone, until)('Count Now', 'button.btn')
+    await until('the lines to count', () => phone.run(`document.querySelector('.crumb-here')?.textContent === 'Count Now'`))
     await phone.look('.board')
     // A scanner types the code and presses Enter.
     await phone.type('.searchbox .search', 'WALK-4711')

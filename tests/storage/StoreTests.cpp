@@ -4,6 +4,7 @@
 #include "Strata/Base.h"
 #include "Strata/Host.h"
 #include "Strata/Sdk.h"
+#include "basics/Asker.h"
 #include "basics/HeldMemory.h"
 #include "basics/Values.h"
 #include "records/Environment.h"
@@ -12,10 +13,12 @@
 #include "storage/PostgresSql.h"
 #include "storage/Store.h"
 #include "worlds/HeardLog.h"
+#include "worlds/ServersWorld.h"
 #include "worlds/SmallMemory.h"
 
 #include <algorithm>
 #include <atomic>
+#include <barrier>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -789,6 +792,13 @@ namespace
 			Other->Update(FRenames::Table, {World.Row}, {{"word", FVal::OfStr("late")}});
 			CHECK_EQ(World.Read("saying"), "late");
 			CHECK_EQ(StoredTriggers(World.Where, World.Table).size(), size_t{1});
+			// Brought back from a backup it has the old column and no trigger: opened again, it has both, and the new column its values (774).
+			const std::string Folder = World.Where.substr(World.Where.find('[') + 1, World.Where.find(']') - World.Where.find('[') - 1);
+			FPostgresConnection(Program().Postgres, Folder, false).RunStatement("DROP TRIGGER strata_carry_word ON renamed", "bringing it back");
+			CHECK_EQ(World.Copy({{"saying", {"word"}}}).size(), size_t{1});
+			CHECK_EQ(World.Read("saying"), "late");
+			Other->Update(FRenames::Table, {World.Row}, {{"word", FVal::OfStr("later")}});
+			CHECK_EQ(World.Read("saying"), "later");
 			World.TakeAway(Moves);
 			CHECK(StoredTriggers(World.Where, World.Table).empty());
 			CHECK_ERROR("updating records", Other->Update(World.Table, {World.Row}, {{"word", FVal::OfStr("lost")}})); // said, not lost without a word
@@ -815,6 +825,50 @@ namespace
 			Direct.RunStatement("CREATE TRIGGER slow BEFORE UPDATE ON renamed FOR EACH STATEMENT EXECUTE FUNCTION take_time()", "making it slow");
 			World.Copy({{"saying", {"word"}}});
 			CHECK_EQ(World.Read("saying"), "one");
+		});
+	}
+
+	void AskerTests()
+	{
+		Run("storage: a statement nobody waits for any more is stopped, and nothing else is asked on its connection (1049)", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("only PostgreSQL has a statement to stop");
+				return;
+			}
+			constexpr const char* Doing = "taking long";
+			int Looks = 0;
+			FPostgresConnection Waited(Program().Postgres);
+			{
+				const FAskedFor Stays([&]() noexcept
+				{
+					++Looks;
+					return false;
+				});
+				CHECK(FAskedFor::IsWatched());
+				const FQueryResult Slow = Waited.RunPrepared("SELECT 7 FROM (SELECT pg_sleep(0.7)) AS slept", FParams{}, Doing);
+				CHECK_EQ(std::string(PQgetvalue(Slow.get(), 0, 0)), "7");
+				CHECK(Looks >= 1);
+				CHECK_ERROR("A value is not of the right kind", Waited.RunPrepared("SELECT 1/0", FParams{}, Doing));
+				int Rows = 0;
+				Waited.RunInPieces("SELECT generate_series(1, 5000)", FParams{}, Doing, [&](const PGresult* Piece) noexcept
+				{ Rows += PQntuples(Piece); });
+				CHECK_EQ(Rows, 5000);
+				const FAskedFor Nobody(nullptr); // a part of the work that is not to be broken off
+				CHECK(!FAskedFor::IsWatched() && !FAskedFor::HasLeft());
+			}
+			CHECK(!FAskedFor::IsWatched() && Waited.IsIdle());
+
+			const FAskedFor Leaves([]() noexcept
+			{ return true; });
+			CHECK_EQ(std::string(PQgetvalue(Waited.RunPrepared("SELECT 8", FParams{}, Doing).get(), 0, 0)), "8"); // over before anybody looks
+			CHECK(Waited.IsIdle());
+			CHECK_ERROR("This took too long and was stopped", Waited.RunPrepared("SELECT pg_sleep(3600)", FParams{}, Doing));
+			CHECK(!Waited.IsIdle());
+			FPostgresConnection Long(Program().Postgres);
+			CHECK_ERROR("This took too long and was stopped", Long.RunInPieces("SELECT pg_sleep(3600)", FParams{}, Doing, [](const PGresult* /*unused*/) {}));
+			CHECK(!Long.IsIdle());
 		});
 	}
 
@@ -850,10 +904,266 @@ namespace
 				World.Store->UpdateRows(FStoreWorld::Left, {"name"}, {Dropped}, {{FVal::OfStr("not there")}});
 				CHECK_EQ(World.Rows(World.Left), FStrings{"kept"});
 				CHECK(World.Store->RelRead(Pairs, {Kept}).empty());
-				CHECK_ERROR("ending a savepoint", World.Store->Release("nowhere"));
+				World.Store->Release("nowhere"); // the database is told with the next statement
+				CHECK_ERROR("setting a savepoint", World.Rows(World.Left));
 				World.Store->Rollback();
 				World.Store->Begin();
 			}
+			World.Store->Commit();
+		});
+
+		Run("storage: rows that wait are read and found where they wait, beside those that are stored, and are stored after all", [&]
+		{
+			const FStoreWorld World;
+			const FStorePage ById;
+			const auto IsOne = [](st_id Id)
+			{ return std::vector<FStoreTerm>{{.Column = "id", .OperatorCode = ST_IN, .Ids = {Id}}}; };
+			World.Store->Begin();
+			const st_id Stored = World.Store->Insert(FStoreWorld::Left, FStoreWorld::Row("stored"), {});
+			World.Store->Commit();
+			World.Store->Begin();
+			World.Store->BeginBatch();
+			const st_id Other = World.Add(FStoreWorld::Right, "other");
+			const st_id Waits = World.Add(FStoreWorld::Left, "waits", Other);
+			const st_id Nobody = Waits + 1000;
+			std::vector<std::vector<FVal>> Read = World.Store->Read(FStoreWorld::Left, {Waits, Nobody, Stored, Waits}, {"other_id", "name"});
+			CHECK_EQ(Read.size(), 4U);
+			CHECK(Read.at(1).empty()); // not there
+			CHECK_EQ(Read.at(0).at(0).IntValue, Other);
+			CHECK_EQ(Read.at(0).at(1).StringValue, "waits");
+			CHECK_EQ(Read.at(2).at(1).StringValue, "stored");
+			CHECK_EQ(Read.at(3).at(1).StringValue, "waits");
+			CHECK(World.Store->Read(FStoreWorld::Right, {Waits + Stored + Other}, {"name"}).at(0).empty());
+			World.Store->UpdateRows(FStoreWorld::Left, {"name"}, {Waits}, {{FVal::OfStr("changed")}});
+			CHECK_EQ(World.Store->Read(FStoreWorld::Left, {Waits}, {"name"}).at(0).at(0).StringValue, "changed");
+			CHECK(!World.Store->Read(FStoreWorld::Left, {Waits}, {}).at(0).empty());
+			CHECK_EQ(World.Store->Search(FStoreWorld::Left, IsOne(Waits), ById), std::vector<st_id>{Waits});
+			CHECK_EQ(World.Store->Search(FStoreWorld::Left, IsOne(Stored), ById), std::vector<st_id>{Stored});
+			CHECK(World.Store->Search(FStoreWorld::Left, IsOne(Nobody), ById).empty());
+			// Conditions on more than the id are asked of the rows as they are.
+			std::vector<FStoreTerm> Named = IsOne(Waits);
+			Named.push_back({.Column = "name", .OperatorCode = ST_EQ, .Value = FVal::OfStr("waits")});
+			CHECK(World.Store->Search(FStoreWorld::Left, Named, ById).empty());
+			Named.back().Value = FVal::OfStr("changed");
+			CHECK_EQ(World.Store->Search(FStoreWorld::Left, Named, ById), std::vector<st_id>{Waits});
+			World.Store->EndBatch(true);
+			World.Store->Commit();
+			World.Store->Begin();
+			CHECK_EQ(World.Rows(World.Left), (FStrings{"stored", "changed>" + std::to_string(Other)}));
+			// A text longer than asked for is only told of, one that waits too.
+			World.Store->BeginBatch();
+			const st_id Long = World.Add(FStoreWorld::Left, "a long name");
+			IStore::FLongTexts Longest{.Columns = {{"name", ST_F_CHAR}}, .Longest = 7};
+			Read = World.Store->Read(FStoreWorld::Left, {Stored, Long}, {"name"}, &Longest);
+			CHECK_EQ(Read.at(0).at(0).StringValue, "stored");
+			CHECK(Read.at(1).empty());
+			CHECK_EQ(Longest.Left.size(), 1U);
+			CHECK_EQ(Longest.Left.at(0).first, 1U);
+			CHECK_EQ(Longest.Left.at(0).second, 11U);
+			World.Store->EndBatch(false);
+			World.Store->Rollback();
+		});
+
+		Run("storage: only a search for one id and nothing else is a question whether that record is there", []
+		{
+			FStoreTerm Seven;
+			Seven.Column = "id";
+			Seven.OperatorCode = ST_IN;
+			Seven.Ids = {7};
+			FStoreTerm Always; // of all of no parts
+			Always.Group = FStoreTerm::All;
+			CHECK_EQ(OnlyOneAsked({Seven}, {}), 7);
+			CHECK_EQ(OnlyOneAsked({Always, Seven, Always}, {}), 7);
+			CHECK_EQ(OnlyOneAsked({}, {}), 0);
+			CHECK_EQ(OnlyOneAsked({Always}, {}), 0);
+			CHECK_EQ(OnlyOneAsked({Seven, FStoreTerm{}}, {}), 0);
+			CHECK_EQ(OnlyOneAsked({Seven, Seven}, {}), 0);
+			FStoreTerm Other = Seven;
+			Other.Ids = {7, 8};
+			CHECK_EQ(OnlyOneAsked({Other}, {}), 0);
+			Other = Seven;
+			Other.OperatorCode = ST_NOT_IN;
+			CHECK_EQ(OnlyOneAsked({Other}, {}), 0);
+			Other = Seven;
+			Other.Column = "other_id";
+			CHECK_EQ(OnlyOneAsked({Other}, {}), 0);
+			FStorePage Page;
+			Page.Offset = 1;
+			CHECK_EQ(OnlyOneAsked({Seven}, Page), 0);
+			Page.Offset = 0;
+			Page.bTakeFree = true;
+			CHECK_EQ(OnlyOneAsked({Seven}, Page), 0);
+			Page.bTakeFree = false;
+			Page.From = 3;
+			CHECK_EQ(OnlyOneAsked({Seven}, Page), 0);
+		});
+
+		Run("storage: which of some records meet a condition is answered alike while they wait and once they are stored", [&]
+		{
+			const FStoreWorld World;
+			World.Store->Begin();
+			const st_id First = World.Store->Insert(FStoreWorld::Right, FStoreWorld::Row("first"), {});
+			const st_id Second = World.Store->Insert(FStoreWorld::Right, FStoreWorld::Row("second"), {});
+			World.Store->Commit();
+			const auto Is = [](const char* Column, uint32_t Operator, const FVal& Value)
+			{ return FStoreTerm{.Column = Column, .OperatorCode = Operator, .Value = Value}; };
+			const auto Among = [](const char* Column, uint32_t Operator, std::vector<st_id> Ids)
+			{ return FStoreTerm{.Column = Column, .OperatorCode = Operator, .Ids = std::move(Ids)}; };
+			const auto Together = [](FStoreTerm::EGroup How, std::vector<FStoreTerm> Parts) noexcept
+			{
+				FStoreTerm Out;
+				Out.Group = How;
+				Out.Parts = std::move(Parts);
+				return Out;
+			};
+			const auto Make = [&](const char* Name, st_id Other, const FVal& Size)
+			{ return World.Store->Insert(FStoreWorld::Left, {{"name", FVal::OfStr(Name)}, {"other_id", FStoreWorld::Link(Other)}, {"size", Size}}, World.Sure); };
+			const std::vector<FStoreTerm> Leaves{Is("other_id", ST_EQ, FVal()), Is("other_id", ST_NE, FVal()), Is("other_id", ST_EQ, FStoreWorld::Link(First)), Is("other_id", ST_NE, FStoreWorld::Link(First)), Among("other_id", ST_IN, {Second, First}), Among("other_id", ST_IN, {}), Among("other_id", ST_NOT_IN, {First}), Among("other_id", ST_NOT_IN, {}), Is("size", ST_EQ, FVal::OfInt(3)), Is("size", ST_NE, FVal::OfInt(3)), Is("size", ST_GT, FVal::OfInt(1)), Is("name", ST_EQ, FVal::OfStr("b")), Is("name", ST_NE, FVal::OfStr("b")), Together(FStoreTerm::All, {}), Together(FStoreTerm::Any, {})};
+			std::vector<std::vector<FStoreTerm>> Asked;
+			for (const FStoreTerm& Leaf : Leaves)
+			{
+				Asked.push_back({Leaf});
+				Asked.push_back({Together(FStoreTerm::Not, {Leaf})});
+				for (const FStoreTerm& Other : Leaves)
+				{
+					Asked.push_back({Leaf, Together(FStoreTerm::Any, {Other, Leaves.front()})});
+					Asked.push_back({Together(FStoreTerm::Not, {Leaf, Other})});
+					Asked.push_back({Together(FStoreTerm::Not, {Together(FStoreTerm::Any, {Leaf, Other})})});
+				}
+			}
+			for (const std::vector<FStoreTerm>& Terms : Asked)
+			{ // the rows wait anew for each question, as those the database has to judge send them
+				World.Store->Begin();
+				const st_id Stored = Make("stored", First, FVal::OfInt(3));
+				CHECK_EQ(World.Rows(FStoreWorld::Left).size(), size_t{1});
+				World.Store->BeginBatch();
+				const std::vector<st_id> Waiting{Make("a", First, FVal::OfInt(1)), Make("b", First, FVal()), Make("c", 0, FVal::OfInt(3)), Make("d", 0, FVal())};
+				World.Store->Update(FStoreWorld::Left, {Waiting.at(1)}, {{"other_id", FStoreWorld::Link(Second)}});
+				std::vector<FStoreTerm> OfThese = Terms;
+				OfThese.push_back(Among("id", ST_IN, {Waiting.at(2), Stored, Waiting.at(0), Waiting.at(3), Waiting.at(1), Waiting.back() + 1000}));
+				OfThese.push_back(Among("id", ST_NOT_IN, {Waiting.front()}));
+				const std::vector<st_id> Before = World.Store->Search(FStoreWorld::Left, OfThese, {});
+				World.Store->EndBatch(true);
+				CHECK_EQ(World.Rows(FStoreWorld::Left).size(), size_t{5}); // all of them are stored by now
+				CHECK_EQ(Before, World.Store->Search(FStoreWorld::Left, OfThese, {}));
+				if (&Terms == &Asked.front())
+				{
+					CHECK_EQ(Before, (std::vector<st_id>{Waiting.at(2), Waiting.at(3)}));
+				}
+				World.Store->Rollback();
+			}
+		});
+
+		Run("storage: a search finds the rows and links that wait whenever they are what it asks for", [&]
+		{
+			FStoreWorld World;
+			const FRelSpec Pairs{.Table = "left_right_rel", .HolderColumn = "left_id", .LinkedColumn = "right_id"};
+			World.Store->EnsureRelation(Pairs);
+			const auto Is = [](const char* Column, const FVal& Value)
+			{ return FStoreTerm{.Column = Column, .OperatorCode = ST_EQ, .Value = Value}; };
+			const auto Found = [&](const std::vector<FStoreTerm>& Terms)
+			{ return World.Store->Search(FStoreWorld::Left, Terms, {}); };
+			World.Store->Begin();
+			const st_id Old = World.Store->Insert(FStoreWorld::Right, FStoreWorld::Row("old"), {});
+			const st_id Holder = World.Store->Insert(FStoreWorld::Left, FStoreWorld::Row("holder"), {});
+			World.Store->Commit();
+			// Each time one row waits anew, as a search that has to find it sends what waits.
+			for (const int Which : {0, 1, 2, 3, 4, 5, 6})
+			{
+				World.Store->Begin();
+				World.Store->BeginBatch();
+				const st_id Waits = World.Add(FStoreWorld::Left, "waits", Old);
+				const std::vector<st_id> One{Waits};
+				const std::vector<st_id> Nothing{};
+				if (Which == 0)
+				{
+					CHECK_EQ(Found({Is("name", FVal::OfStr("holder"))}), std::vector<st_id>{Holder});
+					CHECK_EQ(Found({Is("name", FVal::OfStr("waits")), Is("other_id", FStoreWorld::Link(Old))}), One);
+				}
+				else if (Which == 1)
+				{
+					CHECK_EQ(Found({Is("name", FVal::OfStr("waits")), Is("other_id", FVal::OfInt(Old + 1))}), Nothing);
+					CHECK_EQ(Found({Is("other_id", FVal::OfInt(Old))}), One);
+				}
+				else if (Which == 2)
+				{
+					CHECK_EQ(Found({Is("size", FVal())}), (std::vector<st_id>{Holder, Waits})); // one without a value
+				}
+				else if (Which == 3)
+				{
+					CHECK_EQ(Found({{.Column = "name", .OperatorCode = ST_NE, .Value = FVal::OfStr("holder")}}), One);
+				}
+				else if (Which == 4)
+				{
+					FStoreTerm Either;
+					Either.Group = FStoreTerm::Any;
+					Either.Parts = {Is("name", FVal::OfStr("nobody")), Is("name", FVal::OfStr("waits"))};
+					CHECK_EQ(Found({Either}), One);
+				}
+				else if (Which == 5)
+				{
+					FStoreTerm Linked;
+					Linked.Link = std::make_shared<FStoreLink>();
+					Linked.Link->Column = "other_id";
+					Linked.Link->Table = FStoreWorld::Right;
+					Linked.Link->Terms = {Is("name", FVal::OfStr("old"))};
+					CHECK_EQ(Found({Linked}), One);
+				}
+				else
+				{
+					World.Store->Rollback();
+					World.Store->Begin();
+					World.Store->BeginBatch();
+					World.Store->RelAdd(Pairs, Holder, {Old}); // a link waits, and no row
+					FStoreTerm Linked;
+					Linked.Link = std::make_shared<FStoreLink>();
+					Linked.Link->Kind = FStoreLink::Related;
+					Linked.Link->Table = FStoreWorld::Right;
+					Linked.Link->RelationTable = Pairs.Table;
+					Linked.Link->RelationColumnMine = Pairs.HolderColumn;
+					Linked.Link->RelationColumnOther = Pairs.LinkedColumn;
+					CHECK_EQ(Found({Linked}), std::vector<st_id>{Holder});
+				}
+				World.Store->Rollback();
+			}
+		});
+
+		Run("storage: a savepoint holds what it should whether or not anything was asked of storage before it, in it or after it", [&]
+		{
+			const FStoreWorld World;
+			World.Store->Begin();
+			World.Add(FStoreWorld::Left, "before");
+			World.Store->Savepoint("outer");
+			World.Store->Savepoint("inner");
+			World.Store->RollbackTo("inner"); // nothing happened in either
+			World.Add(FStoreWorld::Left, "in the inner one");
+			World.Store->RollbackTo("inner");
+			World.Store->Release("inner");
+			World.Add(FStoreWorld::Left, "in the outer one");
+			World.Store->Savepoint("second");
+			World.Store->Release("second");
+			World.Store->Savepoint("third");
+			World.Add(FStoreWorld::Left, "in the third");
+			World.Store->Release("third");
+			World.Store->Savepoint("fourth");
+			World.Store->RollbackTo("fourth");
+			World.Store->Release("fourth");
+			CHECK_EQ(World.Rows(World.Left), (FStrings{"before", "in the outer one", "in the third"}));
+			World.Store->Savepoint("fifth");
+			World.Add(FStoreWorld::Left, "in the fifth");
+			World.Store->Release("fifth");
+			World.Store->RollbackTo("outer"); // what ended in it goes with it
+			CHECK_EQ(World.Rows(World.Left), FStrings{"before"});
+			World.Add(FStoreWorld::Left, "after all");
+			World.Store->Release("outer");
+			World.Store->Savepoint("last"); // still set when the transaction ends
+			World.Store->Commit();
+			World.Store->Begin();
+			CHECK_EQ(World.Rows(World.Left), (FStrings{"before", "after all"}));
+			World.Store->Savepoint("one more"); // the end of a transaction forgets it
+			World.Store->Rollback();
+			World.Store->Begin();
+			CHECK_EQ(World.Rows(World.Left), (FStrings{"before", "after all"}));
 			World.Store->Commit();
 		});
 
@@ -1947,6 +2257,8 @@ namespace
 			CHECK_EQ(Core::RefusalWords("55P03"), "Somebody else is working on the same records: try again when they are done");
 			CHECK_EQ(Core::RefusalWords("22003"), "A value is not of the right kind, or is too large");
 			CHECK_EQ(Core::RefusalWords("54000"), "A value is too large to be kept: make it shorter");
+			CHECK_EQ(Core::RefusalWords("53200"), "The database has no room for so much work at once: try again later, or with fewer records at a time");
+			CHECK_EQ(Core::RefusalWords("53100"), ""); // a full disk is the operator's
 			CHECK_EQ(Core::RefusalWords("42601"), "");
 			CHECK_EQ(Core::RefusalWords("40002"), "");
 			CHECK_EQ(Core::RefusalWords(""), "");
@@ -1964,6 +2276,9 @@ namespace
 			CHECK_ERROR("2 bytes where its type has another size", ValueOf(Core::OidDate, "ab"));
 			CHECK_ERROR("7 bytes where its type has another size", ValueOf(Core::OidTimestamp, "1234567"));
 			CHECK_ERROR("a number Strata cannot read", ValueOf(Core::OidNumeric, std::string("\0\x02\0\x5f\x31\xa0", 6)));
+			// 1 and 400 noughts is more than a double holds, which 0 or no end would hide; 1 behind as many is 0 (610).
+			CHECK_ERROR("larger than Strata can read", ValueOf(Core::OidNumeric, std::string("\0\x01\0\x64\0\0\0\0\0\x01", 10)));
+			CHECK_EQ(ValueOf(Core::OidNumeric, std::string("\0\x01\xff\x9c\0\0\0\0\0\x01", 10)).FloatValue, 0.0);
 			CHECK_ERROR("3 bytes where its type has another size", ValueOf(Core::OidXid, "abc"));
 			CHECK_EQ(static_cast<int64_t>(ValueOf(Core::OidXid, "\xff\xff\xff\xfe").IntValue), int64_t{4294967294});
 			const auto Moment = [&](const std::string& Bytes)
@@ -2151,6 +2466,7 @@ namespace
 			{
 				Third->Begin();
 				const std::string Text = Third->ChangesNoted();
+				CHECK_EQ(Third->ChangesNotedNow(), Text);
 				Third->Commit();
 				return Text;
 			};
@@ -2203,6 +2519,92 @@ namespace
 			{ Other->Update(World.Left, {A}, {{"name", FVal::OfStr("g")}}); }));
 			CHECK(Noted([&]
 			{ Other->Update(World.Left, {A}, {{"size", FVal::OfInt(4)}}); }));
+		});
+
+		Run("storage: which classes the database is worked with has a number, another one once a change of them is saved", [&]
+		{
+			const FStoreWorld World;
+			const std::unique_ptr<IStore> Other = World.Store->Connect();
+			// What a transaction that begins now is told.
+			const auto Told = [&]
+			{
+				Other->Begin();
+				const int64_t Number = Other->ClassesNumber();
+				CHECK_EQ(Number, Other->ClassesNumberNow());
+				Other->Commit();
+				return Number;
+			};
+			const int64_t First = Told();
+			CHECK(First > 0);
+			CHECK_EQ(Told(), First);
+
+			World.Store->Begin();
+			const int64_t Second = World.Store->NewClassesNumber();
+			CHECK(Second > 0 && Second != First);
+			CHECK_EQ(World.Store->ClassesNumber(), First); // as it was when it began
+			CHECK_EQ(Told(), First);                       // not before it is saved
+			World.Store->Commit();
+			CHECK_EQ(Told(), Second);
+
+			World.Store->Begin();
+			CHECK(World.Store->NewClassesNumber() != Second);
+			World.Store->Rollback();
+			CHECK_EQ(Told(), Second);
+			World.Store->Begin(); // and what was taken back is not saved with the next
+			World.Store->Commit();
+			CHECK_EQ(Told(), Second);
+
+			World.Store->BeginBeside(); // it is told nothing
+			CHECK_EQ(World.Store->ClassesNumber(), 0);
+			CHECK(World.Store->ChangesNoted().empty());
+			CHECK_EQ(World.Store->ClassesNumberNow(), Second);
+			World.Store->Rollback();
+		});
+
+		Run("storage: a transaction that begins while another changes the classes waits for it and is told of the new ones; one that may not wait so long is refused, and its connection goes on", [&]
+		{
+			if (!OnPostgres())
+			{
+				Skip("in memory nobody can keep the classes to themselves");
+				return;
+			}
+			const FStoreWorld World;
+			const std::string Schema = World.Where.substr(9, World.Where.find(']') - 9);
+			FPostgresConnection Alone(Program().Postgres);
+			const FSql Table = Alone.QuotedName(Schema) + ".strata_classes";
+			const auto Take = [&]
+			{ Alone.RunStatement("BEGIN; LOCK TABLE " + Table + " IN ACCESS EXCLUSIVE MODE", "keeping the classes alone"); };
+			// Also where a transaction goes on seeing what was there when it first looked: the wait is not to be such a look.
+			for (const char* Also : {"", R"( options='-c default_transaction_isolation=repeatable\\ read')"})
+			{
+				const std::unique_ptr<IStore> Waits = MakeStore(World.Where + Also);
+				Take();
+				std::atomic<int64_t> Told = 0;
+				std::thread Beside([&]
+				{
+					Waits->Begin();
+					Told = Waits->ClassesNumber();
+					Waits->Commit();
+				});
+				CHECK(Becomes([&]
+				{ return SomeoneWaitsForALock(World.Where); }));
+				CHECK_EQ(Told.load(), 0);
+				const int64_t Now = AnyClassesNumber();
+				Alone.RunStatement("UPDATE " + Table + " SET number = " + FSql::Number(Now) + "; COMMIT", "changing the classes");
+				Beside.join();
+				CHECK_EQ(Told.load(), Now);
+			}
+
+			const std::unique_ptr<IStore> Hurries = MakeStore(World.Where + " options='-c lock_timeout=100'");
+			Take();
+			CHECK_ERROR("", Hurries->Begin());
+			CHECK(Hurries->Alive() && Hurries->Reusable()); // else every connection that waits would be let go, one after the other
+			Hurries->BeginBeside();                         // it asks for no share
+			Hurries->Rollback();
+			Alone.RunStatement("ROLLBACK", "letting the classes go");
+			Hurries->Begin();
+			CHECK(Hurries->ClassesNumber() > 0);
+			Hurries->Rollback();
 		});
 
 		Run("storage: one row that is not sure is refused where it is made, and a link between tables can be let go of", [&]
@@ -2333,6 +2735,14 @@ namespace
 			if (OnPostgres())
 			{
 				CHECK_EQ(Says(), (FStrings{" USING btree (lot)", " USING btree (product, lot) WHERE (state <> 'cancel'::text)", " USING btree (id)"}));
+			}
+			// Kept from the highest down in one of its columns: made anew, for it says something else.
+			FStoreConstraint Falling = Index({StateIsNot("cancel")});
+			Falling.Falling = {"product"};
+			Store->EnsureConstraints("idx_move", {Falling});
+			if (OnPostgres())
+			{
+				CHECK_EQ(Says(), (FStrings{" USING btree (lot)", " USING btree (product DESC, lot) WHERE (state <> 'cancel'::text)", " USING btree (id)"}));
 			}
 			Store->EnsureConstraints("idx_move", {});
 			if (OnPostgres())
@@ -2567,12 +2977,553 @@ namespace
 		});
 	}
 
+	// The storage of several servers of one database, and what each asks of their list (src/swarm).
+	struct FServersStored
+	{
+		const std::string Where;
+		const std::unique_ptr<IStore> One = MakeStore(Where);
+		const std::unique_ptr<IStore> Two = One->Connect();
+
+		explicit FServersStored(std::string InWhere = Storage("servers"))
+			: Where(std::move(InWhere))
+		{
+			EndServersIdleAfter(0); // however busy the computer is, none is ended for it
+		}
+		FServersStored(const FServersStored&) = delete;
+		FServersStored& operator=(const FServersStored&) = delete;
+		FServersStored(FServersStored&&) = delete;
+		FServersStored& operator=(FServersStored&&) = delete;
+		~FServersStored() = default;
+		[[nodiscard]] FStrings Listed() const
+		{
+			return ServersListed(Where, *One);
+		}
+		static void Join(IStore& Store, const std::string& Mark)
+		{
+			InTransactionOf(Store, [&](IStore& Own)
+			{ Own.JoinServers(Mark); });
+		}
+		static void Leave(IStore& Store, const std::string& Mark)
+		{
+			InTransactionOf(Store, [&](IStore& Own)
+			{ Own.LeaveServers(Mark); });
+		}
+		static bool Beat(IStore& Store, const std::string& Mark)
+		{
+			bool bThere = false;
+			InTransactionOf(Store, [&](IStore& Own)
+			{ bThere = Own.BeatAsServer(Mark); });
+			return bThere;
+		}
+		static bool Hold(IStore& Store, const std::string& Mark)
+		{
+			bool bFirst = false;
+			InTransactionOf(Store, [&](IStore& Own)
+			{ bFirst = Own.HoldFirstPlace(Mark); });
+			return bFirst;
+		}
+		// Takes out whoever is silent for an hour.
+		static void RemoveSilent(IStore& Store)
+		{
+			InTransactionOf(Store, [](IStore& Own)
+			{ Own.RemoveSilentServers(AnHour.count()); });
+		}
+	};
+
+	void ServerListTests()
+	{
+		using FServers = FServersStored;
+		Run("storage: of the servers of a database the first that came is the Dom, and the next once it left", []
+		{
+			const FServers World;
+			IStore& One = *World.One;
+			IStore& Two = *World.Two;
+			CHECK(!FServers::Hold(One, "one") && !FServers::Beat(One, "one")); // nobody is there
+			FServers::Join(One, "one");
+			FServers::Join(Two, "two");
+			CHECK(!FServers::Hold(Two, "two") && FServers::Hold(One, "one") && FServers::Beat(Two, "two") && !FServers::Hold(Two, "two"));
+			One.Begin();
+			One.JoinServers("three");
+			CHECK(One.BeatAsServer("three"));
+			One.LeaveServers("one");
+			One.Rollback();
+			CHECK_EQ(World.Listed(), (FStrings{"one", "two"}));
+			FServers::Leave(One, "one");
+			CHECK(!FServers::Hold(One, "one") && !FServers::Beat(One, "one") && FServers::Hold(Two, "two"));
+			FServers::Join(One, "one");
+			CHECK_EQ(World.Listed(), (FStrings{"two", "one"}));
+			FServers::Leave(One, "one");
+			FServers::Leave(Two, "two");
+			CHECK(World.Listed().empty());
+			FServers::Join(Two, "two");
+			CHECK(FServers::Hold(Two, "two"));
+		});
+		Run("storage: a server that is silent, or whose last beat is far ahead, is taken out, the next is the Dom then, and it comes back as the last Sub", []
+		{
+			const FServers World;
+			IStore& One = *World.One;
+			for (const char* const Mark : {"silent", "ahead", "late", "soon", "beats", "holds"})
+			{
+				FServers::Join(One, Mark);
+			}
+			const auto Set = [&](const char* Mark, int SecondsAgo)
+			{ SetLastBeat(World.Where, One, Mark, SecondsAgo); };
+			Set("silent", TwoHours);
+			Set("ahead", -TwoHours);
+			Set("late", 600);
+			Set("soon", -600);
+			Set("beats", TwoHours);
+			CHECK(FServers::Beat(One, "beats"));
+			FServers::RemoveSilent(*World.Two);
+			CHECK_EQ(World.Listed(), (FStrings{"late", "soon", "beats", "holds"}));
+			CHECK(!FServers::Hold(One, "silent") && !FServers::Beat(One, "silent") && FServers::Hold(One, "late"));
+			FServers::Join(One, "silent anew");
+			CHECK_EQ(World.Listed(), (FStrings{"late", "soon", "beats", "holds", "silent anew"}));
+			// Who was told that it is the Dom lives, too.
+			Set("late", TwoHours);
+			CHECK(FServers::Hold(One, "late"));
+			FServers::RemoveSilent(*World.Two);
+			CHECK_EQ(World.Listed().size(), size_t{5});
+		});
+		Run("storage: a Dom held by an open transaction is not taken out though it is silent, nobody else is it, and it goes on afterwards", []
+		{
+			for (const bool bSaves : {true, false})
+			{
+				const FServers World;
+				IStore& One = *World.One;
+				IStore& Two = *World.Two;
+				FServers::Join(One, "one");
+				FServers::Join(Two, "two");
+				SetLastBeat(World.Where, One, "one", TwoHours);
+				One.Begin();
+				CHECK(One.HoldFirstPlace("one"));
+				FServers::RemoveSilent(Two);
+				CHECK(!FServers::Hold(Two, "two"));
+				if (bSaves)
+				{
+					One.Commit();
+					FServers::RemoveSilent(Two); // its beat was saved with it
+				}
+				else
+				{
+					One.Rollback();
+				}
+				CHECK_EQ(World.Listed(), (FStrings{"one", "two"}));
+				CHECK(!FServers::Hold(Two, "two") && FServers::Hold(One, "one"));
+				if (!bSaves)
+				{
+					SetLastBeat(World.Where, One, "one", TwoHours);
+					FServers::RemoveSilent(Two); // free again, and silent
+					CHECK(FServers::Hold(Two, "two"));
+				}
+			}
+		});
+	}
+
+	// What only PostgreSQL does: in memory whoever joins waits for nobody, no transaction is ended for standing still, and none
+	// goes by what stood when it began.
+	void ServerListOnPostgresTests()
+	{
+		using FServers = FServersStored;
+		Run("storage: whoever joins the servers waits for the Dom that plans", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("only there it waits");
+				return;
+			}
+			const FServers World;
+			FServers::Join(*World.One, "one");
+			World.One->Begin();
+			CHECK(World.One->HoldFirstPlace("one"));
+			std::jthread Joining([&]
+			{ FServers::Join(*World.Two, "two"); });
+			CHECK(Becomes([&]
+			{ return SomeoneWaitsForALock(World.Where); }));
+			CHECK_EQ(World.Listed(), FStrings{"one"});
+			World.One->Commit();
+			Joining.join();
+			CHECK_EQ(World.Listed(), (FStrings{"one", "two"}));
+		});
+		Run("storage: there are never two Doms among the servers, also in a database whose transactions go by what stood when they began", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("only there a transaction can");
+				return;
+			}
+			const FServers World(Storage("servers") + " options='-c default_transaction_isolation=repeatable\\\\ read'");
+			const std::unique_ptr<IStore> Third = World.One->Connect();
+			const std::unique_ptr<IStore> Last = World.One->Connect();
+			FServers::Join(*World.One, "one");
+			Last->Begin(); // when there is only the first
+			FServers::Join(*World.Two, "two");
+			FServers::Join(*Third, "three");
+			FServers::Leave(*World.One, "one");
+			FServers::Leave(*World.Two, "two");
+			Third->Begin(); // when there is only the third
+			Last->JoinServers("last");
+			Last->Commit();
+			CHECK_EQ(World.Listed(), (FStrings{"three", "last"}));
+			CHECK(Third->HoldFirstPlace("three"));
+			CHECK(!FServers::Hold(*Last, "last"));
+			Third->Commit();
+		});
+		Run("storage: when a server beat, and who is silent, goes by the moment it is said, not by when the transaction began", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("only there a transaction has a time of its own");
+				return;
+			}
+			const FServers World;
+			IStore& One = *World.One;
+			FAskedBeside Beside(World.Where);
+			const auto CheckBeatsAfterBeginning = [&](const std::function<void(IStore&)>& Work)
+			{
+				One.Begin();
+				const int64_t Then = One.ClockMicros(); // later than the transaction's own time
+				Work(One);
+				One.Commit();
+				CHECK(Beside.LastBeat("one") >= Then);
+			};
+			CheckBeatsAfterBeginning([](IStore& Own)
+			{ Own.JoinServers("one"); });
+			CheckBeatsAfterBeginning([](IStore& Own)
+			{ CHECK(Own.BeatAsServer("one")); });
+			CheckBeatsAfterBeginning([](IStore& Own)
+			{ CHECK(Own.HoldFirstPlace("one")); });
+			World.Two->Begin();
+			SetLastBeat(World.Where, One, "one", 0);
+			std::this_thread::sleep_for(std::chrono::milliseconds(300));
+			World.Two->RemoveSilentServers(200);
+			World.Two->Commit();
+			CHECK(World.Listed().empty());
+		});
+		Run("storage: PostgreSQL ends a transaction on the list of servers, or on the wrong passwords, that stands still, whichever it is, and takes back what it did", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("only there it is ended");
+				return;
+			}
+			const FServers World;
+			FServers::Join(*World.One, "one");
+			FServers::Join(*World.One, "two");
+			SetLastBeat(World.Where, *World.One, "two", TwoHours);
+			InTransactionOf(*World.One, [](IStore& Own)
+			{ Own.CountWrongPasswords({{.Key = "wrong", .At = 1000}}); });
+			EndServersIdleAfter(500);
+			std::vector<std::function<void(IStore&)>> Each;
+			Each.emplace_back([](IStore& Own)
+			{ Own.JoinServers("three"); });
+			Each.emplace_back([](IStore& Own)
+			{ (void)Own.BeatAsServer("two"); });
+			Each.emplace_back([](IStore& Own)
+			{ (void)Own.HoldFirstPlace("one"); });
+			Each.emplace_back([](IStore& Own)
+			{ Own.RemoveSilentServers(AnHour.count()); });
+			Each.emplace_back([](IStore& Own)
+			{ Own.LeaveServers("one"); });
+			Each.emplace_back([](IStore& Own)
+			{ Own.CountWrongPasswords({{.Key = "wrong", .At = 1000}}); });
+			Each.emplace_back([](IStore& Own)
+			{ Own.EndAttempt("wrong", 1000, true); });
+			Each.emplace_back([](IStore& Own)
+			{ Own.HoldWrongPasswords("wrong"); });
+			Each.emplace_back([](IStore& Own)
+			{ Own.ForgetWrongPasswords(2000); });
+			for (const std::function<void(IStore&)>& Work : Each)
+			{
+				std::unique_ptr<IStore> Frozen;
+				// A computer may be so busy that it is ended before it has done anything: then once more.
+				CHECK(Becomes([&]
+				{
+					try
+					{
+						Frozen = World.One->Connect();
+						Frozen->Begin();
+						Work(*Frozen);
+						return true;
+					}
+					catch (const FError&)
+					{
+						return false;
+					}
+				}));
+				CHECK(Becomes([&]
+				{ return HowManyStandStill(World.Where) == 0; }));
+				CHECK_ERROR("", Frozen->Commit());
+				CHECK_EQ(World.Listed(), (FStrings{"one", "two"}));
+				InTransactionOf(*World.One, [](IStore& Own)
+				{ CHECK_EQ(Own.LoadWrongPasswords({{.Key = "wrong"}}).at(0).Wrong, 1.0); });
+			}
+			EndServersIdleAfter(0);
+			FServers::RemoveSilent(*World.One);
+			CHECK_EQ(World.Listed(), FStrings{"one"}); // no beat of the second was saved either
+		});
+	}
+
+	// Wrong passwords as several servers count them in one storage (src/login/LoginSlowdown.h).
+	struct FWrongStored
+	{
+		FWrongStored() = default;
+		FWrongStored(const FWrongStored&) = delete;
+		FWrongStored& operator=(const FWrongStored&) = delete;
+		FWrongStored(FWrongStored&&) = delete;
+		FWrongStored& operator=(FWrongStored&&) = delete;
+		~FWrongStored() = default;
+
+		FServersStored Servers{};
+
+		static void Count(IStore& Store, const std::vector<FWrongKey>& Keys)
+		{
+			InTransactionOf(Store, [&](IStore& Own)
+			{ Own.CountWrongPasswords(Keys); });
+		}
+		// What is kept for these keys, as "<wrong> at <moment>", in the order they are asked for; "0 at 0" for none.
+		[[nodiscard]] FStrings Kept(const FStrings& Keys) const
+		{
+			std::vector<FWrongKey> Asked;
+			for (const std::string& One : Keys)
+			{
+				Asked.push_back({.Key = One});
+			}
+			FStrings Out;
+			InTransactionOf(*Servers.One, [&](IStore& Own)
+			{
+				for (const FWrongKept& One : Own.LoadWrongPasswords(Asked))
+				{
+					Out.push_back(FJsonDoc(One.Wrong).dump() + " at " + FJsonDoc(One.At).dump());
+				}
+			});
+			return Out;
+		}
+	};
+
+	// Who waits for whom at the wrong passwords.
+	void WrongPasswordLockTests()
+	{
+		Run("storage: two attempts at one key that end at the same moment are both taken off", []
+		{
+			const FWrongStored World;
+			IStore& One = *World.Servers.One;
+			const std::unique_ptr<IStore> Third = One.Connect();
+			InTransactionOf(One, [](IStore& Own)
+			{
+				Own.HoldWrongPasswords("key");
+				Own.NoteAttempts("key", {1000, 1001}, 1001);
+			});
+			One.Begin();
+			One.HoldWrongPasswords("key");
+			{
+				std::vector<std::jthread> Ending;
+				for (const auto& [Each, Started] : {std::pair(World.Servers.Two.get(), 1000.0), std::pair(Third.get(), 1001.0)})
+				{
+					Ending.emplace_back([Own = Each, Moment = Started]
+					{
+						InTransactionOf(*Own, [Moment](IStore& Store)
+						{ Store.EndAttempt("key", Moment, false); });
+					});
+				}
+				CHECK(Becomes([&]
+				{ return HowManyWaitForALock(World.Servers.Where) == 2; }));
+				One.Commit();
+			}
+			InTransactionOf(One, [](IStore& Own)
+			{ CHECK_EQ(Own.Count("strata_wrong_password", {}), int64_t{0}); });
+		});
+		Run("storage: a server that starts does not wait for whoever reads the wrong passwords, as a copy being made does", []
+		{
+			const FWrongStored World;
+			IStore& Reads = *World.Servers.One;
+			Reads.Begin();
+			(void)Reads.LoadWrongPasswords({{.Key = "key"}});
+			std::atomic<bool> bStarted = false;
+			{
+				const std::jthread Starting([&]
+				{
+					const std::unique_ptr<IStore> Started = MakeStore(World.Servers.Where);
+					bStarted = Started != nullptr;
+				});
+				CHECK(Becomes([&]
+				{ return bStarted || SomeoneWaitsForALock(World.Servers.Where); }));
+				CHECK(bStarted.load());
+				Reads.Rollback();
+			}
+		});
+	}
+
+	void WrongPasswordTests()
+	{
+		Run("storage: wrong passwords are added to what is left of those before them, up to the most of each key, and the latest moment stands", []
+		{
+			const FWrongStored World;
+			IStore& One = *World.Servers.One;
+			const auto Count = [&](double At)
+			{ FWrongStored::Count(One, {{.Key = "place", .At = At, .PerSecond = 0.25, .Most = 3}, {.Key = "login", .At = At}}); };
+			CHECK_EQ(World.Kept({"login", "place"}), (FStrings{"0.0 at 0.0", "0.0 at 0.0"}));
+			Count(1000);
+			Count(1002);
+			CHECK_EQ(World.Kept({"place", "nobody", "login"}), (FStrings{"1.5 at 1002.0", "0.0 at 0.0", "2.0 at 1002.0"}));
+			Count(1001); // from before the last: nothing is worked off, and the moment does not go back
+			CHECK_EQ(World.Kept({"place", "login"}), (FStrings{"2.5 at 1002.0", "3.0 at 1002.0"}));
+			Count(1002);
+			CHECK_EQ(World.Kept({"place", "login"}), (FStrings{"3.0 at 1002.0", "4.0 at 1002.0"}));
+			Count(1102); // all of the place's are worked off, and not more than all
+			CHECK_EQ(World.Kept({"place", "login"}), (FStrings{"1.0 at 1102.0", "5.0 at 1102.0"}));
+			Count(2002); // a quarter of an hour later, and not more
+			CHECK_EQ(World.Kept({"login"}), FStrings{"6.0 at 2002.0"});
+			Count(2902.5); // more
+			CHECK_EQ(World.Kept({"login"}), FStrings{"1.0 at 2902.5"});
+			Count(2002.5); // the clock was put back, and not by more than a quarter of an hour
+			CHECK_EQ(World.Kept({"login"}), FStrings{"2.0 at 2902.5"});
+			Count(2002); // by more: what was counted before is over, and the moment is the one it is now
+			CHECK_EQ(World.Kept({"place", "login"}), (FStrings{"1.0 at 2002.0", "1.0 at 2002.0"}));
+		});
+		Run("storage: wrong passwords are forgotten for one key, or all from before a moment, and none that is taken back is counted", []
+		{
+			const FWrongStored World;
+			IStore& One = *World.Servers.One;
+			FWrongStored::Count(One, {{.Key = "one", .At = 1000}, {.Key = "two", .At = 1001}, {.Key = "three", .At = 1002}});
+			One.Begin();
+			One.CountWrongPasswords({{.Key = "one", .At = 1000}, {.Key = "four", .At = 1000}});
+			One.Rollback();
+			InTransactionOf(*World.Servers.Two, [](IStore& Own)
+			{ Own.ForgetWrongPasswords(1001); });
+			CHECK_EQ(World.Kept({"one", "two", "three", "four"}), (FStrings{"0.0 at 0.0", "1.0 at 1001.0", "1.0 at 1002.0", "0.0 at 0.0"}));
+			InTransactionOf(One, [](IStore& Own)
+			{
+				Own.EndAttempt("two", 1001, true);
+				Own.EndAttempt("nobody", 1001, true);
+			});
+			CHECK_EQ(World.Kept({"two", "three"}), (FStrings{"0.0 at 0.0", "1.0 at 1002.0"}));
+		});
+		Run("storage: attempts under way are kept by their moments beside the wrong passwords of their key, each end takes off its own alone, and a key with neither goes", []
+		{
+			const FWrongStored World;
+			IStore& One = *World.Servers.One;
+			const auto Does = [&](const std::function<void(IStore&)>& Work)
+			{ InTransactionOf(One, Work); };
+			const auto Arrives = [&](const std::vector<double>& UnderWay, double Starts)
+			{
+				Does([&](IStore& Own)
+				{
+					Own.HoldWrongPasswords("key");
+					Own.NoteAttempts("key", UnderWay, Starts);
+				});
+			};
+			const auto Ends = [&](double Started, bool bForget)
+			{
+				Does([&](IStore& Own)
+				{ Own.EndAttempt("key", Started, bForget); });
+			};
+			// "<wrong>, [<under way>] until <moment>" of the key, or "no row".
+			const auto Stands = [&]
+			{
+				std::string Out;
+				Does([&](IStore& Own)
+				{
+					const FWrongKept Kept = Own.LoadWrongPasswords({{.Key = "key"}}).front();
+					Out = Own.Count("strata_wrong_password", {}) == 0 ? "no row" : FJsonDoc(Kept.Wrong).dump() + ", " + FJsonDoc(Kept.UnderWay).dump() + " until " + FJsonDoc(Kept.Starts).dump();
+				});
+				return Out;
+			};
+			const double Uneven = 1767243599.0000012; // a moment as the clock gives it: it is found again only if all its digits are kept
+			Arrives({1000}, 1000);
+			Arrives({1000, Uneven, 1001}, 1001);
+			CHECK_EQ(Stands(), "0.0, [1000.0,1767243599.0000012,1001.0] until 1001.0");
+			Ends(1002, false); // not among them
+			CHECK_EQ(Stands(), "0.0, [1000.0,1767243599.0000012,1001.0] until 1001.0");
+			Ends(Uneven, false); // from the middle
+			CHECK_EQ(Stands(), "0.0, [1000.0,1001.0] until 1001.0");
+			FWrongStored::Count(One, {{.Key = "key", .At = 1000}}); // the first
+			CHECK_EQ(Stands(), "1.0, [1001.0] until 1001.0");
+			FWrongStored::Count(One, {{.Key = "key", .At = 1000}}); // it is over already
+			CHECK_EQ(Stands(), "2.0, [1001.0] until 1001.0");
+			Ends(1001, false);
+			CHECK_EQ(Stands(), "2.0, [] until 1001.0");
+			Ends(1001, false); // none is under way any more
+			CHECK_EQ(Stands(), "2.0, [] until 1001.0");
+			Arrives({1002, 1003, 1003}, 1003); // two at one moment are two
+			Ends(1003, true);
+			CHECK_EQ(Stands(), "0.0, [1002.0,1003.0] until 1003.0");
+			Ends(1003, false); // the last
+			CHECK_EQ(Stands(), "0.0, [1002.0] until 1003.0");
+			Ends(1002, false);
+			CHECK_EQ(Stands(), "no row");
+			Ends(1002, false);
+			CHECK_EQ(Stands(), "no row");
+			Arrives({1003}, 1003);
+			Does([](IStore& Own)
+			{ Own.ForgetWrongPasswords(1003); });
+			CHECK_EQ(Stands(), "0.0, [1003.0] until 1003.0"); // no wrong one, and its moment is not before that
+			Does([](IStore& Own)
+			{ Own.ForgetWrongPasswords(1004); });
+			CHECK_EQ(Stands(), "no row");
+			FWrongStored::Count(One, {{.Key = "key", .At = 1005}}); // the other way about: the wrong one is the later
+			Arrives({1002}, 1002);
+			Does([](IStore& Own)
+			{ Own.ForgetWrongPasswords(1004); });
+			CHECK_EQ(Stands(), "1.0, [1002.0] until 1002.0");
+			One.Begin();
+			One.HoldWrongPasswords("another");
+			One.Rollback();
+			Ends(1002, true);
+			CHECK_EQ(Stands(), "no row");
+		});
+		Run("storage: wrong passwords counted at the same moment through many connections are all there, whatever order their keys are named in", []
+		{
+			const FWrongStored World;
+			constexpr int Many = 20;
+			std::vector<std::unique_ptr<IStore>> Connections;
+			for (int Index = 0; Index < Many; ++Index)
+			{
+				Connections.push_back(World.Servers.One->Connect());
+			}
+			std::barrier<> Together(Many);
+			std::atomic<int> Failed = 0;
+			{
+				std::vector<std::jthread> Threads;
+				for (int Index = 0; Index < Many; ++Index)
+				{
+					Threads.emplace_back([&, Index]
+					{
+						std::vector<FWrongKey> Keys{{.Key = "a", .At = 1000}, {.Key = "b", .At = 1000}, {.Key = "c", .At = 1000}};
+						if (Index % 2 != 0)
+						{
+							std::ranges::reverse(Keys);
+						}
+						try
+						{
+							IStore& Own = *Connections.at(static_cast<size_t>(Index));
+							Together.arrive_and_wait();
+							FWrongStored::Count(Own, {{.Key = "same", .At = 1000}});
+							FWrongStored::Count(Own, Keys);
+						}
+						catch (const FError&)
+						{
+							++Failed;
+						}
+					});
+				}
+			}
+			CHECK_EQ(Failed.load(), 0);
+			CHECK_EQ(World.Kept({"same", "a", "b", "c"}), (FStrings{"20.0 at 1000.0", "20.0 at 1000.0", "20.0 at 1000.0", "20.0 at 1000.0"}));
+		});
+		WrongPasswordLockTests();
+	}
+
 	void StorageStoreTestsEach()
 	{
 		WaitingRowAndColumnTests();
+		AskerTests();
 		TransactionAndSearchTests();
 		SideBySideTests();
 		RuleAndRefusalTests();
+		ServerListTests();
+		ServerListOnPostgresTests();
+		WrongPasswordTests();
 	}
 } // namespace
 

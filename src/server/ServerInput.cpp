@@ -317,6 +317,18 @@ namespace Strata::Server
 			}
 		}
 
+		// The model a search goes on to through a link, none where the field is no link. Whether its records may be read is asked before
+		// anything after it is looked at: what is wrong with that would tell which fields such records have (600).
+		const FModelClass* SearchedThrough(const FRequest& ClientRequest, const Core::FField& Field)
+		{
+			const FModelClass* const Model = TargetOf(ClientRequest, Field);
+			if (Model != nullptr)
+			{
+				Core::RequireRight(ClientRequest.Env(), Model, ST_PERM_READ);
+			}
+			return Model;
+		}
+
 		// A search path names a field, "id", or a walk through links ("line_ids.price").
 		// It is checked here so that only names the models really have are ever kept. Gives the last field (none for "id").
 		const Core::FField* CheckPath(const FRequest& ClientRequest, const FModelClass* Model, std::string_view Path)
@@ -338,8 +350,8 @@ namespace Strata::Server
 				{
 					return &Field;
 				}
-				// review: FieldOf refuses hidden fields, but not the models and records a path leads through: whether the number found tells of hidden ones
-				Model = TargetOf(ClientRequest, Field);
+				// review: FieldOf refuses hidden fields, but not the records a path leads through: whether the number found tells of hidden ones
+				Model = SearchedThrough(ClientRequest, Field);
 				if (Model == nullptr)
 				{
 					RefuseRequest(400, "'" + NameForMessage(Head) + "' does not lead to other records, so nothing can follow it in a search path");
@@ -351,14 +363,12 @@ namespace Strata::Server
 		st_op OpFrom(const FJson& Json)
 		{
 			const auto& Text = Json.get_ref<const std::string&>();
-			for (const auto& [Name, OperatorCode] : OpNames)
+			const std::optional<st_op> OperatorCode = Core::OperatorNamed(Text);
+			if (!OperatorCode)
 			{
-				if (Text == Name)
-				{
-					return OperatorCode;
-				}
+				RefuseRequest(400, "'" + NameForMessage(Text) + "' is not a search operator; " + Core::OperatorsToUse);
 			}
-			RefuseRequest(400, "'" + NameForMessage(Text) + "' is not a search operator; use =, !=, <, <=, >, >=, like, not like, ilike, not ilike, =like, =ilike, in, not in, child_of, parent_of, any or not any");
+			return *OperatorCode;
 		}
 
 		// Reads search conditions, as Odoo writes them, into a domain one after the other.
@@ -455,7 +465,7 @@ namespace Strata::Server
 			// "Some record the path leads to meets these conditions" (or none does), read on the model it leads to.
 			void TakeLinked(const std::string& Path, const Core::FField* Last, bool bNone, const FJson& Given)
 			{
-				const FModelClass* const Linked = (Last != nullptr) ? TargetOf(*ClientRequest, *Last) : nullptr;
+				const FModelClass* const Linked = (Last != nullptr) ? SearchedThrough(*ClientRequest, *Last) : nullptr;
 				if (Linked == nullptr)
 				{
 					RefuseRequest(400, "'" + NameForMessage(Path) + "' does not lead to other records, so \"any\" cannot be used on it");
@@ -620,20 +630,16 @@ namespace Strata::Server
 		RefuseRequest(400, What + " cannot be an object");
 	}
 
-	namespace
+	// The owner, night 1. Every value a client sends to be saved comes through here: created, written, copied, imported,
+	// given to a method, on a line of a list, or a place in an order. A worked-out field has a refusal of its own, and what
+	// a client says of who made or changed a record is left aside without a word, both in the core.
+	void RequireSettable(const FRequest& ClientRequest, const FModelClass* Model, const Core::FField& Field)
 	{
-		// Refuses a value for a read-only field: those are an app's own code's to set (the owner, night 1).
-		// Every value a client sends to be saved comes through here: created, written, copied, imported,
-		// given to a method, or on a line of a list. A worked-out field has a refusal of its own, and what
-		// a client says of who made or changed a record is left aside without a word, both in the core.
-		void RequireSettable(const FRequest& ClientRequest, const FModelClass* Model, const Core::FField& Field)
+		if (!ClientRequest.IsForm() && Field.IsReadOnly() && (!Field.Computed() || Field.bEndsReadOnly) && !RequirePointed(Model).IsKeptByHost(NumberAs<int>(Field.Slot)))
 		{
-			if (!ClientRequest.IsForm() && HasFlag(Field.Flags, ST_FF_READONLY) && !Field.Computed() && !RequirePointed(Model).IsKeptByHost(NumberAs<int>(Field.Slot)))
-			{
-				throw FError("'" + Field.Label + "' on " + Model->Description + " is read-only: it cannot be set from outside");
-			}
+			throw FError("'" + Field.Label + "' on " + Model->Description + " is read-only: it cannot be set from outside");
 		}
-	} // namespace
+	}
 
 	FVals ValsFrom(FRequest& ClientRequest, const FModelClass* Model, const FJson& Json, const std::string& What)
 	{

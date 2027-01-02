@@ -1,6 +1,6 @@
 # The only 78 rules of ESLint whose findings are shown and do not stop the check "eslint" (tools/eslint.mjs), for one release only.
 # The owner's yes, 2026-12-24, asked about these 78 by name, "may these 78 be shown without stopping the build, for this release
-# only?": "Yes, this release only"; asked again on 2026-12-28, when that release had become 1.5: "Yes, this release only". Every other rule stops, and with the next version of Strata (apps/base/app.json) these do too:
+# only?": "Yes, this release only"; asked again on 2026-12-28, when that release had become 1.5: "Yes, this release only"; and on 2027-01-01, for base 1.6: "Yes, 1.6 only". Every other rule stops, and with the next version of Strata (apps/base/app.json) these do too:
 # then they are worked through one by one, and two that contradict each other go back to the owner.
 # Nothing is added here, and nothing changed: the check knows the 78 names that were asked about.
 array-bracket-newline

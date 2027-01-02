@@ -2,12 +2,14 @@
 // with, and finding records by name. (Creating, reading and changing them is in src/records.)
 #include "records/CommonMethods.h"
 #include "Strata/Base.h"
+#include "access/Access.h"
 #include "basics/AppHandles.h"
 #include "basics/Values.h"
 #include "models/Definitions.h"
 #include "models/Field.h"
 #include "models/ModelClass.h"
 #include "records/Environment.h"
+#include "records/Files.h"
 #include "storage/Store.h"
 
 #include <Strata/BaseModels.h>
@@ -37,10 +39,42 @@ namespace Strata::Core
 			return Field.bCopy && !KeptField(&Model, Field, Through).Computed() && !Model.IsKeptByHost(NumberAs<int>(Field.Slot)) && Field.Type != ST_F_ONE2MANY && !IsDelegateLink(Model, Field);
 		}
 
+		// The files of a field for a copy of its record: a file belongs to one record, so each gets a row of its own that names the
+		// same bytes. Those still arriving stay behind, and so does what whoever copies may not see. An AI agent hands on no
+		// files (the owner, 2026-12-15), so its copies start without them.
+		// review: rows of files are read and made as the system here, once reading the record and making one are asked
+		void GiveFilesToCopy(const FModelClass& Model, const FField& Field, const FRecordset& Record, FVals& Vals)
+		{
+			Record.CheckAccess(EPerm::Read); // before a file is touched, as nobody has rights to the rows of files themselves
+			Record.Browse(nullptr, 0).CheckAccess(EPerm::Create);
+			const FEntry Env = Enter(Record.Env().Raw());
+			if (Env->Who.Agent || !FieldShownThrough(Env->Raw(), &Model, Field))
+			{
+				return;
+			}
+			const std::string Name = NameToText(Field.Name);
+			// access: files are read through their record, asked right above
+			const FRecordset Whole = Record.Sudo().Related(Name).Filtered([](const FRecordset& File)
+			{ return File.Get("ready").AsBool(); });
+			if (Whole.IsEmpty())
+			{
+				return;
+			}
+			uint64_t Bytes = 0;
+			for (const FRecordset&& File : Whole)
+			{
+				Bytes += NumberCutTo<uint64_t>(File.Get("file_size").AsInt());
+			}
+			RequireRoomForFiles(Whole.Browse(nullptr, 0), Bytes); // a second row that names the same bytes counts once more
+			const FRecordset Own = Base::Copy(Whole, Record.Env().Vals({{"res_model", FValue()}, {"res_field", FValue()}, {"res_id", FValue()}}));
+			Vals.Set(Name, Field.Type == ST_F_MANY2MANY ? FValue::Ids(Own) : FValue::Ref(Own.Id()));
+		}
+
 		// What a copy of a record is made with: its own values, and over them those the caller gave.
 		FVals ValuesForCopy(const FModelClass& Model, const FRecordset& Record, const FVals& Overrides)
 		{
 			FVals Vals = Record.Env().Vals();
+			const FValsObj* Given = HostSide(Overrides.Raw());
 			for (const FField& Field : Model.Fields)
 			{
 				if (!IsGivenToCopy(Model, Field))
@@ -48,7 +82,14 @@ namespace Strata::Core
 					continue;
 				}
 				const std::string Name = NameToText(Field.Name);
-				if (Field.Type == ST_F_MANY2MANY)
+				if (!Model.bFiles && Field.LinkedModel != nullptr && Field.LinkedModel->bFiles)
+				{
+					if (Given == nullptr || !Overrides.Has(Name)) // else one would be made for nobody
+					{
+						GiveFilesToCopy(Model, Field, Record, Vals);
+					}
+				}
+				else if (Field.Type == ST_F_MANY2MANY)
 				{
 					Vals.Set(Name, FValue::Ids(Record.Related(Name)));
 				}
@@ -57,7 +98,6 @@ namespace Strata::Core
 					Vals.Set(Name, Record.Get(Name));
 				}
 			}
-			const FValsObj* Given = HostSide(Overrides.Raw());
 			if (Given != nullptr)
 			{
 				for (const auto& [Key, Value] : Given->Items)

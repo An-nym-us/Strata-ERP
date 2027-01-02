@@ -7,3 +7,8 @@ access_product_product_salesman,product.product salesman,stock.model_product_pro
 access_product_category_salesman,product.category salesman,stock.model_product_category,group_sale_salesman,1,0,0,0
 access_uom_uom_salesman,uom.uom salesman,stock.model_uom_uom,group_sale_salesman,1,0,0,0
 access_uom_category_salesman,uom.category salesman,stock.model_uom_category,group_sale_salesman,1,0,0,0
+access_sale_order_discount_salesman,sale.order.discount salesman,model_sale_order_discount,group_sale_salesman,1,1,1,0
+access_product_pricelist_salesman,product.pricelist salesman,model_product_pricelist,group_sale_salesman,1,0,0,0
+access_product_pricelist_manager,product.pricelist manager,model_product_pricelist,group_sale_manager,1,1,1,1
+access_product_pricelist_item_salesman,product.pricelist.item salesman,model_product_pricelist_item,group_sale_salesman,1,0,0,0
+access_product_pricelist_item_manager,product.pricelist.item manager,model_product_pricelist_item,group_sale_manager,1,1,1,1

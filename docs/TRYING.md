@@ -38,13 +38,13 @@ A few names used throughout:
 
 ## Print straight to another machine (Print Station)
 
-**Where:** an administrator adds a printer in **Settings → Printers → New**. On the machine that prints, open the server's address ending in `/#/print-station` in Chrome or Edge, logged in as that printer's account. The page is headed **Print Station** and has no menu item. Pending items are under **Settings → Documents to Print**.
+**Where:** an administrator adds a printer in **Settings → General Settings → Printers → Printers → New**. On the machine that prints, open the server's address ending in `/#/print-station` in Chrome or Edge, logged in as that printer's account. The page is headed **Print Station** and has no menu item. Pending items are under **Settings → Documents to Print**.
 
 **Who:** **Administration / Settings** adds the printer and names its printing account. A printer is offered to Internal Users of its company: everyone if **Who may print on it** is empty, otherwise only the named people (and the printing account). Only the printing account receives its documents.
 
 **Steps:**
 
-1. As Settings: **Settings → Printers → New**. Give a **Name**, choose the **Printing account** (the account that will stay logged in on the printing machine), and optionally **Who may print on it** and **Company**. Save.
+1. As Settings: **Settings → General Settings → Printers → Printers → New**. Give a **Name**, choose the **Printing account** (the account that will stay logged in on the printing machine), and optionally **Who may print on it** and **Company**. Save.
 2. On the printing machine, start Chrome or Edge with `--kiosk-printing` so it prints without a dialog, log in as the printing account, and open the address ending `/#/print-station`. Leave this page open.
 3. The page should say **Waiting for documents**. Reload it after adding or renaming a printer.
 4. On your own computer, tick rows in a list or open a form, then **Actions → Print → "{document} on {printer}"**. The printer's entry ends with "(off)" when its station has not asked for a minute.
@@ -102,7 +102,7 @@ A few names used throughout:
 **Steps:**
 
 1. As Settings: **Settings → General Settings**, choose **Email**, set **Sender address**, and under **Mail Servers** click **New**. Fill **Name**, **Server**, **Encryption**, **Port**, **Login**, **Password**. Tick **People may connect their own mailbox** if people should use it for their own mail. Save, then click **Try it**.
-2. **Try it** should say "It works: the server lets Strata in." It only checks the login; nothing is sent.
+2. **Try it** should say "It works: the server lets Strata in." It only checks the login; nothing is sent. **Send a test letter** sends one to your own email address (set it on your user first) through this server. The same button stands under **How email stands** at the top of the **Email** settings, which shows at a glance whether sending and fetching work, when they last did, what went wrong, and how many letters wait, failed or are to sort.
 3. As any Internal User: click your name at the top right **→ Preferences**.
 4. Under **Messages**, find **Own mailbox** and click **Connect my mailbox**.
 5. Choose the **Server** if you are offered several. Enter **Email address**, **Login** and **Password of the mailbox**, then click **Connect**. Some providers want an app password made in your account there; it is kept sealed and never shown. If the server is set to sign in with Google or Microsoft, the button reads **Sign in with {provider}** instead; you sign in on the provider's page.
@@ -117,8 +117,8 @@ A few names used throughout:
 **Why it may not work:**
 
 - "No mail server is open for own mailboxes..." means no Mail Server has **People may connect their own mailbox** ticked.
-- "It does not work yet. {server's message}" is the provider's refusal: wrong server, port, encryption, login or password, or the provider wants an app password or has sending turned off. "A password is not sent over a connection that is not encrypted. Choose TLS or STARTTLS for this server." means exactly that.
-- Sending later says "Email is not set up yet..." when the company has no sender address or no Mail Server that sends for it.
+- "It does not work yet. {server's message}" is the provider's refusal: wrong server, port, encryption, login or password, or the provider wants an app password or has sending turned off. The line below it says what to look at. "Could not connect to the server" is always said in the same words, whatever the cause: that stands in the server's log. A server inside your own network must be named by whoever runs Strata, in the settings file under `mail_inside_addresses`. "A password is not sent over a connection that is not encrypted. Choose TLS or STARTTLS for this server." means exactly that.
+- A comment box says "Email is not set up yet..." when the company has no sender address or no Mail Server that sends for it. An administrator reads which of them is missing, with a link **Set it up**.
 - Connecting a personal mailbox is for sending only. Incoming mail is the next section.
 
 ## Mail coming in to a record or the catch-all
@@ -328,7 +328,7 @@ A few names used throughout:
 2. Pick **Moving waves**, choose a colour and speed, and tick or untick **The waves follow the mouse**. Or pick **Picture** and click **Rock strata**, **Copper glow**, **Dusk** or a gallery picture. Or pick **Plain**. The home screen behind the panel previews it at once.
 3. Click **Save**; **Cancel** goes back to what you had. **As my company has it** takes the company's choice.
 4. As Settings: **Settings → General Settings → Home screen**. Set **Home screen background** (for a gallery picture, choose **A picture of the company's**), choose the **Picture**, then **Save**. Tick **The same for everyone** and **Save**; the warning reads "Everyone gets the same background and nobody may pick their own. That is boring and no fun. Do it anyway?" Use **Save anyway** or **Cancel**.
-5. Upload a gallery picture: **Settings → Home Screen Pictures → New**, give a **Name**, add the **Picture** (PNG, JPEG, WebP or GIF) and a **Company** if several are on; Save.
+5. Upload a gallery picture: **Settings → General Settings → Home Screen Pictures → New**, give a **Name**, add the **Picture** (PNG, JPEG, WebP or GIF) and a **Company** if several are on; Save.
 6. Reopen the home background panel to see the new gallery picture and click it.
 
 **What you should see:**
@@ -346,14 +346,14 @@ A few names used throughout:
 
 ## The database manager
 
-**Where:** the address of the server ending in `/#/databases`. It exists only when the server runs with several databases (`dbfilter` in `strata.conf`); a normal one-database demo has no manager there. It answers the server's own computer alone, at an address with a key that is new at each start, unless `db_manager_everywhere = True`; `list_db = False` turns it off. No person logs in: it opens with a master password, set once on the server with `strata master-password` (at least 12 characters).
+**Where:** the address of the server ending in `/web#/databases`. It exists only when the server runs with several databases (`dbfilter` in `strata.conf`); a normal one-database demo has no manager there. It answers the server's own computer alone, at an address with a key that is new at each start, unless `db_manager_everywhere = True`; `list_db = False` turns it off. No person logs in: it opens with a master password, set once on the server with `strata master-password` (at least 12 characters).
 
 **Who:** no group and no login: whoever knows the master password. It is not the `admin` login password. The gate stays open for an hour without use; every change asks for the master password again.
 
 **Steps:**
 
 1. Check that the server was started with several databases and that a master password was set with `strata master-password`. (not checked whether the running demo is set up this way.)
-2. On the server's own computer, open the address the server wrote on its console when it started (`/#/databases?key=...`; also in `database-manager.txt` in `data_dir`). The gate asks for **Master password**; click **Continue**.
+2. On the server's own computer, open the address the server wrote on its console when it started (`/databases?key=...`; also in `database-manager.txt` in `data_dir`). The gate asks for **Master password**; click **Continue**.
 3. The **Databases** page lists a card per database, with **Open**, **Duplicate**, **Back up**, **Remove**; at the top are **Create database**, **Restore database** and **Change master password**.
    While something is being made, copied, backed up or brought back, its card has **Stop**: it says **Stopping...**, then "it was stopped, as somebody asked: nothing of it is left".
 4. Back up: on a card click **Back up**, choose **With files** or **Without files**, type the **Master password**, click **Back up**. When it ends, "The backup is ready: {name}" appears with **Download**; the browser also downloads the zip. It is kept an hour.

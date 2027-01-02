@@ -8,6 +8,7 @@
 //                                            working through them (the check itself asks about every one)
 //   --list                                   only says what would be tried (with --open: what no test noticed so far), and builds nothing
 //   --keep <file>                            also writes what was found there, as JSON
+//   STRATA_BUILD_JOBS and STRATA_TEST_JOBS   how many files are built, and tests run, at a time: as many as there is room for
 //
 // Every way to break those lines (tools/breaks.mjs) is built in at once, in a copy of the project
 // beside the build folder, each switched on by a number while a test runs. A first run of every test
@@ -24,9 +25,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSyn
 import { dirname, join } from 'node:path'
 
 import { firstInTurn, inTurn } from '../client/src/shared/in-turn.js'
-import { breaksOf, isWatched, linuxLines, testsAt, withBreaks } from './breaks.mjs'
+import { breaksOf, isWatched, linuxLines, testsAt, withBreaks, withoutBreak } from './breaks.mjs'
 import { chosenBy, powerShellLiteral, projectFiles, read, renamedBaseline, root } from './lib.mjs'
-import { asksAgain, ceilingForBreak, inParallel, listTests, retryTimeouts, runTest, testFailed, tidyCatalog, width } from './tests.mjs'
+import { asksAgain, ceilingForBreak, failsWithBreak, inParallel, listTests, retryTimeouts, runTest, testFailed, tidyCatalog, width } from './tests.mjs'
 
 const option = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined)
 const whole = process.argv.includes('--whole')
@@ -120,6 +121,7 @@ function chosenBreaks() {
   const breaks = []
   let excused = 0
   let onLinux = 0
+  let bare = 0
   const watched = projectFiles().filter(isWatched)
   for (const file of process.argv.includes('--files') ? chosenBy(option('--files'), watched) : watched) {
     const lines = whole ? null : changedLines(file, since)
@@ -131,7 +133,9 @@ function chosenBreaks() {
     const reasonIn = (found, what) => found && (!found[1] || found[1].split('; ').some((kind) => what.startsWith(kind)))
     const reason = ({ line, what }) => reasonIn(/\/\/ untested(?: \((.+?)\))?: \S/u.exec(said[line - 1] || ''), what) || reasonIn(/^\s*\/\/ untested(?: \((.+?)\))?: \S/u.exec(said[line - 2] || ''), what)
     const elsewhere = linuxLines(text)
-    for (const one of breaksOf(text)) {
+    const known = breaksOf(text)
+    bare += withoutBreak(text, known, lines).length
+    for (const one of known) {
       if (lines && !lines.has(one.line)) {
         continue
       }
@@ -144,7 +148,7 @@ function chosenBreaks() {
       }
     }
   }
-  return { breaks, excused, onLinux }
+  return { breaks, excused, onLinux, bare }
 }
 
 // What every file of the copy starts with: which break is on, and, in the first run, which were passed by.
@@ -271,7 +275,7 @@ function buildCopy() {
   const run = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], {
     encoding: 'utf8',
     maxBuffer: 1 << 28,
-    env: { ...process.env, CL: `/FI"${join(copy, 'StrataBreaks.h')}"`, STRATA_BUILD_ARGS: '-k 0' },
+    env: { ...process.env, CL: `/FI"${join(copy, 'StrataBreaks.h')}"`, STRATA_BUILD_ARGS: `-k 0${Number(process.env.STRATA_BUILD_JOBS) ? ` -j ${Number(process.env.STRATA_BUILD_JOBS)}` : ''}` },
   })
   if (run.status === 0) {
     return []
@@ -315,7 +319,8 @@ function buildWith(breaks) {
     if (!wrong.size) {
       stop(`the copy does not build, and no break is to blame:\n${errors.slice(0, 8).map((one) => one.text).join('\n')}`)
     }
-    say(`  ${wrong.size} of ${left.length} breaks do not compile and are left out`)
+    say(`  ${wrong.size} of ${left.length} breaks do not compile and are left out:`)
+    left.filter((one) => wrong.has(one.id)).forEach((one) => say(`    ${one.file}:${one.line} ${one.what}: ${one.text.trim().slice(0, 170)}`))
     left = left.filter((one) => !wrong.has(one.id))
   }
   return stop('the copy does not build after 12 tries')
@@ -323,17 +328,17 @@ function buildWith(breaks) {
 
 const began = Date.now()
 const minutes = () => `${((Date.now() - began) / 60000).toFixed(1)} min`
-const { breaks: chosen, excused, onLinux } = chosenBreaks()
+const { breaks: chosen, excused, onLinux, bare } = chosenBreaks()
 const keyOf = (one) => [one.file, one.what, one.text].join('|')
 const before = new Map(existsSync(last) ? JSON.parse(readFileSync(last, 'utf8')) : [])
 const all = process.argv.includes('--open') ? chosen.filter((one) => !before.has(keyOf(one))) : chosen
-const excuse = (excused ? `, ${excused} set aside by a written reason` : '') + (onLinux ? `, ${onLinux} in code that is only built on Linux, not tried` : '')
+const excuse = (excused ? `, ${excused} set aside by a written reason` : '') + (onLinux ? `, ${onLinux} in code that is only built on Linux, not tried` : '') + (bare ? `; ${bare} lines have nothing this program knows to break (declarations, texts, calls): no test was asked for them` : '')
 if (process.argv.includes('--list')) {
   all.forEach((one) => console.log(`${one.file}:${one.line} ${one.what}: ${one.text.trim().slice(0, 170)}`))
   process.exit(0)
 }
 if (!all.length) {
-  say(`noticed: nothing to break in the changed lines${excuse}`)
+  say(`nothing was broken: no line that can be changed since ${since === 'HEAD' ? 'the last commit; --since <commit> asks about those before it' : since}${excuse}`)
   process.exit(0)
 }
 say(`${all.length} ways to break ${new Set(all.map((one) => `${one.file}:${one.line}`)).size} lines${excuse}`)
@@ -402,16 +407,25 @@ let asks = 0
 let stand = () => ''
 const everyFive = setInterval(() => say(`  ${stand()}, ${asks} test runs, ${minutes()}`), 300_000)
 everyFive.unref()
-// One that died by itself may only have met a computer without memory: it is asked once more, with work to spare. One that
-// was stopped (its work, the clock, its memory) has answered. How much work is bounded by retryTimeouts, and the clock by
-// ceilingForBreak: a break that only waits (a lock never let go of) holds a place for that long, not for the runner's half hour.
+// One that died by itself may only have met a computer without memory: it is asked once more, with work to spare, and so is one
+// that failed with a single break, as it must fail each time. One that was stopped (its work, the clock, its memory) has answered.
+// How much work is bounded by retryTimeouts, and the clock by ceilingForBreak: a break that only waits (a lock never let go of)
+// holds a place for that long, not for the runner's half hour.
 const failsWith = async (test, some) => {
   asks += 1
   const env = { ...base, ...test.store.env, STRATA_BREAK: some.map((one) => one.id).join(',') }
   const waits = retryTimeouts(test.work, test.result.hung)
   const ceiling = ceilingForBreak(test.ms)
   const first = await runTest(program, test.at, [], env, waits.retry, ceiling)
-  return testFailed(asksAgain(first) ? await runTest(program, test.at, [], env, waits.afterCrash, ceiling) : first)
+  const again = () => runTest(program, test.at, [], env, waits.afterCrash, ceiling)
+  if (some.length > 1) {
+    return testFailed(asksAgain(first) ? await again() : first) // which of them it is comes out one by one
+  }
+  const noticed = await failsWithBreak(first, again)
+  if (!noticed && testFailed(first)) {
+    say(`  "${test.name}" failed once with a break and then not again: it does not count`)
+  }
+  return noticed
 }
 const noticedBy = (one, test) => {
   one.noticed.push(test.name)

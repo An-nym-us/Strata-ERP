@@ -3,6 +3,7 @@
 import { api } from '../server/api.js'
 import { idsOf, isMany, sameValue, toServer } from '../shared/format.js'
 import { holds } from '../views/pyexpr.js'
+import { askInTime, untilAnswered } from './saving-once.js'
 
 // A field's value as the server takes it.
 export const asSent = (value, field) => (isMany(field) ? idsOf(value) : toServer(value, field))
@@ -17,7 +18,7 @@ export function changedValues(values, original, fields, names, chosen = new Set(
 
 // The fields shown by a view's tree with these values: name -> the attributes of each <field> that is
 // not hidden, without looking inside a field's own lines (they belong to another model).
-function shownFields(arch, values) {
+export function shownFields(arch, values) {
   const shown = new Map()
   const stack = [arch]
   while (stack.length) {
@@ -42,35 +43,24 @@ function shownFields(arch, values) {
   return shown
 }
 
-// The fields that must have a value and have none: those the model says are required and those the
-// view marks required (`required="..."`), while they show and can be typed in. `arch`: its tree, or
-// nothing to hold to the model's own required fields alone.
-export function missingFields(values, fields, names, arch) {
+// Whether a field that has to be filled in is not: a yes or no always says something.
+export const isUnfilled = (value, field) => field.type !== 'boolean' && (value === null || value === undefined || value === '' || (isMany(field) && !value.length))
+
+// Which of `names` a person can fill in with these values (`open`), and which of those have to be (`required`): those the model
+// says and those the view marks (`required="..."`), of a list of records only the latter. `arch`: the view's tree, or nothing to
+// hold to the model's own required fields alone.
+export function requiredFields(values, fields, names, arch) {
   const shown = arch ? shownFields(arch, values) : null
-  return names.filter((name) => {
-    const field = fields[name]
-    if (field.readonly || field.type === 'boolean' || isMany(field)) {
-      return false
-    }
-    let {required} = field
-    if (shown) {
-      const occurrences = shown.get(name)
-      if (!occurrences) {
-        return false
-      }
-      const editable = occurrences.filter((attrs) => !holds(attrs.readonly, values))
-      if (!editable.length) {
-        return false
-      }
-      required ||= editable.some((attrs) => holds(attrs.required, values))
-    }
-    if (!required) {
-      return false
-    }
-    const value = values[name]
-    return value === null || value === undefined || value === ''
-  })
+  const placesOf = (name) => (shown.get(name) || []).filter((attrs) => !holds(attrs.readonly, values))
+  const open = names.filter((name) => !fields[name].readonly && (!shown || placesOf(name).length))
+  const isRequired = (name) => (fields[name].required && !isMany(fields[name])) || Boolean(shown && placesOf(name).some((attrs) => holds(attrs.required, values)))
+  return { open, required: open.filter(isRequired) }
 }
+
+// The fields that must have a value and have none, while they show and can be typed in. The lines of a one2many are kept by
+// themselves, and looked at by themselves (missingInLines, lines.js).
+export const missingFields = (values, fields, names, arch) =>
+  requiredFields(values, fields, names.filter((name) => fields[name].type !== 'one2many'), arch).required.filter((name) => isUnfilled(values[name], fields[name]))
 
 // What an action gives its new records: {'default_kind': 'company'} in its context, as in Odoo.
 export const defaultsOf = (action) => Object.fromEntries(Object.entries((action && action.context) || {}).filter(([key]) => key.startsWith('default_')))
@@ -102,19 +92,24 @@ export const namesIn = (form) => (form.parent ? { ...form.values, parent: form.p
 // What the model makes of a form that holds `values`, of which `sent` are told to it: the values it sets, and the warning it gave, if any.
 async function answerOf(model, id, values, fields, sent, changed, beside) {
   const told = sent.filter((key) => Object.hasOwn(fields, key) && !fields[key].readonly && !isMany(fields[key])).map((key) => [key, toServer(values[key], fields[key])])
+  const body = { ...(id ? { id } : {}), values: { ...Object.fromEntries(told), ...beside.values }, ...changed, ...(beside.context ? { context: beside.context } : {}) }
   try {
-    const got = await api.model(model, 'onchange', { ...(id ? { id } : {}), values: { ...Object.fromEntries(told), ...beside.values }, ...changed, ...(beside.context ? { context: beside.context } : {}) })
+    const got = await untilAnswered(() => askInTime(model, 'onchange', body), () => false)
     return { values: Object.fromEntries(Object.entries(got.value || {}).filter(([key]) => Object.hasOwn(fields, key) && !isMany(fields[key]))), warning: got.warning || null }
-  } catch {
-    return { values: {}, warning: null } // a model that cannot react yet (a value still missing) says so when saving
+  } catch (problem) {
+    return { values: {}, warning: null, ...(problem.unanswered ? { unanswered: problem } : {}) } // a model that cannot react yet (a value still missing) says so when saving
   }
 }
+
+// Of what the model answered, what the record will hold once it is saved: the fields that are saved (`names`) and those the model
+// works out by itself. A currency that is only read for its sign stays as it is, for nobody would tell the server of another.
+export const keptAnswers = (answers, names, fields) => Object.fromEntries(Object.entries(answers).filter(([name]) => names.includes(name) || fields[name].readonly))
 
 // The values a new record starts with: the model's own, then what it makes of them and of those `given` ({ default_kind: 'company' }: the
 // action's and this page's own, never a stranger's),
 // a context whose other keys the server alone reads; a field without one is empty. `own` are the first alone, `warning` is
-// what the model warned of. `beside`: for a line, the values that place it in its record.
-export async function startingValues(model, fields, names, given, beside = {}) {
+// what the model warned of. `beside`: for a line, the values that place it in its record. `saved`: those of `names` that are saved.
+export async function startingValues(model, fields, names, given, { beside = {}, saved = names } = {}) {
   const own = (await api.model(model, 'default_get', { context: given })).values || {}
   const values = {}
   for (const name of names) {
@@ -124,13 +119,17 @@ export async function startingValues(model, fields, names, given, beside = {}) {
   const asked = Object.fromEntries(chosen.filter(([name]) => Object.hasOwn(fields, name)))
   const start = { ...values, ...asked }
   const made = await answerOf(model, 0, start, fields, names.filter((name) => start[name] !== null), {}, { values: beside, context: given })
-  return { own: values, values: { ...start, ...Object.fromEntries(Object.entries(made.values).filter(([name]) => names.includes(name))), ...asked }, warning: made.warning }
+  if (made.unanswered) {
+    throw made.unanswered
+  }
+  return { own: values, values: { ...start, ...Object.fromEntries(Object.entries(keptAnswers(made.values, saved, fields)).filter(([name]) => names.includes(name))), ...asked }, warning: made.warning }
 }
 
 // The model's own reactions to a change of the field `name` (its onchange methods): the values it sets
 // and the warning it gave, if any. `id` is 0 for a record not saved yet. What was typed (or set by a later reaction) while the
 // answer was on its way stays: `values` is looked at again when it comes. `beside`: for a line, the { values } that place it in its
-// record and the { context } its list gives. A name that is no field (a saved line's "id") is passed over.
+// record and the { context } its list gives. A name that is no field (a saved line's "id") is passed over. `unanswered`: the problem, where no
+// answer came however often it was asked, so that what the model would have set is not known.
 export async function reactions(model, id, values, fields, names, name, beside = {}) {
   if (!fields[name] || isMany(fields[name])) {
     return { values: {}, warning: null }
@@ -138,5 +137,5 @@ export async function reactions(model, id, values, fields, names, name, beside =
   const before = { ...values }
   const got = await answerOf(model, id, values, fields, names, { field: name }, beside)
   const set = Object.entries(got.values).filter(([key]) => names.includes(key) && sameValue(values[key], before[key], fields[key]))
-  return { values: Object.fromEntries(set), warning: got.warning }
+  return { ...got, values: Object.fromEntries(set) }
 }

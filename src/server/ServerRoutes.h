@@ -19,11 +19,11 @@ namespace Strata::Server
 	struct FKnownPath
 	{
 		std::string_view First;
-		TFixedList<std::string_view, 7> Rest;
+		TFixedList<std::string_view, 10> Rest;
 	};
 	TListView<const FKnownPath> KnownPaths();
 	bool IsKnownPath(std::string_view First);
 
 	// Answers a path under /api (Handle() turned the others away).
-	FReply Route(const Core::Auth::FWho& Who, const std::string& Method, const std::string& Path, const std::string& Body);
+	FReply Route(const Core::Auth::FWho& Who, const std::string& Method, const std::string& Path, const std::string& Body, int64_t Asker);
 } // namespace Strata::Server

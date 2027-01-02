@@ -53,12 +53,13 @@ namespace
 
 // ---- the trees ----
 
-FPackageTrees::FPackageTrees(const FRecordset& Packages)
+FPackageTrees::FPackageTrees(const FRecordset& Packages, ENesting Nesting)
 {
 	for (const FRecordset&& Package : Packages.Sudo())
 	{
 		FPackageNode& Node = Nodes[Package.Id()];
-		Node.Parent = IdIn(Package, "parent_package_id");
+		const st_id Coming = Nesting == ENesting::Planned ? IdIn(Package, "package_dest_id") : 0;
+		Node.Parent = Coming != 0 ? Coming : IdIn(Package, "parent_package_id");
 		Node.Place = IdIn(Package, "location_id");
 		Node.Company = IdIn(Package, "company_id");
 		Node.bReusable = ValueIn(Package.Related("package_type_id"), "package_use").AsStr() == "reusable";
@@ -92,24 +93,53 @@ std::vector<st_id> FPackageTrees::Upwards(st_id Package) const
 	return Way;
 }
 
+std::vector<st_id> FPackageTrees::Under(const std::vector<st_id>& Packages) const
+{
+	std::vector<st_id> Below;
+	std::set<st_id> Within(Packages.begin(), Packages.end());
+	for (const st_id Package : Downwards)
+	{
+		if (Within.contains(Package) || Within.contains(Nodes.at(Package).Parent))
+		{
+			Within.insert(Package);
+			Below.push_back(Package);
+		}
+	}
+	return Below;
+}
+
 size_t FPackageTrees::DepthOf(st_id Package) const
 {
 	return Upwards(Package).size();
 }
 
+namespace
+{
+	// The trees these stand in now.
+	FRecordset TreesStanding(const FRecordset& Packages)
+	{
+		const FRecordset All = Packages.Sudo().Env()["stock.package"];
+		// access: read as the system: a tree is kept and followed whole, and the user was asked for the packages they named
+		const FRecordset Tops = Base::Search(All, FDomain{{.Field = "id", .OperatorCode = ST_PARENT_OF, .Value = FValue::Ids(Packages)}, {.Field = "parent_package_id", .OperatorCode = ST_EQ, .Value = FValue()}});
+		return Base::Search(All, FDomain{{.Field = "id", .OperatorCode = ST_CHILD_OF, .Value = FValue::Ids(Tops)}});
+	}
+} // namespace
+
 namespace StockEngine
 {
 	FRecordset TreesOf(const FRecordset& Packages)
 	{
-		const FEnv System = Packages.Sudo().Env();
-		if (Packages.IsEmpty())
+		FRecordset All = Packages.Sudo().Env()["stock.package"];
+		FRecordset Found = Packages.Sudo();
+		while (!Found.IsEmpty())
 		{
-			return System["stock.package"];
+			const FRecordset Standing = TreesStanding(Found);
+			All = All | Standing;
+			// access: as above
+			const FRecordset Coming = Base::Search(All.Browse({}), FDomain{{.Field = "package_dest_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Standing)}});
+			Found = (Standing.Mapped("package_dest_id") | Coming) - All;
 		}
-		const FRecordset All = System["stock.package"];
-		// access: read as the system: a tree is kept and followed whole, and the user was asked for the packages they named
-		const FRecordset Tops = Base::Search(All, FDomain{{.Field = "id", .OperatorCode = ST_PARENT_OF, .Value = FValue::Ids(Packages)}, {.Field = "parent_package_id", .OperatorCode = ST_EQ, .Value = FValue()}});
-		return Base::Search(All, FDomain{{.Field = "id", .OperatorCode = ST_CHILD_OF, .Value = FValue::Ids(Tops)}});
+		return All;
 	}
 
 	FRecordset LockPackageTrees(const FRecordset& Packages)
@@ -248,7 +278,7 @@ namespace StockEngine
 		{
 			return;
 		}
-		const FPackageTrees Trees(All);
+		const FPackageTrees Trees(All, bPlanned ? ENesting::Planned : ENesting::Now);
 		const std::map<st_id, double> Weights = WeightsOf(All, Trees, GoodsIn(All.Env(), All, bPlanned));
 		for (const FRecordset&& Package : Packages)
 		{
@@ -361,7 +391,7 @@ namespace
 
 	public:
 		FPackagesFollow(const FEnv& Asked, const FRecordset& Kept, FPlacesOf GoodsNow, std::map<st_id, st_id> Senders, std::set<st_id> MovedWhole)
-			: UserEnv(Asked), All(Kept.Sudo()), Trees(All), Goods(std::move(GoodsNow)), By(std::move(Senders)), Whole(std::move(MovedWhole))
+			: UserEnv(Asked), All(Kept.Sudo()), Trees(All, ENesting::Now), Goods(std::move(GoodsNow)), By(std::move(Senders)), Whole(std::move(MovedWhole))
 		{
 		}
 		FPackagesFollow(const FPackagesFollow&) = delete;
@@ -504,10 +534,93 @@ namespace
 		}
 		return Named;
 	}
+
+	// The packages that were to go into another one stand in it now that these lines are done, as far as nothing of them stayed
+	// behind. Those of lines still open go on being meant for it.
+	void NestWhatWent(const FRecordset& DoneLines, const FRecordset& All, const FPlacesOf& Goods)
+	{
+		const FRecordset Planned = All.Filtered([](const FRecordset& Package)
+		{ return IdIn(Package, "package_dest_id") != 0; });
+		if (Planned.IsEmpty())
+		{
+			return;
+		}
+		const FPackageTrees Trees(All, ENesting::Planned);
+		std::set<st_id> Went;
+		for (const st_id Into : DoneLines.Sudo().Mapped("result_package_id").Ids())
+		{
+			const std::vector<st_id> Way = Trees.Upwards(Into);
+			Went.insert(Way.begin(), Way.end());
+		}
+		const std::set<st_id> Opened = SpreadOut(Goods, FPackageTrees(All, ENesting::Now));
+		// access: whoever moved the goods was asked for the packages when they were packed (NestWhenDone)
+		const FWritingPlaces Writing;
+		for (const FRecordset&& Package : Planned)
+		{
+			if (Went.contains(Package.Id()) && !Opened.contains(Package.Id()))
+			{
+				Base::Write(Package, Package.Env().Vals({{"parent_package_id", Package.Get("package_dest_id")}, {"package_dest_id", FValue()}}));
+			}
+		}
+	}
+	void RequireNotTooDeep(const FPackageTrees& Trees)
+	{
+		for (const st_id Package : Trees.Downwards)
+		{
+			if (Trees.DepthOf(Package) > Stock::DeepestNesting)
+			{
+				throw FError(FLocText::Format(LOCTEXT("PackagesTooDeep", "Packages stand in each other {0} deep at most."), Stock::DeepestNesting));
+			}
+		}
+	}
+	// Whether any package at all is to be put into another one: it spares a step without such packages reading trees.
+	bool IsAnyNestingPlanned(const FEnv& Env)
+	{
+		// access: only whether there is one
+		return !Base::Search(Env.Sudo()["stock.package"], FDomain{{.Field = "package_dest_id", .OperatorCode = ST_NE, .Value = FValue()}}.Limit(1)).IsEmpty();
+	}
 } // namespace
 
 namespace StockEngine
 {
+	void NestWhenDone(const FRecordset& Inner, const FRecordset& Outer)
+	{
+		LockPackageTrees(Inner | Outer);
+		// access: the caller asked the user for the lines and the packages
+		Base::Write(Inner.Sudo(), Inner.Sudo().Env().Vals({{"package_dest_id", FValue::Ref(Outer.Id())}}));
+		RequireNotTooDeep(FPackageTrees(TreesOf(Outer), ENesting::Planned));
+		RequireOneCompany(Inner, {"package_dest_id"});
+		RequireLightEnough(Outer, true);
+	}
+
+	void KeepPlannedNesting(const FRecordset& Lines)
+	{
+		if (IsAnyNestingPlanned(Lines.Env()))
+		{
+			LockPackageTrees(Lines.Sudo().Mapped("result_package_id"));
+		}
+	}
+
+	void ForgetPlannedNesting(const FRecordset& Packages)
+	{
+		if (Packages.IsEmpty() || !IsAnyNestingPlanned(Packages.Env()))
+		{
+			return;
+		}
+		const FRecordset All = LockPackageTrees(Packages);
+		const FPackageTrees Trees(All, ENesting::Planned);
+		std::set<st_id> Coming;
+		// access: whether anybody's open line still goes into one of them
+		for (const st_id Into : Base::Search(All.Env()["stock.move.line"], FDomain{{.Field = "result_package_id", .OperatorCode = ST_IN, .Value = FValue::Ids(All)}, {.Field = "state", .OperatorCode = ST_NE, .Value = "done"}, {.Field = "state", .OperatorCode = ST_NE, .Value = "cancel"}}).Mapped("result_package_id").Ids())
+		{
+			const std::vector<st_id> Way = Trees.Upwards(Into);
+			Coming.insert(Way.begin(), Way.end());
+		}
+		const FRecordset Left = All.Filtered([&](const FRecordset& Package)
+		{ return IdIn(Package, "package_dest_id") != 0 && !Coming.contains(Package.Id()); });
+		Base::Write(Left, Left.Env().Vals({{"package_dest_id", FValue()}}));
+	}
+
 	void FollowPackages(const FRecordset& DoneLines)
 	{
 		const FRecordset Packages = PackagesOf(DoneLines);
@@ -529,8 +642,9 @@ namespace StockEngine
 				}
 			}
 		}
-		const FPackageTrees Trees(All);
 		FPlacesOf Goods = PlacesOfGoods(All, DoneLines);
+		NestWhatWent(DoneLines, All, Goods);
+		const FPackageTrees Trees(All, ENesting::Now);
 		std::set<st_id> Whole = MovedWhole(DoneLines, Trees, MayOpenNamed(DoneLines.Env()) ? SpreadOut(Goods, Trees) : std::set<st_id>{});
 		FPackagesFollow(DoneLines.Env(), All, std::move(Goods), std::move(Senders), std::move(Whole)).Write();
 		RequireLightEnough(DoneLines.Env()["stock.package"].Browse(Filled), false);
@@ -546,7 +660,7 @@ namespace StockEngine
 
 namespace
 {
-	constexpr auto TypeLinks = std::to_array<std::pair<std::string_view, std::string_view>>({{"company_id", "res.company"}});
+	constexpr auto TypeLinks = std::to_array<std::pair<std::string_view, std::string_view>>({{"company_id", "res.company"}, {"route_ids", "stock.route"}});
 	constexpr auto PackageLinks = std::to_array<std::pair<std::string_view, std::string_view>>({{"package_type_id", "stock.package.type"}, {"parent_package_id", "stock.package"}, {"child_package_ids", "stock.package"}, {"company_id", "res.company"}});
 
 	// A person says neither where a package is nor, once it is made, whose: both follow from what it holds. The system may
@@ -573,14 +687,7 @@ namespace
 	void SettleNesting(const FRecordset& Packages, const FRecordset& Kept)
 	{
 		const FRecordset All = Kept | TreesOf(Packages);
-		const FPackageTrees Trees(All);
-		for (const st_id Package : Trees.Downwards)
-		{
-			if (Trees.DepthOf(Package) > Stock::DeepestNesting)
-			{
-				throw FError(FLocText::Format(LOCTEXT("PackagesTooDeep", "Packages stand in each other {0} deep at most."), Stock::DeepestNesting));
-			}
-		}
+		RequireNotTooDeep(FPackageTrees(All, ENesting::Now));
 		FollowNesting(Packages.Env(), All);
 		RequireOneCompany(Packages, {"parent_package_id", "package_type_id"});
 		RequireLightEnough(Packages, true);
@@ -672,7 +779,7 @@ bool FStockPackage::CheckOnUnlink_Implementation(FSuper Super)
 void FStockPackage::ComputeContained_Implementation()
 {
 	const FRecordset Below = Base::Search(Env()["stock.package"], FDomain{{.Field = "id", .OperatorCode = ST_CHILD_OF, .Value = FValue::Ids(*this)}});
-	const FPackageTrees Trees(Below);
+	const FPackageTrees Trees(Below, ENesting::Now);
 	std::map<st_id, std::vector<st_id>> Quants;
 	const FRecordset Stock = Env()["stock.quant"];
 	for (const FRecordset&& Quant : Base::Search(Stock, AmongFound(Stock, FDomain{{.Field = "package_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Below)}})))
@@ -690,8 +797,9 @@ void FStockPackage::ComputeContained_Implementation()
 
 void FStockPackage::ComputeContents_Implementation()
 {
-	const FRecordset Below = Base::Search(Env()["stock.package"], FDomain{{.Field = "id", .OperatorCode = ST_CHILD_OF, .Value = FValue::Ids(*this)}});
-	const FPackageTrees Trees(Below);
+	// access: the trees are read as the system; only what the user sees of them is counted
+	const FRecordset Below = Env()["stock.package"].Browse(FPackageTrees(TreesOf(*this), ENesting::Planned).Under(Ids())).Seen();
+	const FPackageTrees Trees(Below, ENesting::Planned);
 	const FGoodsOf Goods = GoodsIn(Env(), Below, true);
 	const std::map<st_id, double> Weights = WeightsOf(Below, Trees, Goods);
 	std::map<st_id, std::map<st_id, double>> Together; // of each package, with those inside it

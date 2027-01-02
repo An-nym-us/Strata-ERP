@@ -33,6 +33,7 @@ namespace Strata::Core
 		st_name Name = 0;
 		uint32_t Type = ST_F_KEEP;
 		std::vector<std::pair<st_name, FVal>> Attributes{};
+		std::string WhyOut{}; // of one declared in records: why its app leaves it out for now; "": it does not
 	};
 
 	struct FMethodImpl
@@ -45,6 +46,10 @@ namespace Strata::Core
 
 	// Search operators as Odoo writes them, each name once; the spellings after the first of an operator are also read.
 	inline constexpr auto OpNames = std::to_array<std::pair<const char*, st_op>>({{"=", ST_EQ}, {"!=", ST_NE}, {"<", ST_LT}, {"<=", ST_LE}, {">", ST_GT}, {">=", ST_GE}, {"like", ST_LIKE}, {"ilike", ST_ILIKE}, {"in", ST_IN}, {"not in", ST_NOT_IN}, {"not like", ST_NOT_LIKE}, {"not ilike", ST_NOT_ILIKE}, {"=like", ST_EQ_LIKE}, {"=ilike", ST_EQ_ILIKE}, {"child_of", ST_CHILD_OF}, {"parent_of", ST_PARENT_OF}, {"any", ST_ANY}, {"not any", ST_NOT_ANY}, {"<>", ST_NE}, {"==", ST_EQ}});
+	// The operator with this name or spelling; none when there is none.
+	std::optional<st_op> OperatorNamed(std::string_view Text) noexcept;
+	// What the refusal of any other name says to do.
+	inline constexpr const char* OperatorsToUse = "use =, !=, <, <=, >, >=, like, not like, ilike, not ilike, =like, =ilike, in, not in, child_of, parent_of, any or not any";
 
 	// Where each condition of a domain ends: for the one that starts at an index, the index after its last term. An "and" and
 	// an "or" apply to the next two conditions, "not", "any" and "not any" to the next one. Past `Count`: it is incomplete.
@@ -126,6 +131,7 @@ namespace Strata::Core
 		FAppDef* App = nullptr;
 		st_name Name = 0;
 		bool bExtends = false;
+		bool bFromRecords = false; // read from records of the database, not from the app's code
 		std::vector<st_name> Inherit{};
 		std::vector<std::pair<st_name, st_name>> Delegates{}; // parent model -> link field
 		std::vector<std::pair<st_name, FVal>> Attributes{};
@@ -134,6 +140,7 @@ namespace Strata::Core
 		std::vector<FConstraintDef> Constraints{};
 		std::vector<FRecordRuleDef> RecordRules{};
 		std::vector<FRuleSwitchDef> RuleSwitches{};
+		std::string WhyOut{}; // as a field's, of the whole model
 
 		[[nodiscard]] const FVal* Attr(st_name Key) const noexcept;
 		FFieldDef& Field(st_name Wanted);
@@ -194,9 +201,11 @@ namespace Strata::Core
 		std::set<uint32_t> UnknownCalls{}; // the numbers of the methods it calls that no app had declared yet when it was mounted
 		std::string Interface{};           // a fingerprint of this app's headers, given by its build; "" if not known
 		std::deque<FModelDef> Models{};
-		FModelDef Discarded{}; // what an app that is refused goes on giving; read by nobody
 		std::vector<FServiceDef> Services{};
 		std::vector<FHookDef> Hooks{};
+		// What it declares out of the records of the database, each time its classes are made: with the classes that have nothing
+		// declared in them, it gives models and fields as it gives its own.
+		std::vector<st_declare_fn> FromRecords{};
 		std::vector<FRouteDef> Routes{};
 		std::vector<FSubDef> Subs{};
 		// What it ships besides code; the bytes live in the app's library.
@@ -205,7 +214,7 @@ namespace Strata::Core
 			std::string Name; // "data/sequences.xml"; for texts, the language
 			std::string_view Bytes;
 		};
-		std::vector<FFile> Data{}, Texts{}, Pictures{};
+		std::vector<FFile> Data{}, Texts{}, Pictures{}; // Pictures: what lies in static/, for menus and for file="..." in a data file
 		struct FMigration
 		{
 			std::string Version;

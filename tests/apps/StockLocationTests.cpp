@@ -33,22 +33,46 @@ namespace
 			const st_id Middle = FLocationWorld::MakeLocation(World.AsAdmin, "Aisle", Top);
 			const st_id Leaf = FLocationWorld::MakeLocation(World.AsAdmin, "Shelf", Middle);
 			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Top), "Warehouse Area");
-			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Middle), "Warehouse Area / Aisle");
-			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Leaf), "Warehouse Area / Aisle / Shelf");
+			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Middle), "Warehouse Area/Aisle");
+			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Leaf), "Warehouse Area/Aisle/Shelf");
 
 			// Renaming the top changes every name below it; writing the same name again leaves them as they are.
 			CHECK_EQ(On(World.AsAdmin, "stock.location", "write", FJsonDoc{{"ids", {Top}}, {"values", {{"name", "Depot"}}}}).Status, 200);
-			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Middle), "Depot / Aisle");
-			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Leaf), "Depot / Aisle / Shelf");
+			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Middle), "Depot/Aisle");
+			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Leaf), "Depot/Aisle/Shelf");
 			CHECK_EQ(On(World.AsAdmin, "stock.location", "write", FJsonDoc{{"ids", {Top}}, {"values", {{"name", "Depot"}}}}).Status, 200);
-			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Leaf), "Depot / Aisle / Shelf");
+			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Leaf), "Depot/Aisle/Shelf");
 
 			// Moving the middle location under another parent changes the leaf below it too.
 			const st_id Other = FLocationWorld::MakeLocation(World.AsAdmin, "Overflow");
 			CHECK_EQ(On(World.AsAdmin, "stock.location", "write", FJsonDoc{{"ids", {Middle}}, {"values", {{"location_id", Other}}}}).Status, 200);
-			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Middle), "Overflow / Aisle");
-			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Leaf), "Overflow / Aisle / Shelf");
-			CHECK_EQ(On(World.AsAdmin, "stock.location", "read", FJsonDoc{{"ids", {Leaf}}, {"fields", {"complete_name"}}}).Body.at("records").at(0).at("complete_name").get<std::string>(), "Overflow / Aisle / Shelf");
+			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Middle), "Overflow/Aisle");
+			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Leaf), "Overflow/Aisle/Shelf");
+			CHECK_EQ(On(World.AsAdmin, "stock.location", "read", FJsonDoc{{"ids", {Leaf}}, {"fields", {"complete_name"}}}).Body.at("records").at(0).at("complete_name").get<std::string>(), "Overflow/Aisle/Shelf");
+		});
+	}
+
+	void ViewNameTests()
+	{
+		Run("stock: a location is called by its way from the nearest view above it, and an upgrade gives old names their new form", []
+		{
+			const FLocationWorld World;
+			const st_id Top = FLocationWorld::MakeLocation(World.AsAdmin, "Site");
+			const st_id House = FLocationWorld::MakeLocation(World.AsAdmin, "House", Top);
+			const st_id Room = FLocationWorld::MakeLocation(World.AsAdmin, "Room", House);
+			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Room), "Site/House/Room");
+			CHECK_EQ(On(World.AsAdmin, "stock.location", "write", FJsonDoc{{"ids", {House}}, {"values", {{"usage", "view"}}}}).Status, 200);
+			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, House), "House");
+			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Room), "House/Room");
+			PutRaw("stock_location", Room, "complete_name", FValue("Site / House / Room"));
+			PutRaw("stock_location", Room, "active", FValue(false)); // an archived one is named too
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Places = Env["stock.location"];
+				CHECK_EQ(std::string(Places.Browse({Room}).Get("complete_name").AsStr()), "Site / House / Room");
+				Places.CallDynamic("_name_anew");
+				CHECK_EQ(std::string(Places.Browse({Room}).Get("complete_name").AsStr()), "House/Room");
+			});
 		});
 	}
 
@@ -102,7 +126,7 @@ namespace
 			CHECK_EQ(Upward.Status, 422);
 			CHECK(Has(Upward.Body.dump(), "cannot be put below itself"));
 			CHECK(On(World.AsAdmin, "stock.location", "read", FJsonDoc{{"ids", {Top}}, {"fields", {"location_id"}}}).Body.at("records").at(0).at("location_id").is_null());
-			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Leaf), "Loop top / Loop middle / Loop leaf");
+			CHECK_EQ(FLocationWorld::CompleteName(World.AsAdmin, Leaf), "Loop top/Loop middle/Loop leaf");
 		});
 	}
 
@@ -140,8 +164,8 @@ namespace
 				CHECK_EQ(Base::Search(Places, FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(World.Company)}}).Num(), 4U);
 				CHECK_EQ(Base::Search(Places, FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(World.South)}}).Num(), 4U);
 				CHECK_EQ(Base::Search(Places, FDomain()).Num(), 16U);
-				CHECK_EQ(std::string(Env.Ref("stock.stock_location_customers").Get("complete_name").AsStr()), "Partners / Customers");
-				CHECK_EQ(std::string(Env.Ref("stock.location_production").Get("complete_name").AsStr()), "Virtual Locations / Production");
+				CHECK_EQ(std::string(Env.Ref("stock.stock_location_customers").Get("complete_name").AsStr()), "Partners/Customers");
+				CHECK_EQ(std::string(Env.Ref("stock.location_production").Get("complete_name").AsStr()), "Virtual Locations/Production");
 				CHECK_ERROR("The inventory frequency cannot be negative.", Env.Atomic([&]
 				{ Base::Create(Env["stock.location"], Env.Vals({{"name", "Negative count"}, {"cyclic_inventory_frequency", -1}})); }));
 				const st_id Never = Base::Create(Env["stock.location"], Env.Vals({{"name", "Never counted"}, {"cyclic_inventory_frequency", 0}})).Id();
@@ -376,7 +400,6 @@ namespace
 			CHECK(HasMenu(AskAs(Admin, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Operation Types"}));
 			CHECK(!HasMenu(AskAs(Admin, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Locations"}));
 			CHECK(!HasMenu(AskAs(Admin, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Routes"}));
-			CHECK(!HasMenu(AskAs(Admin, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Rules"}));
 			CHECK(!HasMenu(AskAs(Clerk, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Warehouses"}));
 			const FRemote Shown = On(Admin, "res.config.settings", "default_get");
 			CHECK(Shown.Status == 200 && Shown.Body["values"]["group_stock_multi_locations"] == false);
@@ -398,7 +421,6 @@ namespace
 			CHECK(On(Admin, "res.config.settings", "default_get").Body.at("values").at("group_stock_multi_locations") == true);
 			CHECK(HasMenu(AskAs(Admin, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Locations"}));
 			CHECK(HasMenu(AskAs(Admin, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Routes"}));
-			CHECK(HasMenu(AskAs(Admin, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Rules"}));
 			CHECK(HasMenu(AskAs(Admin, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Warehouses"}));
 			CHECK(HasMenu(AskAs(Admin, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Operation Types"}));
 			CHECK(Has(FLocationWorld::Screen(Admin, "stock.location", "list"), "name=\"complete_name\""));
@@ -416,7 +438,6 @@ namespace
 			CHECK_EQ(Save(Admin, false).Status, 200);
 			CHECK(!HasMenu(AskAs(Admin, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Locations"}));
 			CHECK(!HasMenu(AskAs(Admin, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Routes"}));
-			CHECK(!HasMenu(AskAs(Admin, "GET", "/api/menus").Body, {"Inventory", "Configuration", "Warehouse Management", "Rules"}));
 			CHECK(!Has(FLocationWorld::Screen(Admin, "stock.location", "list"), "<field"));
 			CHECK(!Has(FLocationWorld::Screen(Admin, "stock.route", "form"), "<field"));
 			CHECK(!Has(FLocationWorld::Screen(Admin, "stock.rule", "form"), "<field"));
@@ -488,6 +509,7 @@ namespace
 	void AppsStockLocationTestsEach()
 	{
 		LocationNameTests();
+		ViewNameTests();
 		LocationTreeTests();
 		LocationLoopTests();
 		FixedLocationTests();

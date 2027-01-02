@@ -6,6 +6,7 @@
 #include "Strata/Sdk.h"
 #include "Strata/Base.h"
 #include "Strata/Server.h"
+#include "basics/Asker.h"
 #include "basics/Crypto.h"
 #include "basics/KeptToTheEnd.h"
 #include "basics/OutsideJson.h"
@@ -15,8 +16,11 @@
 #include "live/ChangeLog.h"
 #include "live/Presence.h"
 #include "login/Auth.h"
+#include "models/ModelClass.h"
+#include "models/Registry.h"
 #include "records/Connections.h"
 #include "records/Database.h"
+#include "server/HttpEdge.h"
 #include "server/LongAnswer.h"
 #include "server/ServerActions.h"
 #include "server/ServerInput.h"
@@ -30,6 +34,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -44,10 +49,10 @@ namespace Strata::Server
 	namespace
 	{
 
-		constexpr const char* Purpose = "live"; // what the notes are sealed for
-		constexpr size_t MostRecords = 500;     // of one model an answer remembers by number; made from more, any change counts
-		constexpr size_t MostQuestions = 60;    // of one screen
-		constexpr int64_t TotalsEvery = 10'000; // milliseconds between two countings of the same total
+		constexpr const char* Purpose = "live, 2"; // what the notes are sealed for, and which kind of note it is
+		constexpr size_t MostRecords = 500;        // of one model an answer remembers by number; made from more, any change counts
+		constexpr size_t MostQuestions = 60;       // of one screen
+		constexpr int64_t TotalsEvery = 10'000;    // milliseconds between two countings of the same total
 
 		struct FQuestion
 		{
@@ -62,18 +67,26 @@ namespace Strata::Server
 			{
 				return Action == "count" || Action == "read_group" || Action == "linked_counts";
 			}
+			// What tells it from every other question, in whatever order its body names things.
+			[[nodiscard]] std::string Mark() const
+			{
+				return Core::Crypto::Sha256Hex(nlohmann::json::array({Model, Action, nlohmann::json(In)}).dump());
+			}
 		};
 
 		// What an answer was made from.
 		struct FBasis
 		{
 			st_id Person = 0;
-			std::string Place{}; // in the log of changes, before anything was read
-			uint64_t Access = 0; // of everybody's rights (FSharedAccess::Generation)
-			std::string Hash{};  // of the answer
-			int64_t When = 0;    // milliseconds of the calendar's clock: a note outlives its server, and any server reads it
+			std::string Place{};  // in the log of changes, before anything was read
+			std::string Rights{}; // which state of everybody's rights it was asked under (RightsNow)
+			std::string Hash{};   // of the answer
+			int64_t When = 0;     // milliseconds of the calendar's clock: a note outlives its server, and any server reads it
 			// The records it read, by model, linked ones and those behind worked out values too. Nothing: too many to name.
 			std::map<std::string, std::optional<std::vector<st_id>>> Records{};
+			// Of which question it is the note (FQuestion::Mark). Handed in with another one, whose answer is always different, it
+			// would tell of every change to the model, also of records the person may not see (494).
+			std::string Question{};
 
 			[[nodiscard]] std::string Seal(const std::string& Key) const
 			{
@@ -82,16 +95,21 @@ namespace Strata::Server
 				{
 					Models[std::string_view(Model)] = Ids ? FJson(*Ids) : FJson();
 				}
-				return SealWith(Key, Purpose, FJson::array({Person, Place, Access, Hash, When, std::move(Models)}).dump());
+				return SealWith(Key, Purpose, FJson::array({Person, Place, Rights, Hash, When, std::move(Models), Question}).dump());
 			}
-			// Throws when it is none of this database's, or another person's.
-			static FBasis Open(const std::string& Key, const std::string& Sealed, st_id Person)
+			// Throws when it is none of this database's, another person's or another question's.
+			static FBasis Open(const std::string& Key, const std::string& Sealed, st_id Person, const FQuestion& Asked)
 			{
 				const FJson Kept = Core::ReadOutsideJson(OpenWith(Key, Purpose, Sealed), true); // not a body: sealed by a server of this database; OpenWith throws for whatever none of them sealed
-				FBasis Out{.Person = Kept.at(0).get<st_id>(), .Place = Kept.at(1).get<std::string>(), .Access = Kept.at(2).get<uint64_t>(), .Hash = Kept.at(3).get<std::string>(), .When = Kept.at(4).get<int64_t>(), .Records = {}};
+				FBasis Out{.Person = Kept.at(0).get<st_id>(), .Place = Kept.at(1).get<std::string>(), .Rights = Kept.at(2).get<std::string>(), .Hash = Kept.at(3).get<std::string>(), .When = Kept.at(4).get<int64_t>(), .Records = {}};
 				if (Out.Person != Person)
 				{
 					throw FError("this is a note of somebody else's screen");
+				}
+				Out.Question = Kept.at(6).get<std::string>();
+				if (Out.Question != Asked.Mark())
+				{
+					throw FError("this is the note of another question");
 				}
 				for (const auto& [Model, Ids] : Kept.at(5).items())
 				{
@@ -145,6 +163,14 @@ namespace Strata::Server
 			return Asking.OwningDatabase->KeyOfLiveNotes(Asking.Store());
 		}
 
+		// Tells one state of everybody's rights from another: what was changed through this server, and what the database had noted
+		// of changes through any other when the request began (603).
+		std::string RightsNow(Core::FEnv* InEnv)
+		{
+			Core::FEnv& Env = RequirePointed(InEnv);
+			return std::to_string(Env.OwningDatabase->Access.Generation()) + " " + Env.Transaction.NotedChanges();
+		}
+
 		struct FAnswer
 		{
 			FJson Out{};
@@ -153,32 +179,60 @@ namespace Strata::Server
 			bool bLive = true; // false: the settings have live screens off, or it was no question: it changed something
 		};
 
+		// What decides who may see what: a database that is only read from may have answered by what it was before. All of it, as a
+		// change that is kept already may be told of only later.
+		void AddRights(const FRequest& ClientRequest, FBasis& Basis)
+		{
+			for (const auto& Model : ClientRequest.Env()->ModelRegistry->AllModels())
+			{
+				if (Model->bAccessTable || Model->NameText == "ir.setting")
+				{
+					Basis.Records[Model->NameText] = std::nullopt;
+				}
+			}
+		}
+
 		// Answers a question as any request, in a transaction of its own, and notes what from. `bAgain`: nobody asked just now, so
-		// a method that changes something is taken back.
+		// a method that changes something is taken back, and the main database is asked, which has whatever was the reason to ask.
+		// review: an answer from a database that is only read from may lack what was saved a moment ago: its basis is from before
+		// that, so that the screen asks once more, and has it
 		FAnswer Ask(const Core::Auth::FWho& Who, const FQuestion& Question, bool bAgain = true)
 		{
 			Live::Changes().Listen(); // from the first question on: before that, nothing is kept
 			FAnswer Answer;
 			Answer.Basis.Person = Who.Uid;
-			Answer.Basis.Place = Live::Changes().Place();
-			FRequest ClientRequest(Who);
-			Answer.Key = KeyOfNotes(ClientRequest.Env());
-			Answer.Basis.Access = ClientRequest.Env()->OwningDatabase->Access.Generation();
-			ClientRequest.Env()->bOnlyLooks = bAgain;
-			FModelClass* Model = FindModel(ClientRequest, Question.Model);
-			const uint64_t Before = ClientRequest.Env()->ChangeCount();
-			Answer.Out = RunActionInContext(ClientRequest, Model, Question.Action, Question.In);
-			const bool bChanged = ClientRequest.Env()->ChangeCount() != Before;
-			if (bChanged && bAgain)
+			Answer.Basis.Question = Question.Mark();
+			const std::string Place = Live::Changes().Place();
+			const std::string PlaceBefore = Live::Changes().PlaceBefore();
+			// What is asked again is the main database's: word of a change comes from there, and an answer without that change would stay on the screen.
+			WorkInRequest(Who, !bAgain && OnlyReads(Question.Action), [&](FRequest& ClientRequest)
 			{
-				RefuseRequest(400, "'" + NameForMessage(Question.Action) + "' changes something: it is not a question");
-			}
-			FLongAnswer* const Long = FLongAnswer::Current();
-			Answer.Basis.Hash = (Long != nullptr) ? Long->HashOf(Answer.Out.dump()) : Core::Crypto::Sha256Hex(Answer.Out.dump());
-			Answer.Basis.When = MillisecondsNow();
-			Answer.Basis.Records = RecordsRead(ClientRequest, Question.Model);
-			Answer.bLive = !bChanged && IsSwitchedOn(ClientRequest.Env());
-			ClientRequest.KeepChanges();
+				Answer.Basis.Place = ClientRequest.IsAtReader() ? PlaceBefore : Place;
+				Answer.Key = KeyOfNotes(ClientRequest.Env());
+				Answer.Basis.Rights = RightsNow(ClientRequest.Env());
+				ClientRequest.Env()->bOnlyLooks = bAgain;
+				FModelClass* Model = FindModel(ClientRequest, Question.Model);
+				const uint64_t Before = ClientRequest.Env()->ChangeCount();
+				{
+					const Core::FAskedFor Asked(AskerOfReading(Question.Action));
+					Answer.Out = RunActionInContext(ClientRequest, Model, Question.Action, Question.In);
+				}
+				const bool bChanged = ClientRequest.Env()->ChangeCount() != Before;
+				if (bChanged && bAgain)
+				{
+					RefuseRequest(400, "'" + NameForMessage(Question.Action) + "' changes something: it is not a question");
+				}
+				FLongAnswer* const Long = FLongAnswer::Current();
+				Answer.Basis.Hash = (Long != nullptr) ? Long->HashOf(Answer.Out.dump()) : Core::Crypto::Sha256Hex(Answer.Out.dump());
+				Answer.Basis.When = MillisecondsNow();
+				Answer.Basis.Records = RecordsRead(ClientRequest, Question.Model);
+				if (ClientRequest.IsAtReader())
+				{
+					AddRights(ClientRequest, Answer.Basis);
+				}
+				Answer.bLive = !bChanged && IsSwitchedOn(ClientRequest.Env());
+				ClientRequest.KeepChanges();
+			});
 			return Answer;
 		}
 
@@ -242,7 +296,7 @@ namespace Strata::Server
 		// to change something.
 		// What became of one question: {"basis"}, with "answer" when it has another one now; {"gone": true} when it has none any more.
 		// "mine": the person themselves changed something it was made from. Nothing is said of what others did: it may be hidden.
-		FJson LookAgain(const Core::Auth::FWho& Who, const std::string& Key, const FJson& In, uint64_t Access, std::set<std::string>& Different)
+		FJson LookAgain(const Core::Auth::FWho& Who, const std::string& Key, const FJson& In, const std::string& Rights, std::set<std::string>& Different)
 		{
 			const FQuestion Question = QuestionFrom(In);
 			FJson Out = FJson::object();
@@ -250,9 +304,9 @@ namespace Strata::Server
 			const FReply Got = AnswerOrProblem("POST /api/live", [&]
 			{
 				Core::FWorkMeasure::AnswerIs(AnsweredBefore); // a try before this one, which a clash ended, is held no more
-				FBasis Basis = FBasis::Open(Key, In.at("basis").get<std::string>(), Who.Uid);
+				FBasis Basis = FBasis::Open(Key, In.at("basis").get<std::string>(), Who.Uid, Question);
 				const std::string Place = Live::Changes().Place();
-				const bool bRights = Basis.Access != Access;
+				const bool bRights = Basis.Rights != Rights;
 				if (!bRights && !MayDiffer(Who, Question, Basis))
 				{
 					Basis.Place = Place; // untested: what was saved before is not looked at again, where it would only be found to change nothing again
@@ -274,8 +328,9 @@ namespace Strata::Server
 				CountAnswer(Out);
 				return FReply();
 			});
-			if (Got.Status == 503)
-			{ // the server is busy, which says nothing of the question: the screen keeps it and looks again later
+			if (Got.Status == 503 || Got.Body == DatabaseLost().Body)
+			{ // the server is busy, or the connection to the database broke under a question that only reads, which says nothing of
+				// the question: the screen keeps it and looks again later
 				throw FProblem(503, Core::NoTurnCame, "busy");
 			}
 			return Got.Status == 200 ? Out : FJson{{"gone", true}};
@@ -287,25 +342,45 @@ namespace Strata::Server
 			static Core::TKeptToTheEnd<Live::FPresence> const There;
 			return *There; // numbers and times
 		}
-		Live::FPace GPace;
 
-		// The others who have the record open, as far as the person may see both: [{"id", "name"}].
-		FJson OthersAt(FRequest& ClientRequest, const FJson& Open)
+		// What tells one state of the views from another, whichever server is asked: a screen somebody changed on the screen
+		// itself has a new line in its history, and any other change writes, adds or takes away a view. It says nothing of what
+		// changed, or how much there is: it is sealed with a secret of the database, so nobody finds that by trying.
+		std::string VersionOfViews(Core::FEnv* Env)
+		{
+			const Strata::FEnv System = Strata::FEnv(RequirePointed(Env).Raw()).Sudo(); // access: none; only a mark that one thing or another is new gets out
+			const FRecordset Change = Base::Search(System["ir.ui.view.change"], FDomain().OrderBy("id desc").Limit(1));
+			const FRecordset Last = Base::Search(System["ir.ui.view"], FDomain().WithArchived().OrderBy("write_date desc, id desc").Limit(1));
+			const int64_t Views = Base::SearchCount(System["ir.ui.view"], FDomain().WithArchived());
+			const auto IdOf = [](const FRecordset& One)
+			{ return One.IsEmpty() ? std::string() : std::to_string(One.Id()); };
+			const std::string Key = Core::Crypto::SealBytes(KeyOfNotes(Env), "the mark of the screens");
+			return Core::Crypto::Sealed(Key, IdOf(Change) + "," + std::to_string(Views) + "," + IdOf(Last) + "," + std::to_string(Last.Get("write_date").AsInt())).substr(0, 16);
+		}
+
+		Live::FPace& Pace()
+		{
+			static Core::TKeptToTheEnd<Live::FPace> const Kept;
+			return *Kept;
+		}
+
+		// The others who have the record open, as far as the person may see both: [{"id", "name"}]. `Rights`: RightsNow.
+		FJson OthersAt(FRequest& ClientRequest, const FJson& Open, const std::string& Rights)
 		{
 			RefuseUnknownKeys(Open, {"model", "id"}, "open");
 			FJson Out = FJson::array();
 			const Live::FOpened Record{Open.at("model").get<std::string>(), Open.at("id").get<int64_t>()};
 			const Live::FMoment Now = std::chrono::steady_clock::now();
 			const st_id Person = ClientRequest.Env()->Who.Uid;
-			// Just opened, or a while ago: only whoever may read the record is there, and is told of others.
-			if (!Presence().Renew(Record, Person, Now)) // untested (always so): asking every time whether they may read it only takes longer
+			// Just opened, or a while ago, or somebody's rights changed since: only whoever may read the record is there, and is told of others.
+			if (!Presence().Renew(Record, Person, Rights, Now)) // untested (always so): asking every time whether they may read it only takes longer
 			{
 				FModelClass* Model = FindModel(ClientRequest, Record.first);
 				if (Base::Search(ClientRequest.All(Model), FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Record.second}}.WithArchived()).IsEmpty())
 				{
 					return Out;
 				}
-				Presence().Add(Record, Person, Now);
+				Presence().Add(Record, Person, Rights, Now);
 			}
 			const std::vector<st_id> Others = Presence().Others(Record, Person, Now);
 			if (!Others.empty()) // untested (always so): nobody is found among none, without asking the database
@@ -325,6 +400,46 @@ namespace Strata::Server
 	{
 		return Action == "search" || Action == "search_read" || Action == "read" || Action == "count" || Action == "read_group" || Action == "linked_counts" || (Action.starts_with("call/") && Action.size() > 5);
 	}
+
+	std::function<bool()> AskerOfReading(const std::string& Action)
+	{
+		const bool bReads = Action == "name_search" || (CanBeLive(Action) && !Action.starts_with("call/"));
+		return bReads ? AskerOfThisThread() : nullptr;
+	}
+
+	std::string MarkOfScreens(Core::FEnv* Env)
+	{
+		if (!IsSwitchedOn(Env))
+		{
+			return {};
+		}
+		Live::Changes().Listen();
+		const std::string Place = Live::Changes().Place(); // before the views are read: what is saved meanwhile is seen next time
+		return VersionOfViews(Env) + "@" + Place;
+	}
+
+	namespace
+	{
+		// Whether any view is another one than when `Mark` was given; it becomes the mark of now. As long as this server saw
+		// nothing change it asks the database nothing.
+		bool AreScreensNew(Core::FEnv* Env, std::string& Mark)
+		{
+			const size_t At = Mark.find('@');
+			if (At != std::string::npos)
+			{
+				const std::string Place = Live::Changes().Place();
+				const auto Changed = Live::Changes().Since(Mark.substr(At + 1), "ir.ui.view");
+				if (Changed && Changed->empty()) // untested (always so): then the views are asked every time, and are the same
+				{
+					Mark = Mark.substr(0, At + 1) + Place;
+					return false;
+				}
+			}
+			const std::string Before = Mark.substr(0, At);
+			Mark = MarkOfScreens(Env);
+			return Mark.substr(0, Mark.find('@')) != Before;
+		}
+	} // namespace
 
 	std::optional<FReply> AnswerAsLive(const Core::Auth::FWho& Who, const std::vector<std::string>& Parts, const std::string& Body)
 	{
@@ -360,12 +475,12 @@ namespace Strata::Server
 		return Reply(Answer.Out);
 	}
 
-	FReply AnswerLive(const Core::Auth::FWho& Who, const std::string& Body)
+	FReply AnswerLive(const Core::Auth::FWho& Who, const std::string& Body, int64_t Looker)
 	{
 		const FJson In = ParseBody(Body);
-		RefuseUnknownKeys(In, {"open", "questions"}, "live");
+		RefuseUnknownKeys(In, {"open", "questions", "screens"}, "live");
 		FJson Out = FJson::object();
-		uint64_t Access = 0;
+		std::string Rights;
 		std::string Key;
 		{
 			FRequest ClientRequest(Who);
@@ -374,9 +489,15 @@ namespace Strata::Server
 				return Reply(FJson{{"off", true}});
 			}
 			Key = KeyOfNotes(ClientRequest.Env());
-			Access = ClientRequest.Env()->OwningDatabase->Access.Generation();
-			Out["wait"] = GPace.Next(std::chrono::steady_clock::now());
-			Out["others"] = In.contains("open") && !Who.bKey ? OthersAt(ClientRequest, In["open"]) : FJson::array();
+			Rights = RightsNow(ClientRequest.Env());
+			Out["wait"] = Pace().Next(std::chrono::steady_clock::now(), Looker);
+			Out["others"] = In.contains("open") && !Who.bKey ? OthersAt(ClientRequest, In["open"], Rights) : FJson::array();
+			if (In.contains("screens"))
+			{
+				std::string Mark = In["screens"].get<std::string>();
+				Out["screens_new"] = AreScreensNew(ClientRequest.Env(), Mark);
+				Out["screens"] = std::move(Mark);
+			}
 		}
 		const FJson Questions = In.value("questions", FJson::array());
 		if (!Questions.is_array() || Questions.size() > MostQuestions)
@@ -396,7 +517,7 @@ namespace Strata::Server
 		std::set<std::string> Different; // models of which an answer came out different
 		for (const size_t At : Order)
 		{
-			Answers.at(At) = LookAgain(Who, Key, Questions[At], Access, Different);
+			Answers.at(At) = LookAgain(Who, Key, Questions[At], Rights, Different);
 		}
 		Out["answers"] = std::move(Answers);
 		return Reply(Out);

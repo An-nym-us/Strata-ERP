@@ -45,6 +45,42 @@ namespace Strata::Core
 			return std::string(RowStampColumn);
 		}
 
+		// The sort of column PostgreSQL would keep this value in; a JSON document is held as its text.
+		EColumnSort SortOfValue(const FVal& Value) noexcept
+		{
+			switch (Value.Type)
+			{
+				case ST_BOOL:
+					return EColumnSort::Flag;
+				case ST_FLOAT:
+					return EColumnSort::Decimal;
+				case ST_DATE:
+					return EColumnSort::Day;
+				case ST_DATETIME:
+					return EColumnSort::Moment;
+				case ST_BYTES:
+					return EColumnSort::Bytes;
+				case ST_STR:
+					return EColumnSort::Text;
+				default:
+					return EColumnSort::Whole;
+			}
+		}
+
+		// A whole number in a column of another sort, as PostgreSQL casts it (IStore::ChangeColumn).
+		FVal AsOtherSort(const FVal& Value, EColumnSort Sort)
+		{
+			if (Value.IsNull())
+			{
+				return Value;
+			}
+			if (Sort == EColumnSort::Text)
+			{
+				return FVal::OfStr(std::to_string(Value.IntValue));
+			}
+			return OfFraction(Value.Num());
+		}
+
 		// What every connection shares.
 		struct FSharedMemory
 		{
@@ -64,6 +100,8 @@ namespace Strata::Core
 			std::vector<std::string> Apps{};                           // the installed apps, as SaveApps last gave them
 			std::map<std::string, std::string> AppBuilds{};            // KeepAppBuild's
 			std::map<std::string, std::string, std::less<>> Secrets{}; // KeptSecret's
+			std::vector<FFieldNote> FieldNotes{};                      // KeepFieldNotes'
+			int64_t ClassesNumber = AnyClassesNumber();
 			const std::string Fingerprint = "memory " + Crypto::Hex(Crypto::RandomBytes(16));
 		};
 
@@ -142,6 +180,24 @@ namespace Strata::Core
 			{
 				return {};
 			}
+			std::string ChangesNotedNow() noexcept override
+			{
+				return {};
+			}
+			int64_t ClassesNumber() noexcept override
+			{
+				return NumberTold;
+			}
+			int64_t ClassesNumberNow() override
+			{
+				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				return Shared->ClassesNumber;
+			}
+			int64_t NewClassesNumber() override
+			{
+				NumberToSave = AnyClassesNumber();
+				return NumberToSave;
+			}
 			bool KnowsUnicodeCapitals() noexcept override
 			{
 				return true;
@@ -183,13 +239,124 @@ namespace Strata::Core
 				PutBuild(App, Build);
 			}
 
-			void Begin() noexcept override
+			// The list of servers is a table as any other here, in the order of its ids: a row is kept until the transaction ends, taken
+			// back with it, and seen by the others once it is saved. Whoever joins waits for nobody, so the order holds only for one
+			// transaction after another, which is all that tests in memory need. Nor does anything end one that stands still.
+			void JoinServers(const std::string& Mark) override
 			{
+				Insert(ServerTable, {{"mark", FVal::OfStr(Mark)}, {"last_beat", FVal::OfInt(ClockMicros())}}, FInsertHint{});
+			}
+			bool BeatAsServer(const std::string& Mark) override
+			{
+				Update(ServerTable, ServersMarked(Mark), {{"last_beat", FVal::OfInt(ClockMicros())}});
+				return !ServersMarked(Mark).empty(); // asked after the wait for whoever was taking it out
+			}
+			bool HoldFirstPlace(const std::string& Mark) override
+			{
+				const std::vector<st_id> Mine = ServersMarked(Mark);
+				return !Mine.empty() && Search(ServerTable, {}, FStorePage{.Limit = 1}) == Mine && BeatAsServer(Mark);
+			}
+			void RemoveSilentServers(int64_t Milliseconds) override
+			{
+				const int64_t Now = ClockMicros();
+				const FStoreTerm Silent{.Column = "last_beat", .OperatorCode = ST_LT, .Value = FVal::OfInt(Now - (Milliseconds * 1000))};
+				const FStoreTerm Ahead{.Column = "last_beat", .OperatorCode = ST_GT, .Value = FVal::OfInt(Now + (Milliseconds * 1000))};
+				Remove(ServerTable, Search(ServerTable, {FStoreTerm{.Group = FStoreTerm::Any, .Parts = {Silent, Ahead}}}, FStorePage{.bTakeFree = true}));
+			}
+			void LeaveServers(const std::string& Mark) override
+			{
+				Remove(ServerTable, ServersMarked(Mark));
+			}
+
+			// A table as well. The name of a key is kept first, so that whoever counts under it at the same time adds to what this one left.
+			std::vector<FWrongKept> LoadWrongPasswords(const std::vector<FWrongKey>& Keys) override
+			{
+				std::vector<FWrongKept> Out(Keys.size());
+				const auto Lock = HoldStoreLock(); // held for all of it: a row another puts in the place of one is never missed
+				Shared->Tables.ForEachSeen(Shared->Tables.Table(WrongTable), [&](st_id /*Id*/, const FMemoryRow& Row)
+				{
+					for (size_t Index = 0; Index < Keys.size(); ++Index)
+					{
+						if (Row.at("key").StringValue == Keys.at(Index).Key)
+						{
+							Out.at(Index) = {.Wrong = Row.at("wrong").Num(), .At = Row.at("at").Num(), .UnderWay = MomentsIn(Row.at("under_way").StringValue), .Starts = Row.at("starts").Num()};
+						}
+					}
+					return true;
+				});
+				return Out;
+			}
+			void CountWrongPasswords(const std::vector<FWrongKey>& Keys) override
+			{
+				std::vector<FWrongKey> Ordered(Keys);
+				std::ranges::stable_sort(Ordered, {}, &FWrongKey::Key);
+				for (const FWrongKey& One : Ordered)
+				{
+					HoldWrongPasswords(One.Key);
+					FWrongKept Kept = LoadWrongPasswords({One}).front();
+					Kept.Wrong = std::min(WrongLeft(One, Kept) + 1, One.Most);
+					Kept.At = Kept.At - One.At > WrongPasswordsLast ? One.At : std::max(Kept.At, One.At);
+					TakeMomentOff(Kept.UnderWay, One.At);
+					PutWrongPasswords(One.Key, Kept);
+				}
+			}
+			void ForgetWrongPasswords(double Before) override
+			{
+				const auto IsBefore = [Before](const char* Column)
+				{ return FStoreTerm{.Column = Column, .OperatorCode = ST_LT, .Value = OfFraction(Before)}; };
+				Remove(WrongTable, Search(WrongTable, {IsBefore("at"), IsBefore("starts")}, FStorePage{.bTakeFree = true}));
+			}
+			void HoldWrongPasswords(const std::string& Key) override
+			{
+				LockKey(WrongTable + Key);
+			}
+			void NoteAttempts(const std::string& Key, const std::vector<double>& UnderWay, double Starts) override
+			{
+				FWrongKept Kept = LoadWrongPasswords({{.Key = Key}}).front();
+				Kept.UnderWay = UnderWay;
+				Kept.Starts = Starts;
+				PutWrongPasswords(Key, Kept);
+			}
+			void EndAttempt(const std::string& Key, double Started, bool bForget) override
+			{
+				HoldWrongPasswords(Key);
+				FWrongKept Kept = LoadWrongPasswords({{.Key = Key}}).front();
+				Kept.Wrong = bForget ? 0 : Kept.Wrong;
+				TakeMomentOff(Kept.UnderWay, Started);
+				PutWrongPasswords(Key, Kept);
+			}
+
+			std::vector<FFieldNote> LoadFieldNotes() override
+			{
+				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				return Shared->FieldNotes;
+			}
+			void KeepFieldNotes(const std::vector<FFieldNote>& Notes) override
+			{
+				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				Undo.RememberHowToUndo([Kept = Shared, Was = Shared->FieldNotes](FMemoryTables&)
+				{ Kept->FieldNotes = Was; });
+				Shared->FieldNotes = Notes;
+				std::ranges::stable_sort(Shared->FieldNotes);
+			}
+
+			void Begin() override
+			{
+				NumberTold = ClassesNumberNow();
+				Undo.Begin();
+			}
+			void BeginBeside() noexcept override
+			{
+				NumberTold = 0;
 				Undo.Begin();
 			}
 			void Commit() override
 			{
 				const auto Lock = HoldStoreLock();
+				if (NumberToSave != 0)
+				{
+					Shared->ClassesNumber = NumberToSave;
+				}
 				EndTransaction();
 			}
 			void Rollback() override
@@ -237,6 +404,14 @@ namespace Strata::Core
 					KeepRow(Lock, Table, Id);
 				}
 			}
+			void LockRows(const std::string& Table, const std::vector<st_id>& Ids, bool /*bShared*/) override
+			{
+				auto Lock = HoldStoreLock();
+				for (const st_id Id : std::set<st_id>(Ids.begin(), Ids.end()))
+				{
+					KeepRows(Lock, Table, {Id}); // each is looked for after the wait for the one before
+				}
+			}
 			void LockKey(const std::string& Key) override
 			{
 				auto Lock = HoldStoreLock();
@@ -277,6 +452,17 @@ namespace Strata::Core
 				{ return Changed.contains(Id); });
 				return Others;
 			}
+			void RenewStamps(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<int64_t>& Stamps) override
+			{
+				const std::vector<std::vector<FVal>> Now = Read(Table, Ids, {StampName()}, nullptr);
+				for (size_t Index = 0; Index < Ids.size(); ++Index)
+				{
+					if (!Now.at(Index).empty() && Now.at(Index).front().IntValue == Stamps.at(Index))
+					{
+						Update(Table, {Ids.at(Index)}, {});
+					}
+				}
+			}
 			void Savepoint(const std::string& Name) override
 			{
 				Undo.Savepoint(Name);
@@ -295,6 +481,10 @@ namespace Strata::Core
 			std::vector<FMovedColumn> EnsureTable(const std::string& Table, const std::vector<FColumnSpec>& ColumnList) override
 			{
 				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				if (Shared->Tables.IsRelation(Table))
+				{
+					throw FError(TableOfLinks(Table));
+				}
 				std::map<st_id, FMemoryRow>& Rows = Shared->Tables.Table(Table).Rows;
 				std::set<std::string> Have;
 				for (const auto& [Id, Row] : Rows)
@@ -330,6 +520,43 @@ namespace Strata::Core
 				}
 				Shared->Tables.NotesOf(Table) = std::move(Plan.Notes);
 				return std::move(Plan.Moved);
+			}
+
+			std::map<std::string, std::map<std::string, EColumnSort>> ColumnSorts() override
+			{
+				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				std::map<std::string, std::map<std::string, EColumnSort>> Out;
+				Shared->Tables.ForEachTable([&](const std::string& Name, const FMemoryTable& Table)
+				{
+					for (const auto& [Id, Row] : Table.Rows)
+					{
+						for (const auto& [Column, Value] : Row)
+						{
+							if (!Value.IsNull())
+							{
+								Out[Name][Column] = SortOfValue(Value);
+							}
+						}
+					}
+				});
+				return Out;
+			}
+			void ChangeColumn(const FColumnChange& Change, const std::function<void()>& Check) override
+			{
+				Check();
+				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				for (auto& [Id, Row] : Shared->Tables.Table(Change.Table).Rows)
+				{
+					FVal& Value = Row[Change.Column]; // one that is not there is as one that holds nothing
+					Undo.RememberHowToUndo([Name = std::string(Change.Table), Column = std::string(Change.Column), Id, Was = Value](FMemoryTables& Tables)
+					{ Tables.Table(Name).Rows[Id][Column] = Was; });
+					Value = Change.bEmptied ? FVal{} : AsOtherSort(Value, SortOfField(Change.Type));
+				}
+			}
+			int64_t CountLinks(const std::string& RelationTable) override
+			{
+				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				return NumberAs<int64_t>(Shared->Tables.KeptRelation(RelationTable).Pairs.size());
 			}
 
 			void DeleteStored(const FStoredParts& Parts) override
@@ -537,11 +764,20 @@ namespace Strata::Core
 				return Out;
 			}
 
-			st_id Insert(const std::string& Table, const FRow& Row, const FInsertHint& /*Hint*/) override
+			st_id NewId(const std::string& Table) override
 			{
 				const auto Lock = HoldStoreLock();
+				return Shared->Tables.Table(Table).Next++; // like a database sequence, a number is not reused after a rollback
+			}
+			st_id Insert(const std::string& Table, const FRow& Row, const FInsertHint& Hint) override
+			{
+				const st_id Id = Hint.Id != 0 ? Hint.Id : NewId(Table);
+				const auto Lock = HoldStoreLock();
 				FMemoryTable& TableData = Shared->Tables.Table(Table);
-				const st_id Id = TableData.Next++; // like a database sequence, a number is not reused after a rollback
+				if (TableData.Rows.contains(Id))
+				{
+					throw FStoreRefusal("23505", Table + "_pkey"); // as PostgreSQL refuses it
+				}
 				PlaceRow(Table, TableData, Id, Row);
 				return Id;
 			}
@@ -757,6 +993,40 @@ namespace Strata::Core
 			}
 
 		private:
+			static constexpr const char* ServerTable = "strata_server";
+			const std::string WrongTable = "strata_wrong_password";
+			std::vector<st_id> RowsWith(const std::string& Table, const char* Column, const std::string& Text)
+			{
+				return Search(Table, {FStoreTerm{.Column = Column, .OperatorCode = ST_EQ, .Value = FVal::OfStr(Text)}}, FStorePage{});
+			}
+			// Takes the first of these moments that is this one off them, if there is one.
+			static void TakeMomentOff(std::vector<double>& Moments, double Moment)
+			{
+				const auto Found = std::ranges::find(Moments, Moment);
+				if (Found != Moments.end())
+				{
+					Moments.erase(Found);
+				}
+			}
+			// Of a key that is held: this, or no row where there is nothing to keep.
+			void PutWrongPasswords(const std::string& Key, const FWrongKept& Kept)
+			{
+				Remove(WrongTable, RowsWith(WrongTable, "key", Key));
+				if (Kept.Wrong > 0 || !Kept.UnderWay.empty())
+				{
+					std::string UnderWay;
+					for (const double Moment : Kept.UnderWay)
+					{
+						UnderWay += OfFraction(Moment).Text() + ","; // the digits that give it back
+					}
+					Insert(WrongTable, {{"key", FVal::OfStr(Key)}, {"wrong", OfFraction(Kept.Wrong)}, {"at", OfFraction(Kept.At)}, {"under_way", FVal::OfStr(UnderWay)}, {"starts", OfFraction(Kept.Starts)}}, FInsertHint{});
+				}
+			}
+			std::vector<st_id> ServersMarked(const std::string& Mark)
+			{
+				return RowsWith(ServerTable, "mark", Mark);
+			}
+
 			static constexpr std::string_view KeyRow = "a key: "; // a name kept is a row of no table: no table's name has a space in it
 			// The notes of a table's renamed columns, given back if the transaction is taken back (under the store's lock).
 			void RememberNotes(const std::string& Table)
@@ -794,6 +1064,7 @@ namespace Strata::Core
 				Shared->Tables.ForgetLastSaved(Written);
 				Written.clear(); // untested: only quicker, as no version kept is this connection's once it has ended
 				OwnStamps.clear();
+				NumberToSave = 0;
 				Undo.End();
 				Shared->RowLocks.LetGo(this);
 			}
@@ -1033,6 +1304,7 @@ namespace Strata::Core
 			FMemoryUndo Undo{};
 			std::unordered_set<int64_t> OwnStamps{};                         // of the rows this transaction made or changed
 			std::set<std::string> Written{};                                 // the tables and relation tables it wrote rows or pairs of
+			int64_t NumberTold = 0, NumberToSave = 0;                        // of the classes: what Begin found, and what NewClassesNumber gave, 0 for none
 			std::vector<std::pair<std::string, std::string>> BuildsBefore{}; // KeepAppBuild's in this transaction: each app's build before
 		};
 

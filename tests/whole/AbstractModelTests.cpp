@@ -376,6 +376,10 @@ namespace
 					AsSystem([&](FEnv& Env)
 					{
 						Ids = Base::Search(Env[Model], FDomain().WithArchived()).Ids();
+						if (Model == "ir.follow" && Ids.size() > 1)
+						{ // two of its lines may not name the same models
+							Ids.resize(1);
+						}
 						Table = Core::Owner(Env.Raw())->ModelRegistry->Get(Core::FindPermanentName(Model))->Table;
 					});
 					for (const st_id Id : Ids)

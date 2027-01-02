@@ -10,6 +10,10 @@
 @import './styles/search.css';
 @import './styles/tables-and-forms.css';
 @import './forms/smart-buttons.css';
+@import './fields/links.css';
+@import './fields/choices.css';
+@import './fields/dates.css';
+@import './fields/numbers.css';
 @import './styles/settings.css';
 @import './styles/values.css';
 @import './boards/boards.css';
@@ -25,6 +29,7 @@
 @import './files/files.css';
 @import './jobs/jobs.css';
 @import './server/live.css';
+@import './debug/editor.css';
 @import './styles/phone.css';
 @import './styles/phone-screens.css';
 @import './styles/touch.css';

@@ -40,6 +40,19 @@ export function unusedCpp() {
   )
 }
 
+// Whether a file names a namespace for its texts and has no text. clang refuses that in a .cpp file.
+export function emptyTextNamespace(text) {
+  const code = text.replace(/^\s*\/\/.*$/gmu, '')
+  return /^#define LOCTEXT_NAMESPACE\b/mu.test(code) && !/\bLOCTEXT\s*\(/u.test(code)
+}
+
+// The C++ files of which that is so.
+export function unusedNamespaces() {
+  return projectFiles()
+    .filter((file) => isCpp(file) && emptyTextNamespace(read(file)))
+    .map((file) => `${file}: LOCTEXT_NAMESPACE is defined and the file has no LOCTEXT`)
+}
+
 // Exports of the client that only their own file's line names, and classes of the style sheet that no file writes.
 // A class put together from parts ("tint-" + number), or made by a transition ("drop-enter-active"), counts as named by its first part.
 export function unusedInClient() {

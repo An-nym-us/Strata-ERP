@@ -20,6 +20,7 @@
 #include <exception>
 #include <functional>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace Strata::Server
@@ -149,6 +150,16 @@ namespace Strata::Server
 			return Core::FTurnRules{.Most = AnsweringThreads(), .MostEach = MostEach, .MostWaiting = MostWaitingBeside, .MostWaitingEach = MostWaitingForOne, .MostOfGroup = 2 * MostEach, .MostWaitingOfGroup = MostWaitingOfGroup, .MostWithFirst = AnsweringThreads() + MostFirstBeyond};
 		});
 		return *Turns; // counts and who waits: memory alone
+	}
+
+	Core::FFairTurns& LookTurns()
+	{
+		static Core::TKeptToTheEnd<Core::FFairTurns> const Turns([]() noexcept
+		{
+			const int Most = std::max(8, static_cast<int>(std::thread::hardware_concurrency())); // untested (always so): the computer's
+			return Core::FTurnRules{.Most = Most, .MostEach = Most / 4, .MostOfGroup = Most / 2};
+		});
+		return *Turns; // counts: memory alone
 	}
 
 	// review: a few people who read slowly may have all the turns there are; whoever has none gets one all the same, so that

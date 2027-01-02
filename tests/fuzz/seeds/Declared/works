@@ -1,0 +1,10 @@
+E res.partner
+B _x_adds_up
+F x_total 2
+A compute=_x_adds_up
+A depends=child_ids.name
+A store=#1
+A rule_text=1
+C _x_adds_up
+L res.partner x_waits
+L x_gone

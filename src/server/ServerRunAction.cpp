@@ -5,6 +5,7 @@
 #include "basics/Values.h"
 #include "basics/WithoutThrowing.h"
 #include "documents/Print.h"
+#include "server/AsRead.h"
 #include "server/PublicDemo.h"
 #include "server/ServerActions.h"
 #include "server/ServerDescribe.h"
@@ -191,29 +192,37 @@ namespace Strata::Server
 		using FDoAction = std::variant<FJson (*)(FRequest&, FModelClass*, const FJson&), FJson (*)(const FRequest&, FModelClass*, const FJson&),
 		                               FJson (*)(const FRequest&, const FModelClass*, const FJson&)>;
 
-		constexpr auto Actions = FixedMap<std::string_view, FDoAction>({
-			{"check_save", DoCheckSave},
-			{"copy", DoCopy},
-			{"count", DoCount},
-			{"create", DoCreate},
-			{"default_get", DoDefaultGet},
-			{"exists", DoExists},
-			{"export", DoExport},
-			{"fields_get", DoFieldsGet},
-			{"get_views", DoGetViews},
-			{"import", DoImport},
-			{"linked_counts", DoLinkedCounts},
-			{"name_search", DoNameSearch},
-			{"onchange", DoOnchange},
-			{"print", DoPrint},
-			{"read", DoRead},
-			{"read_group", DoReadGroup},
-			{"resequence", DoResequence},
-			{"run_action", DoRunAction},
-			{"search", DoSearch},
-			{"search_read", DoSearchRead},
-			{"unlink", DoUnlink},
-			{"write", DoWrite},
+		struct FAction
+		{
+			FDoAction Does;
+			bool bOnlyReads = false; // OnlyReads()
+		};
+		constexpr bool Reads = true;
+
+		constexpr auto Actions = FixedMap<std::string_view, FAction>({
+			{"check_save", {DoCheckSave}},
+			{"copy", {DoCopy}},
+			{"count", {DoCount, Reads}},
+			{"create", {DoCreate}},
+			{"default_get", {DoDefaultGet}},
+			{"exists", {DoExists, Reads}},
+			{"export", {DoExport}},
+			{"fields_get", {DoFieldsGet}},
+			{"get_views", {DoGetViews}},
+			{"import", {DoImport}},
+			{"linked_counts", {DoLinkedCounts, Reads}},
+			{"name_search", {DoNameSearch, Reads}},
+			{"new_id", {DoNewId}},
+			{"onchange", {DoOnchange}},
+			{"print", {DoPrint}},
+			{"read", {DoRead, Reads}},
+			{"read_group", {DoReadGroup, Reads}},
+			{"resequence", {DoResequence}},
+			{"run_action", {DoRunAction}},
+			{"search", {DoSearch, Reads}},
+			{"search_read", {DoSearchRead, Reads}},
+			{"unlink", {DoUnlink}},
+			{"write", {DoWrite}},
 		});
 
 		// An abstract model keeps no records: its table, its links and the models its fields lead to are never set up
@@ -231,10 +240,8 @@ namespace Strata::Server
 		}
 
 		// The built-in actions come first; any other name is a method of the model.
-		FJson RunAction(FRequest& ClientRequest, FModelClass* Model, const std::string& Action, const FJson& In)
+		FJson RunByName(FRequest& ClientRequest, FModelClass* Model, const std::string& Action, const FJson& In)
 		{
-			RequireOpenInPublicDemo(RequirePointed(Model), Action, In);
-			LimitDemoWriting(ClientRequest, Action);
 			if (const auto Found = Actions.find(Action); Found != Actions.end())
 			{
 				static constexpr auto OfNoRecord = FixedSet<std::string_view>({"check_save", "default_get", "fields_get", "get_views", "onchange"});
@@ -242,10 +249,26 @@ namespace Strata::Server
 				{
 					RequireKeepsRecords(Model, In, !OfNoRecord.contains(Action));
 					return Does(ClientRequest, Model, In);
-				}, Found->second);
+				}, Found->second.Does);
 			}
 			RequireKeepsRecords(Model, In, false);
 			return DoCall(ClientRequest, Model, Action.starts_with("call/") ? Action.substr(5) : Action, In);
+		}
+
+		// What may change records is done only where they are as the request read them, if it says so.
+		FJson RunAction(FRequest& ClientRequest, FModelClass* Model, const std::string& Action, const FJson& In)
+		{
+			RequireOpenInPublicDemo(RequirePointed(Model), Action, In);
+			LimitDemoWriting(ClientRequest, Action);
+			if (!In.contains("stamps") || OnlyReads(Action)) // what only reads is asked for them (DoRead)
+			{
+				return RunByName(ClientRequest, Model, Action, In);
+			}
+			RequireKeepsRecords(Model, In, true);
+			RequireAsRead(ClientRequest, Model, In);
+			FJson Rest = In;
+			Rest.erase("stamps");
+			return RunByName(ClientRequest, Model, Action, Rest);
 		}
 
 	} // namespace
@@ -253,6 +276,12 @@ namespace Strata::Server
 	bool IsBuiltIn(std::string_view Name)
 	{
 		return Actions.contains(Name);
+	}
+
+	bool OnlyReads(std::string_view Name)
+	{
+		const auto Found = Actions.find(Name);
+		return Found != Actions.end() && Found->second.bOnlyReads;
 	}
 
 	std::vector<std::string> BuiltIn()

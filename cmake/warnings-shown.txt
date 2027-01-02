@@ -203,7 +203,7 @@ everywhere clang-tidy misc-use-internal-linkage 2026-12-25 wants a model hidden 
 everywhere clang-tidy readability-convert-member-functions-to-static 2026-12-25 wants another form for a method than the one the engine calls
 everywhere clang-tidy readability-make-member-function-const 2026-12-25 the same
 everywhere clang-tidy modernize-use-nodiscard 2026-12-25 wants a warning wherever the answer of Create, Write or Call is not used
-# Of style, for the release of base 1.5 alone (asked again by that number, 2026-12-28: "Yes, this release only"); afterwards one name after the other.
+# Of style, for the release of base 1.6 alone (asked by that number, 2027-01-01: "Yes, 1.6 only"; before, 2026-12-28, for 1.5: "Yes, this release only"); afterwards one name after the other.
 everywhere clang-tidy cppcoreguidelines-avoid-magic-numbers 2026-12-25 a number stands without a name; this release only
 everywhere clang-tidy readability-magic-numbers 2026-12-25 the same; this release only
 everywhere clang-tidy misc-non-private-member-variables-in-classes 2026-12-25 a field is open to everybody; this release only
@@ -340,3 +340,58 @@ released_18_basics clang-tidy hicpp-special-member-functions 2026-12-28 the same
 files released_18_boundary tests/released/18/Strata/sdk/SdkBoundary.h
 released_18_boundary clang-tidy cppcoreguidelines-pro-type-const-cast 2026-12-28 a const is taken away where the plain C interface has none
 released_18_boundary clang-tidy performance-unnecessary-value-param 2026-12-28 a parameter is taken by value
+# ZXing-C++, of which three writers of barcodes are built in, by the owner's word for all code of others (2026-12-25) and their yes to this library
+# (2026-12-28). Those of the analyzer that could be faults were read: none is one here.
+place barcodes third_party/zxing/
+barcodes cl 4242 2026-12-28 a number is put into a smaller type
+barcodes cl 4365 2026-12-28 a number changes between with and without a sign
+barcodes cl 4625 2026-12-28 a class cannot be copied, and does not say so
+barcodes cl 4626 2026-12-28 the same, of being given another one of its kind
+barcodes cl 4668 2026-12-28 another compiler's macro is asked for
+barcodes cl 4800 2026-12-28 a number becomes yes or no
+barcodes cl 5219 2026-12-28 a whole number becomes one with a fraction and may lose digits
+barcodes cl 5246 2026-12-28 a list inside a list has no brackets of its own
+barcodes cl 6239 2026-12-28 a condition holds a constant
+barcodes cl 6323 2026-12-28 a yes or no is multiplied
+barcodes cl 26429 2026-12-28 a pointer is never asked for null
+barcodes cl 26440 2026-12-28 a function that throws nothing does not say so
+barcodes cl 26446 2026-12-28 a place in a list is not checked
+barcodes cl 26451 2026-12-28 a sum is made in the smaller type, then widened
+barcodes cl 26472 2026-12-28 a number is cast to another kind of number
+barcodes cl 26473 2026-12-28 a pointer is cast to the type it has
+barcodes cl 26481 2026-12-28 a pointer is counted on by a number
+barcodes cl 26482 2026-12-28 a list is asked for a place known only when it runs
+barcodes cl 26490 2026-12-28 memory is read as another type
+barcodes cl 26493 2026-12-28 a cast as C writes it
+barcodes cl 26494 2026-12-28 a variable has no first value
+barcodes cl 26496 2026-12-28 a variable that never changes is not const
+barcodes cl 26497 2026-12-28 a function could be worked out when the program is built
+barcodes cl 26814 2026-12-28 a value could be known when the program is built
+barcodes cl 28020 2026-12-28 a place in the list of bars that the analyzer thinks may be behind its end: it is for letters Code 128 has not, which src/documents/Barcode.cpp refuses before
+barcodes clang old-style-cast 2026-12-28 a cast written as C has it
+barcodes clang unsafe-buffer-usage 2026-12-28 a pointer is counted or read by a number
+barcodes clang unsafe-buffer-usage-in-libc-call 2026-12-28 a function of C is given a bare pointer and a size
+barcodes clang sign-conversion 2026-12-28 a number changes between with and without a sign
+barcodes clang missing-braces 2026-12-28 a list inside a list has no brackets of its own
+barcodes clang double-promotion 2026-12-28 a float becomes a double without a word
+barcodes clang shadow-uncaptured-local 2026-12-28 a name inside a lambda is that of one outside it
+barcodes clang float-conversion 2026-12-28 a number with a fraction is put into a smaller type
+barcodes clang comma 2026-12-28 two things stand in one statement with a comma
+barcodes clang shorten-64-to-32 2026-12-28 a number of 64 bits is put into 32
+barcodes clang documentation-unknown-command 2026-12-28 a word in a comment that the reader of documentation does not know
+barcodes clang extra-semi-stmt 2026-12-28 a semicolon that ends nothing
+barcodes clang implicit-int-float-conversion 2026-12-28 a whole number becomes one with a fraction and may lose digits
+barcodes clang nrvo 2026-12-28 what a function gives back is copied
+barcodes clang implicit-int-conversion 2026-12-28 a number is put into a smaller type
+barcodes gcc missing-braces 2026-12-28 a list inside a list has no brackets of its own
+barcodes gcc old-style-cast 2026-12-28 a cast written as C has it
+barcodes gcc sign-conversion 2026-12-28 a number changes between with and without a sign
+barcodes gcc effc++ 2026-12-28 a rule of the book Effective C++
+barcodes gcc strict-overflow 2026-12-28 a sum is taken never to go past what the type holds
+barcodes gcc shadow 2026-12-28 a name hides one outside it
+barcodes gcc conversion 2026-12-28 a number is put into a type that may not hold it
+barcodes gcc unused-const-variable 2026-12-28 a constant is never used
+barcodes gcc double-promotion 2026-12-28 a float becomes a double without a word
+barcodes gcc arith-conversion 2026-12-28 a sum becomes a smaller type
+barcodes gcc noexcept 2026-12-28 a function that throws nothing does not say so
+barcodes gcc nrvo 2026-12-28 what a function gives back is copied

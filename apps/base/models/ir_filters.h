@@ -34,7 +34,7 @@ namespace Strata
 		FBoolean IsDefault = Boolean("is_default").String("Default Filter").Default(false).Help("Whether its owner's screens of the model start with it; one of nobody's is everybody's to start with.");
 		FInteger ActionId = Integer("action_id").String("Screen").Default(0).Help("The window action it was kept on, the only one that starts with it. 0: every screen of the model.");
 		FBoolean Active = Boolean("active").Default(true);
-		FMany2many UserIds = Many2many("user_ids", "res.users").Relation("ir_filters_res_users_rel", "filter_id", "user_id").String("Shared with").Help("People of your companies who may see everything the filter looks at.");
+		FMany2many UserIds = Many2many("user_ids", "res.users").Relation("ir_filters_res_users_rel", "filter_id", "user_id").String("Shared with").Help("People of your companies. Who may not see everything the filter looks at does not receive it.");
 		FMany2one CompanyId = Many2one("company_id", "res.company").String("Shared with everyone in").OnDelete(Cascade).Index();
 
 		FConstraint NameUnique = Unique("name_model_uid_unique", {"model_id", "user_id", "name"}, "A filter of that name is there already: choose another name.");
@@ -115,8 +115,9 @@ namespace Strata
 		STRATA_METHOD("get_filters", GetFilters)
 		std::string GetFilters_Implementation(std::string_view Model); // ir_filters.cpp
 
-		// Who a filter is shared with may receive it: people of the owner's companies who may see all it looks at, a company
-		// of the owner's.
+		// Who a filter is shared with: people of the sharer's companies, or a company of theirs, and only a filter that the sharer
+		// may use. That somebody chosen may not see what it looks at is said to who manages users alone, as it tells which roles
+		// they lack (488); anybody else shares it, and those do not receive it.
 		STRATA_CONSTRAINS("_check_share", CheckShare, "user_ids", "company_id", "domain", "model_id", "context", "sort")
 		void CheckShare_Implementation(); // ir_filters.cpp
 	};

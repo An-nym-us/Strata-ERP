@@ -1,21 +1,31 @@
 // Checking a view when it is saved (ViewChecks.h): its kind, its fields, and what charts, calendars and documents need.
 #include "views/ViewChecks.h"
 #include "Strata/Sdk.h"
+#include "access/Access.h"
+#include "basics/PythonText.h"
+#include "basics/Text.h"
 #include "basics/Values.h"
+#include "models/Field.h"
 #include "records/Environment.h"
+#include "views/AttributeChecks.h"
 #include "views/DefaultViews.h"
 #include "views/InheritedViews.h"
 #include "views/LinkedButtons.h"
+#include "views/OwnText.h"
+#include "views/ViewChecking.h"
 #include "views/ViewForUser.h"
+#include "views/ViewMarks.h"
 
 #include <pugixml.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata::Core
@@ -26,6 +36,7 @@ namespace Strata::Core
 		struct FTemplateTag : pugi::xml_tree_walker
 		{
 			std::string Found{};
+			pugi::xml_node At{};
 			bool for_each(pugi::xml_node& Node) override
 			{
 				const std::string_view Tag = Node.name();
@@ -40,46 +51,95 @@ namespace Strata::Core
 						Found = Attribute.name();
 					}
 				}
+				At = Node;
 				return Found.empty();
 			}
 		};
 
 		// Odoo's QWeb, templates whose "t-" attributes are code, is not used here (the owner, 2026-12-12: no
 		// layout holds code). A view written with it is refused, and told what to write instead.
-		void RefuseTemplateTags(const FRecordset& View, const pugi::xml_node& Top)
+		void RefuseTemplateTags(const FChecking& Of, const pugi::xml_node& Top)
 		{
 			FTemplateTag Finder;
 			pugi::xml_node Node = Top;
 			Node.traverse(Finder);
 			if (!Finder.Found.empty())
 			{
-				ViewFail(View, "'" + Finder.Found + "' is QWeb, which Strata does not use: a board's card is written in <card> and its menu in <menu>, and a condition is invisible=\"...\"");
+				Of.Fail(Finder.At, "'" + Finder.Found + "' is QWeb, which Strata does not use: a board's card is written in <card> and its menu in <menu>, and a condition is invisible=\"...\"");
 			}
 		}
 
 		// A smart button names a link of another model to this one, and stands where those are drawn.
-		void CheckLinkedButton(const FRecordset& View, const pugi::xml_node& Node, const FModelClass& Model)
+		void CheckLinkedButton(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model)
 		{
 			const std::string Name = Node.attribute("name").value();
-			if (LinkNamed(*Model.ModelRegistry, &Model, Name).Owner == nullptr)
+			if (!Of.HasLink(Model, Name, Node))
 			{
-				ViewLacks(View, "'" + Name + "' is no stored link to '" + Model.NameText + "' for a smart button: write the other model and its field, like sale.order.partner_id");
+				Of.Lacks(Node, "'" + Name + "' is no stored link to '" + Model.NameText + "' for a smart button: write the other model and its field, like sale.order.partner_id");
 			}
 			if (std::string_view(Node.parent().attribute("name").value()) != "button_box")
 			{
-				ViewFail(View, "the smart button '" + Name + "' stands in no <div name=\"button_box\">");
+				Of.Fail(Node, "the smart button '" + Name + "' stands in no <div name=\"button_box\">");
+			}
+		}
+
+		// A button that gets a letter ready (letters.js of the client): name="..." is the ready-made text and document="..." the
+		// record's own document, each written %(app.id)d. The letter is shown in the chatter, so the form has one.
+		void CheckLetterButton(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model)
+		{
+			const auto IsNumber = [&Node](const char* Name)
+			{
+				const std::string_view Given = Node.attribute(Name).value();
+				return Given.empty() || WholeNumber(Given).value_or(0) > 0;
+			};
+			if (!IsNumber("name") || !IsNumber("document"))
+			{
+				Of.Fail(Node, R"(a button of type "email" names a ready-made text and a document by their numbers: write name="%(app.text)d" document="%(app.document)d")");
+			}
+			bool bInForm = false;
+			for (pugi::xml_node Above = Node.parent(); !Above.empty() && std::string_view(Above.name()) != "field"; Above = Above.parent())
+			{
+				bInForm = bInForm || (std::string_view(Above.name()) == "form" && !Above.child("chatter").empty());
+			}
+			if (!bInForm || Model.FieldNamed(FindPermanentName("message_ids")) == nullptr)
+			{
+				Of.Fail(Node, "a button of type \"email\" stands in a form that has a <chatter/>, where the letter is written");
+			}
+		}
+
+		// A button that prints: name="..." is the document, written %(app.id)d, and records="..." a field that lists the records to print,
+		// where they are not the form's own.
+		void CheckPrintButton(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model)
+		{
+			if (WholeNumber(Node.attribute("name").value()).value_or(0) <= 0)
+			{
+				Of.Fail(Node, R"(a button of type "print" names a document by its number: write name="%(app.document)d")");
+			}
+			const std::string Records = Node.attribute("records").value();
+			const FField* const Field = Records.empty() ? nullptr : Of.FieldNamed(Model, Records, Node);
+			if (!Records.empty() && (Field == nullptr || !IsMany(Field->Type)))
+			{
+				Of.Lacks(Node, "'" + Records + "' is no field of '" + Model.NameText + "' that lists records to print");
 			}
 		}
 
 		// A button names a method of the model that may be called from outside: the model has it, it is not its app's
 		// own (its name does not start with '_'), and it takes no arguments, since a button sends only the records it
 		// was pressed on.
-		void CheckButton(const FRecordset& View, const pugi::xml_node& Node, const FModelClass& Model)
+		void CheckButton(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model)
 		{
 			const std::string_view Type = Node.attribute("type").value();
 			if (Type == "linked" && std::string_view(Node.name()) == "button")
 			{
-				CheckLinkedButton(View, Node, Model);
+				CheckLinkedButton(Of, Node, Model);
+			}
+			if (Type == "email")
+			{
+				CheckLetterButton(Of, Node, Model);
+			}
+			if (Type == "print")
+			{
+				CheckPrintButton(Of, Node, Model);
 			}
 			if (Type != "object")
 			{
@@ -90,11 +150,11 @@ namespace Strata::Core
 			const uint32_t Id = (NameId != 0U) ? MethodFind(NameId) : 0;
 			if (!Model.Chains.Has(Id))
 			{
-				ViewLacks(View, "model '" + Model.NameText + "' has no method '" + Name + "' for a button");
+				Of.Lacks(Node, "model '" + Model.NameText + "' has no method '" + Name + "' for a button");
 			}
 			if (const std::string Why = Model.OnlyForCode(Name, NameId); !Why.empty())
 			{
-				ViewFail(View, "method '" + Name + "' " + Why + " and cannot be called from a button");
+				Of.Fail(Node, "method '" + Name + "' " + Why + " and cannot be called from a button");
 			}
 			const uint64_t Signature = MethodSig(Id);
 			int Arguments = 0;
@@ -104,42 +164,49 @@ namespace Strata::Core
 			}
 			if (Arguments != 0)
 			{
-				ViewFail(View, "method '" + Name + "' takes " + std::to_string(Arguments) + (Arguments == 1 ? " argument" : " arguments") + ", but a button passes none");
+				Of.Fail(Node, "method '" + Name + "' takes " + std::to_string(Arguments) + (Arguments == 1 ? " argument" : " arguments") + ", but a button passes none");
 			}
 		}
 
-		void GatherForm(const FRecordset& View, const pugi::xml_node& Node, const FModelClass& Model, std::set<std::string>& Fields, std::vector<pugi::xml_node>& Labels);
+		void GatherLabels(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model, std::set<std::string>& Fields, std::vector<pugi::xml_node>& Labels);
+
+		// The views whose labels are drawn beside their fields.
+		bool HasLabels(std::string_view Tag) noexcept
+		{
+			return Tag == "form" || Tag == "kanban";
+		}
 
 		// Every <label> of a form either names, with for, a field of the model that is in the form, or has a string of
-		// its own. A form written for the records of a field that lists them is checked for the linked model.
-		void CheckLabels(const FRecordset& View, const pugi::xml_node& Form, const FModelClass& Model)
+		// its own; so does one of a board, where one that says nothing may stay. A view written for the records of a field that
+		// lists them is checked for the linked model.
+		void CheckLabels(const FChecking& Of, const pugi::xml_node& Screen, const FModelClass& Model)
 		{
 			std::set<std::string> Fields;
 			std::vector<pugi::xml_node> Labels;
-			GatherForm(View, Form, Model, Fields, Labels);
+			GatherLabels(Of, Screen, Model, Fields, Labels);
 			for (const pugi::xml_node& Label : Labels)
 			{
 				const std::string For = Label.attribute("for").value();
 				if (For.empty())
 				{
-					if ((*Label.attribute("string").value()) == 0)
+					if (std::string_view(Screen.name()) == "form" && (*Label.attribute("string").value()) == 0)
 					{
-						ViewFail(View, "<label> has neither for nor string");
+						Of.Fail(Label, "<label> has neither for nor string");
 					}
 					continue;
 				}
-				if (Model.Find(FindPermanentName(For)) < 0)
+				if (Of.FieldNamed(Model, For, Label) == nullptr)
 				{
-					ViewLacks(View, "<label for=\"" + For + "\"> names no field of '" + Model.NameText + "'");
+					Of.Lacks(Label, "<label for=\"" + For + "\"> names no field of '" + Model.NameText + "'");
 				}
 				if (!Fields.contains(For))
 				{
-					ViewFail(View, "<label for=\"" + For + "\"> names a field of '" + Model.NameText + "' that is not in the view");
+					Of.Fail(Label, "<label for=\"" + For + "\"> names a field of '" + Model.NameText + "' that is not in the view");
 				}
 			}
 		}
 
-		void GatherForm(const FRecordset& View, const pugi::xml_node& Node, const FModelClass& Model, std::set<std::string>& Fields, std::vector<pugi::xml_node>& Labels)
+		void GatherLabels(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model, std::set<std::string>& Fields, std::vector<pugi::xml_node>& Labels)
 		{
 			for (const pugi::xml_node& Child : Node.children())
 			{
@@ -156,59 +223,120 @@ namespace Strata::Core
 					const FModelClass* const Other = (Field != nullptr) ? Field->LinkedModel : nullptr;
 					for (const pugi::xml_node& Inner : Child.children())
 					{
-						if ((Other != nullptr) && std::string_view(Inner.name()) == "form")
+						if ((Other != nullptr) && HasLabels(Inner.name()))
 						{
-							CheckLabels(View, Inner, *Other);
+							CheckLabels(Of, Inner, *Other);
 						}
 					}
 				}
 				else
 				{
-					GatherForm(View, Child, Model, Fields, Labels);
+					GatherLabels(Of, Child, Model, Fields, Labels);
 				}
 			}
 		}
 
 		// Refuses a widget on a kind of field it draws nothing of: an empty place on the screen that nobody is told about.
-		void CheckWidget(const FRecordset& View, const pugi::xml_node& Node, const FField& Field)
+		void CheckWidget(const FChecking& Of, const pugi::xml_node& Node, const FField& Field)
 		{
 			// Up to two kinds of field, as each of these has.
 			using FKinds = std::array<uint32_t, 2>;
 			static constexpr FKinds Number{{ST_F_INT, ST_F_FLOAT}};
+			static constexpr FKinds Line{{ST_F_CHAR}};
 			static constexpr FKinds Choice{{ST_F_SELECTION}};
 			static constexpr FKinds Several{{ST_F_MANY2MANY, ST_F_ONE2MANY}};
 			// Only the widgets that draw a value in a way of their own; any other shows the field as it is.
-			static constexpr auto Draws = FixedMap<std::string_view, FKinds>({{"percentpie", Number}, {"float_time", Number}, {"color_picker", {{ST_F_INT}}}, {"kanban_color_picker", {{ST_F_INT}}}, {"priority", Choice}, {"state_selection", Choice}, {"project_task_state_selection", Choice}, {"radio", {{ST_F_SELECTION, ST_F_MANY2ONE}}}, {"statusbar", {{ST_F_SELECTION, ST_F_MANY2ONE}}}, {"remaining_days", {{ST_F_DATE, ST_F_DATETIME}}}, {"next_activity", {{ST_F_DATE, ST_F_DATETIME}}}, {"many2many_tags", Several}, {"many2many_avatar_user", Several}, {"many2one_avatar_user", {{ST_F_MANY2ONE}}}, {"roles", {{ST_F_MANY2MANY}}}, {"role_rights", {{ST_F_JSON}}}, {"job_progress", {{ST_F_JSON}}}});
+			static constexpr auto Draws = FixedMap<std::string_view, FKinds>({{"percentpie", Number}, {"float_time", Number}, {"color_picker", {{ST_F_INT}}}, {"kanban_color_picker", {{ST_F_INT}}}, {"priority", Choice}, {"state_selection", Choice}, {"project_task_state_selection", Choice}, {"radio", {{ST_F_SELECTION, ST_F_MANY2ONE}}}, {"statusbar", {{ST_F_SELECTION, ST_F_MANY2ONE}}}, {"remaining_days", {{ST_F_DATE, ST_F_DATETIME}}}, {"next_activity", {{ST_F_DATE, ST_F_DATETIME}}}, {"many2many_tags", Several}, {"many2many_avatar_user", Several}, {"many2one_avatar_user", {{ST_F_MANY2ONE}}}, {"roles", {{ST_F_MANY2MANY}}}, {"role_rights", {{ST_F_JSON}}}, {"job_progress", {{ST_F_JSON}}}, {"url", Line}, {"email", Line}, {"phone", Line}, {"CopyClipboardChar", {{ST_F_CHAR, ST_F_TEXT}}}, {"CopyClipboardText", {{ST_F_CHAR, ST_F_TEXT}}}, {"boolean_toggle", {{ST_F_BOOL}}}, {"percentage", Number}, {"progressbar", Number}, {"selection_badge", {{ST_F_SELECTION, ST_F_MANY2ONE}}}, {"many2many_checkboxes", {{ST_F_MANY2MANY}}}, {"daterange", {{ST_F_DATE, ST_F_DATETIME}}}});
 			const std::string_view Widget = Node.attribute("widget").value();
 			const auto Known = Draws.find(Widget);
 			if (Known != Draws.end() && std::ranges::find(Known->second, Field.Type) == Known->second.end())
 			{
-				ViewFail(View, "widget=\"" + std::string(Widget) + "\" cannot draw the field '" + Node.attribute("name").value() + "': it is of another kind");
+				Of.Fail(Node, "widget=\"" + std::string(Widget) + "\" cannot draw the field '" + Node.attribute("name").value() + "': it is of another kind");
 			}
 		}
 
 		// A <filter date="day"> is by a day or moment kept in the table: its months and years are looked for there.
-		void CheckDateFilter(const FRecordset& View, const pugi::xml_node& Node, const FModelClass& Model)
+		void CheckDateFilter(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model)
 		{
 			const std::string Name = Node.attribute("date").value();
 			if (std::string_view(Node.name()) != "filter" || Name.empty())
 			{
 				return;
 			}
-			const FField* const Field = Model.FieldNamed(FindPermanentName(Name));
+			const FField* const Field = Of.FieldNamed(Model, Name, Node);
 			if (Field == nullptr)
 			{
-				ViewLacks(View, "date=\"" + Name + "\" names no field of '" + Model.NameText + "'");
+				Of.Lacks(Node, "date=\"" + Name + "\" names no field of '" + Model.NameText + "'");
 			}
 			if (!Field->Stored() || (Field->Type != ST_F_DATE && Field->Type != ST_F_DATETIME))
 			{
-				ViewFail(View, "date=\"" + Name + "\" is not a stored date or moment");
+				Of.Fail(Node, "date=\"" + Name + "\" is not a stored date or moment");
+			}
+		}
+
+		// The field at the end of a path in an and_domain ("country_id.code"), from the records the link leads to.
+		const FField& FieldOfLimit(const FChecking& Of, const pugi::xml_node& Node, const std::string& Path, const FModelClass& Model)
+		{
+			const FField* Field = nullptr;
+			const FModelClass* Asked = &Model;
+			for (const std::string& Step : Split(Path, '.'))
+			{
+				Field = Asked == nullptr ? nullptr : Of.FieldNamed(*Asked, Step, Node);
+				if (Field == nullptr)
+				{
+					Of.Lacks(Node, "and_domain: '" + Path + "' is no field of '" + Model.NameText + "'");
+				}
+				Asked = Field->LinkedModel;
+			}
+			return RequirePointed(Field);
+		}
+
+		// What a view asks of the records a link offers, beside what the app asks: plain values, as it is left out whole for whoever
+		// does not have one of its fields (ViewForUser.cpp). The conditions after an "any" are of the records that field leads to.
+		void CheckLimit(const FChecking& Of, const pugi::xml_node& Node, const FField& Link)
+		{
+			const pugi::xml_attribute Written = Node.attribute("and_domain");
+			if (Written.empty())
+			{
+				return;
+			}
+			std::string Plain;
+			if (Link.LinkedModel == nullptr)
+			{
+				Of.Fail(Node, "and_domain is for a field that links to other records");
+			}
+			if (!PythonToJson(Written.value(), Plain) || !Plain.starts_with('['))
+			{
+				Of.Fail(Node, "and_domain is a list of conditions with plain values: [('name', '=', 'value')]");
+			}
+			std::vector<std::pair<FPythonValue, const FModelClass*>> Left;
+			Left.emplace_back(ReadPython(Written.value()), Link.LinkedModel);
+			while (!Left.empty())
+			{
+				const auto [Conditions, Model] = std::move(Left.back());
+				Left.pop_back();
+				for (const FPythonValue& One : Conditions.Items)
+				{
+					if (One.Kind == FPythonValue::Str)
+					{
+						continue; // "|", "&" or "!"
+					}
+					if (One.Kind != FPythonValue::List || One.Items.size() != 3 || One.Items.front().Kind != FPythonValue::Str)
+					{
+						Of.Fail(Node, "and_domain is a list of conditions: [('name', '=', 'value')]");
+					}
+					const FField& Field = FieldOfLimit(Of, Node, One.Items.front().Text, RequirePointed(Model));
+					if (Field.LinkedModel != nullptr && One.Items.at(1).Text.ends_with("any"))
+					{
+						Left.emplace_back(One.Items.back(), Field.LinkedModel);
+					}
+				}
 			}
 		}
 
 		// Every <field> names a field of the model; inside a field that lists records, of that other model.
 		// A <chatter/> needs a model that has one.
-		void CheckFields(const FRecordset& View, const pugi::xml_node& Node, const FModelClass& Model)
+		void CheckFields(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model)
 		{
 			for (const pugi::xml_node& Child : Node.children())
 			{
@@ -216,30 +344,34 @@ namespace Strata::Core
 				{
 					continue;
 				}
-				CheckButton(View, Child, Model);
-				CheckDateFilter(View, Child, Model);
+				CheckButton(Of, Child, Model);
+				CheckDateFilter(Of, Child, Model);
+				CheckRibbon(Of, Child);
 				if (std::string_view(Child.name()) != "field")
 				{
 					if (std::string_view(Child.name()) == "chatter" && !HasChatter(&Model))
 					{
-						ViewLacks(View, "model '" + Model.NameText + "' has no chatter: it does not inherit mail.thread or mail.activity.mixin");
+						Of.Lacks(Child, "model '" + Model.NameText + "' has no chatter: it does not inherit mail.thread or mail.activity.mixin");
 					}
-					CheckFields(View, Child, Model);
+					CheckFields(Of, Child, Model);
 					continue;
 				}
 				const char* Name = Child.attribute("name").value();
-				const FField* const Field = Model.FieldNamed(FindPermanentName(Name)); // looked up, not added: a name nobody has is no field
+				const FField* const Field = Of.FieldShownBy(Model, Name, Child);
 				if (Field == nullptr)
 				{
-					ViewLacks(View, "model '" + Model.NameText + "' has no field '" + Name + "'");
+					Of.Lacks(Child, "model '" + Model.NameText + "' has no field '" + Name + "'");
 				}
-				CheckWidget(View, Child, *Field);
+				CheckWidget(Of, Child, *Field);
+				CheckLimit(Of, Child, *Field);
+				CheckFieldAttributes(Of, Child, Model, *Field);
 				const FModelClass* const Other = Field->LinkedModel;
 				for (const pugi::xml_node& Inner : Child.children())
 				{
 					if ((Other != nullptr) && Inner.type() == pugi::node_element && IsSubview(Inner.name()))
 					{
-						CheckFields(View, Inner, *Other);
+						CheckScreenAttributes(Of, Inner, *Other);
+						CheckFields(Of, Inner, *Other);
 					}
 				}
 			}
@@ -247,7 +379,7 @@ namespace Strata::Core
 
 		// What a <graph> or <pivot> measures is a number kept in the table, and what it groups by is kept
 		// there too: the database does the adding up.
-		void CheckTotals(const FRecordset& View, const pugi::xml_node& Root, const FModelClass& Model)
+		void CheckTotals(const FChecking& Of, const pugi::xml_node& Root, const FModelClass& Model)
 		{
 			for (const pugi::xml_node& Child : Root.children("field"))
 			{
@@ -258,21 +390,19 @@ namespace Strata::Core
 				const bool bNumber = Field.Type == ST_F_INT || Field.Type == ST_F_FLOAT || Field.Type == ST_F_MONETARY;
 				if (!Use.empty() && Use != "measure" && Use != "row" && Use != "col")
 				{
-					ViewFail(View, "field '" + Name + "' has type=\"" + std::string(Use) + R"(": it is "measure", "row" or "col")");
+					Of.Fail(Child, "field '" + Name + "' has type=\"" + std::string(Use) + R"(": it is "measure", "row" or "col")");
 				}
 				if (Use == "measure" && (!bNumber || !Field.Stored()))
 				{
-					ViewFail(View, "field '" + Name + "' cannot be a measure: only a stored number can be added up");
+					Of.Fail(Child, "field '" + Name + "' cannot be a measure: only a stored number can be added up");
 				}
 				if (!Use.empty() && !Field.Stored() && Field.Type != ST_F_MANY2MANY)
 				{
-					ViewFail(View, "records cannot be grouped by '" + Name + "': it is not stored");
+					Of.Fail(Child, "records cannot be grouped by '" + Name + "': it is not stored");
 				}
-				static constexpr auto Known = FixedSet<std::string_view>({"hour", "day", "week", "month", "quarter", "year"});
-				const bool bDate = Field.Type == ST_F_DATETIME || (Field.Type == ST_F_DATE && Part != "hour");
-				if (!Part.empty() && (!bDate || !Known.contains(Part)))
+				if (!Part.empty() && !IsPartOf(Field, Part))
 				{
-					ViewFail(View, "field '" + Name + "' has interval=\"" + std::string(Part) + "\": a date is grouped by day, week, month, quarter or year, a moment by hour as well");
+					Of.Fail(Child, "field '" + Name + "' has interval=\"" + std::string(Part) + "\": a date is grouped by day, week, month, quarter or year, a moment by hour as well");
 				}
 			}
 		}
@@ -283,8 +413,8 @@ namespace Strata::Core
 		class FTimesCheck
 		{
 		public:
-			FTimesCheck(const FRecordset& InView, const pugi::xml_node& InRoot, const FModelClass& InModel) noexcept
-				: View(&InView), Root(InRoot), Model(&InModel)
+			FTimesCheck(const FChecking& InOf, const pugi::xml_node& InRoot, const FModelClass& InModel) noexcept
+				: Of(&InOf), Root(InRoot), Model(&InModel)
 			{
 			}
 
@@ -295,14 +425,14 @@ namespace Strata::Core
 				const FField* Last = Named("date_stop", false);
 				if ((Last != nullptr) && Last->Type != First.Type)
 				{
-					ViewFail(*View, "date_start and date_stop are two days or two moments, not one of each");
+					Of->Fail(Root, "date_start and date_stop are two days or two moments, not one of each");
 				}
 				CheckFirstPlan(First);
 				CheckScales();
 			}
 
 		private:
-			const FRecordset* View;
+			const FChecking* Of;
 			pugi::xml_node Root;
 			const FModelClass* Model;
 
@@ -314,10 +444,10 @@ namespace Strata::Core
 				{
 					return nullptr;
 				}
-				const FField* const Field = Model->FieldNamed(FindPermanentName(Name));
+				const FField* const Field = Of->FieldInAttribute(*Model, Attribute, Root);
 				if (Field == nullptr)
 				{
-					ViewLacks(*View, std::string(Attribute) + "=\"" + std::string(Name) + "\" names no field of '" + Model->NameText + "'");
+					Of->Lacks(Root, std::string(Attribute) + "=\"" + std::string(Name) + "\" names no field of '" + Model->NameText + "'");
 				}
 				return Field;
 			}
@@ -328,7 +458,7 @@ namespace Strata::Core
 				const FField* Field = Named(Attribute, bNeeded);
 				if (Field && !Fits(*Field))
 				{
-					ViewFail(*View, std::string(Attribute) + "=\"" + Root.attribute(Attribute).value() + "\" is not " + What);
+					Of->Fail(Root, std::string(Attribute) + "=\"" + Root.attribute(Attribute).value() + "\" is not " + What);
 				}
 			}
 
@@ -363,7 +493,7 @@ namespace Strata::Core
 			{
 				if (Root.attribute("first_date_start").empty() != Root.attribute("first_date_stop").empty())
 				{
-					ViewFail(*View, "first_date_start and first_date_stop go together");
+					Of->Fail(Root, "first_date_start and first_date_stop go together");
 				}
 				for (const char* Attribute : {"first_date_start", "first_date_stop"})
 				{
@@ -380,53 +510,49 @@ namespace Strata::Core
 					const std::string_view Scale = Root.attribute(Attribute).value();
 					if (!Scale.empty() && !Scales.contains(Scale))
 					{
-						ViewFail(*View, std::string(Attribute) + "=\"" + std::string(Scale) + "\" is none of year, quarter, month, week, day and hour");
+						Of->Fail(Root, std::string(Attribute) + "=\"" + std::string(Scale) + "\" is none of year, quarter, month, week, day and hour");
 					}
 				}
 			}
 		};
 
-		// What a <document> says of the whole: whom it is written to is a contact, and roles are for its parts, since whoever may
-		// read a record may print it.
-		void CheckDocument(const FRecordset& View, const pugi::xml_node& Root, const FModelClass& Model)
+		// What a <document> says of the whole: whom it is written to is a contact.
+		void CheckDocument(const FChecking& Of, const pugi::xml_node& Root, const FModelClass& Model)
 		{
-			if (Root.attribute("groups") != nullptr)
-			{
-				ViewFail(View, "groups on the outermost <document> would keep it from nobody: write it on the parts inside");
-			}
 			const std::string Name = Root.attribute("address").value();
-			const FField* const Field = Name.empty() ? nullptr : Model.FieldNamed(FindPermanentName(Name));
+			const FField* const Field = Name.empty() ? nullptr : Of.FieldInAttribute(Model, "address", Root);
 			const FModelClass* const Linked = (Field != nullptr) ? Field->LinkedModel : nullptr;
 			if (!Name.empty() && ((Linked == nullptr) || Linked->NameText != "res.partner"))
 			{
-				ViewFail(View, "address=\"" + Name + "\" names no link of '" + Model.NameText + "' to a contact");
+				Of.Fail(Root, "address=\"" + Name + "\" names no link of '" + Model.NameText + "' to a contact");
 			}
 		}
 
 		// A view of this model, all of it: `Top` is its outermost element.
-		void CheckAgainstModel(const FRecordset& View, const pugi::xml_node& Top, const FModelClass& Model)
+		void CheckAgainstModel(const FChecking& Of, const pugi::xml_node& Top, const FModelClass& Model)
 		{
 			const std::string_view Tag = Top.name();
-			CheckFields(View, Top, Model);
-			if (Tag == "form")
+			CheckScreenAttributes(Of, Top, Model);
+			CheckFields(Of, Top, Model);
+			if (HasLabels(Tag))
 			{
-				CheckLabels(View, Top, Model);
+				CheckLabels(Of, Top, Model);
 			}
 			if (Tag == "graph" || Tag == "pivot")
 			{
-				CheckTotals(View, Top, Model);
+				CheckTotals(Of, Top, Model);
 			}
 			if (Tag == "activity" && Model.Find(FindPermanentName("activity_ids")) < 0)
 			{
-				ViewLacks(View, "model '" + Model.NameText + "' has no activities: it does not inherit mail.activity.mixin");
+				Of.Lacks(Top, "model '" + Model.NameText + "' has no activities: it does not inherit mail.activity.mixin");
 			}
 			if (Tag == "calendar" || Tag == "gantt")
 			{
-				FTimesCheck(View, Top, Model).CheckAll();
+				FTimesCheck(Of, Top, Model).CheckAll();
 			}
 			if (Tag == "document")
 			{
-				CheckDocument(View, Top, Model);
+				CheckDocument(Of, Top, Model);
 			}
 		}
 
@@ -434,40 +560,56 @@ namespace Strata::Core
 
 	void CheckView(const FRecordset& View)
 	{
+		pugi::xml_document Document;
+		if (IsOwnChanges(View))
+		{
+			CheckOwnView(View);
+			if (View.Get("inherit_id").IsNull())
+			{ // changes to a screen made from the fields: they are left out where they do not fit, as a layer's are
+				return;
+			}
+		}
 		if (View.Get("layer").AsBool() && !IsExtension(View))
 		{
 			ViewFail(View, "a layer is changes to another view; one that stands on its own cannot be one");
 		}
 		const FRecordset Root = RootOf(View);
-		pugi::xml_document Document;
 		CombineView(View.Env(), Root, Document);
-		CheckWhole(View, Root, Document.document_element());
+		CheckWhole(View, KindOf(Root), Document.document_element());
+		if (SaysHowScreensBehave(View.Get("arch_db").AsStr()))
+		{ // with marks, which count towards how long a view may be: not for every view
+			pugi::xml_document Marked;
+			CombineView(View.Env(), Root, Marked, {.bMarks = true});
+			CheckWhole(View, KindOf(Root), Marked.document_element(), nullptr, IsOwnChanges(View) ? OwnMark : std::to_string(View.Id()));
+		}
 	}
 
-	void CheckWhole(const FRecordset& View, const FRecordset& Root, const pugi::xml_node& Top)
+	void CheckWhole(const FRecordset& View, const FViewKind& Kind, const pugi::xml_node& Top, FEnv* Asker, std::string_view Whose)
 	{
-		const std::string ModelName = Root.Get("model").IsNull() ? std::string() : std::string(Root.Get("model").AsStr());
-		const std::string Type = Root.Get("type").IsNull() ? std::string() : std::string(Root.Get("type").AsStr());
+		const FChecking Of(View, Asker, Whose);
 		const std::string_view Tag = Top.name();
-		if (!Type.empty() && Tag != Type && !(Type == "list" && Tag == "tree"))
+		if (!Kind.Type.empty() && Tag != Kind.Type && !(Kind.Type == "list" && Tag == "tree"))
 		{
-			ViewFail(View, "it is a <" + std::string(Tag) + ">, but its type says '" + Type + "'");
+			Of.Fail(Top, "it is a <" + std::string(Tag) + ">, but its type says '" + Kind.Type + "'");
 		}
-		if (Top.attribute("and_groups") != nullptr)
-		{
-			ViewFail(View, "and_groups on the outermost element would keep it from nobody: write it on the parts inside");
+		for (const std::string_view Roles : {"groups", "and_groups"})
+		{ // a view is for whoever may read its records
+			if (Top.attribute(std::string(Roles).c_str()) != nullptr)
+			{
+				Of.Fail(Top, std::string(Roles) + " on the outermost element would keep it from nobody: write it on the parts inside");
+			}
 		}
-		if (ModelName.empty())
+		if (Kind.Model.empty())
 		{
 			return;
 		}
-		RefuseTemplateTags(View, Top);
-		const FModelClass* Model = HostEnv(View)->ModelRegistry->Get(FindPermanentName(ModelName));
+		RefuseTemplateTags(Of, Top);
+		const FModelClass* Model = HostEnv(View)->ModelRegistry->Get(FindPermanentName(Kind.Model));
 		if (Model == nullptr)
 		{
-			ViewFail(View, "there is no model '" + ModelName + "' (is the app that has it in \"depends\"?)");
+			Of.Fail(Top, "there is no model '" + Kind.Model + "' (is the app that has it in \"depends\"?)");
 		}
-		CheckAgainstModel(View, Top, *Model);
+		CheckAgainstModel(Of, Top, *Model);
 	}
 
 } // namespace Strata::Core

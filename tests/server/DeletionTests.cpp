@@ -1242,7 +1242,7 @@ namespace
 		});
 		Run("big deletes: a step tries again where somebody else was at the same records, or it took too long, and nowhere else", []
 		{
-			for (const char* Passes : {"40001", "55P03", "57014"})
+			for (const char* Passes : {"40001", "55P03", "57014", "53200"})
 			{
 				CHECK(Core::MayPassNextTime(Core::RefusalWords(Passes)));
 			}

@@ -14,6 +14,7 @@
 #include "basics/Crypto.h"
 #include "basics/WithoutThrowing.h"
 #include "basics/WorkMeasure.h"
+#include "live/ChangeLog.h"
 #include "live/Presence.h"
 #include "login/LoginSlowdown.h"
 #include "login/Passwords.h"
@@ -22,6 +23,7 @@
 #include "records/Connections.h"
 #include "records/Files.h"
 #include "server/Certificate.h"
+#include "server/DeprecatedUse.h"
 #include "server/FormBody.h"
 #include "server/Gate.h"
 #include "server/HttpEdge.h"
@@ -113,6 +115,7 @@ namespace Strata::Server
 			if (bApps)
 			{
 				Out = ChangeApps(Who, Method, Parts, Body);
+				Live::Changes().NoteSaver(Who.Uid); // the system made the change, and it is theirs; after a mere look the main database is asked, no more
 			}
 			else if (bFiles)
 			{
@@ -120,7 +123,7 @@ namespace Strata::Server
 			}
 			else
 			{
-				Out = bCertificate ? AnswerCertificate(Who, Method, Path, Body, In) : Route(Who, Method, Path, Body);
+				Out = bCertificate ? AnswerCertificate(Who, Method, Path, Body, In) : Route(Who, Method, Path, Body, PersonsHolder(Who.Uid, In).Number);
 			}
 			// untested (always so; never so): whoever is inside goes out and in again; outside, only the cookie is made
 			if (bApps)
@@ -215,15 +218,16 @@ namespace Strata::Server
 				return AnswerAgent(Method, Body, In);
 			}
 			const bool bOnlyLooks = Parts.size() == 2 && Parts.at(1) == "live"; // a screen left open: its login ends as if it were closed
-			std::optional<Live::FTurns::FTurn> Turn;
-			if (bOnlyLooks && !Turn.emplace(Live::Looks()).IsMine())
-			{
-				return LookLater();
-			}
 			const Core::Auth::FWho Who = Session::Identify(In, !bOnlyLooks && !Session::IsAskedByItself(In));
 			if (std::optional<FReply> Refused = Session::RefusedBeforeAnything(Who, In))
 			{
 				return std::move(*Refused);
+			}
+			// Only once it is known whose it is: a stranger takes no turn, and nobody all of them (544).
+			const FHeldTurn Turn = bOnlyLooks ? TakeTurn(LookTurns(), PersonsHolder(Who.Uid, In), EWhenFull::GoWithout) : nullptr;
+			if (bOnlyLooks && !Turn)
+			{
+				return LookLater();
 			}
 			return AnswerInTurn(Who, Method, Path, Body, In, Parts, Inside, bOnlyLooks ? EWhenFull::GoWithout : EWhenFull::Wait);
 		}
@@ -235,11 +239,21 @@ namespace Strata::Server
 		// Outside what is done again after a clash with somebody else's work: every try is a part of the same request's time.
 		const Core::FWorkMeasure Measure{std::chrono::seconds(Core::GWholeRequestSeconds.load())};
 		LimitDemoWriting();
-		return AnswerOrProblem(Method + " " + Path, [&]
+		FDeprecatedUse Uses;
+		static_cast<void>(Live::TakeSavedHere()); // what this thread did before is not this request's
+		FReply Out = AnswerOrProblem(Method + " " + Path, [&]
 		{
 			Core::FWorkMeasure::AnswerIs(0); // a try before this one is gone, with its answer
 			return Answer(Method, Path, Body, In, bCounted);
 		});
+		Uses.Say(Out, Path);
+		// Also where the request was refused in the end: what an app kept by itself stays kept (told by the change log, where
+		// anybody listens to it). Not for an API key, which keeps no cookies.
+		if (const Session::FSentHeaders Sent(In); Live::TakeSavedHere() && !Sent.SessionToken().empty())
+		{
+			Out.Headers.emplace_back("Set-Cookie", Sent.JustSavedCookie());
+		}
+		return Out;
 	}
 
 	// How long after the start a certificate is first asked for: the server answers the certificate authority by then.
@@ -284,12 +298,12 @@ namespace Strata::Server
 			{
 				FileRounds.LookAfterFiles([this](const std::function<void()>& Work)
 				{
-					if (bAsked) // untested: a server that stops while files are brought over is only slower to stop
+					if (bAsked) // untested (never so): a server that stops while files are brought over is only slower to stop
 					{
 						return false; // untested: as above
 					}
 					const FInside Inside(Gate());
-					if (Core::IsLeftBehind()) // untested: the round of files ends as at a stop, and the next hour begins another
+					if (Core::IsLeftBehind()) // untested (never so): the round of files ends as at a stop, and the next hour begins another
 					{
 						return false; // untested: as above
 					}

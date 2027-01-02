@@ -21,6 +21,8 @@
 #include <openssl/pem.h>
 #include <openssl/x509v3.h>
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -39,6 +41,7 @@
 #include <openssl/x509.h>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace Strata;
@@ -239,6 +242,25 @@ namespace
 			// A body is never kept, however big: a request on the open port could otherwise fill the memory.
 			const std::string Big = Pretend::SentAsWritten(Answers.Port(), {"GET /.well-known/acme-challenge/good-Token_1 HTTP/1.1\r\nHost: erp.example.com\r\nConnection: close\r\nContent-Length: 1048576\r\n\r\n", std::string(size_t{1} << 20U, 'x')});
 			CHECK(Big.starts_with("HTTP/1.1 413"));
+			// Nobody holds a thread by sending slowly: a whole request has five seconds, not each piece of it (560).
+			std::vector<std::string> Slowly{"GET /.well-known/acme-challenge/good-Token_1 HTTP/1.1\r\nHost: erp.example.com\r\nX-Slow: "};
+			Slowly.insert(Slowly.end(), 7, "a");
+			Slowly.emplace_back("\r\n\r\n");
+			CHECK(!Has(Pretend::SentAsWritten(Answers.Port(), Slowly, std::chrono::seconds(1)), " 200 "));
+			const std::string Once = Pretend::SentAsWritten(Answers.Port(), {"GET /.well-known/acme-challenge/good-Token_1 HTTP/1.1\r\nHost: erp.example.com\r\n\r\n"});
+			CHECK(Has(Once, " 200 ") && Has(Once, "Connection: close"));
+			// Many at once are all told the same, and what was kept a moment before is there.
+			Challenge("just-now", "just-now.thumb", 5);
+			std::atomic<int> Told{0};
+			{
+				std::vector<std::jthread> Many;
+				for (int At = 0; At < 12; ++At)
+				{
+					Many.emplace_back([&]
+					{ Told += Get("/.well-known/acme-challenge/just-now").Body == "just-now.thumb" ? 1 : 0; });
+				}
+			}
+			CHECK_EQ(Told.load(), 12);
 			Place.ChallengePort = Answers.Port();
 			Server::FChallengeServer Second;
 			CHECK(!Second.Start("127.0.0.1", Place, 8443, ErrorText));

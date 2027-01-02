@@ -38,10 +38,6 @@ namespace Strata::Core::Auth::TwoFactor
 			static TKeptToTheEnd<std::function<int64_t()>> const Clock;
 			return *Clock; // a test's, which takes it back
 		}
-		int64_t NowMicros() noexcept
-		{
-			return FDatetimeValue::Now().Micros;
-		}
 
 		FRecordset RowOf(const Strata::FEnv& System, st_id Uid)
 		{
@@ -91,8 +87,7 @@ namespace Strata::Core::Auth::TwoFactor
 
 		std::vector<std::string> CodesLeft(const FRecordset& Row)
 		{
-			const std::string Kept = TextOf(Row, "backup_codes");
-			return Kept.empty() ? std::vector<std::string>() : ReadOutsideJson(Kept, true).get<std::vector<std::string>>();
+			return KeptList<std::string>(TextOf(Row, "backup_codes")).value_or(std::vector<std::string>()); // of what is no list none is left: the phone's codes still count
 		}
 
 		std::string AsKept(const std::vector<std::string>& Hashes)
@@ -128,13 +123,9 @@ namespace Strata::Core::Auth::TwoFactor
 			return Found;
 		}
 
-		// How long after the last wrong code the next one is looked at, in seconds.
+		// How long after the last of FreeTries wrong codes, or more, the next one is looked at, in seconds.
 		int64_t WaitAfter(int64_t Wrong) noexcept
 		{
-			if (Wrong < FreeTries)
-			{
-				return 0;
-			}
 			const auto Doublings = NumberCutTo<uint32_t>(std::min<int64_t>(Wrong, FreeTries + 10) - FreeTries);
 			return std::min<int64_t>(NumberCutTo<int64_t>(uint64_t{60} << Doublings), 3600);
 		}
@@ -237,16 +228,16 @@ namespace Strata::Core::Auth::TwoFactor
 			return EResult::CodeNeeded;
 		}
 		const int64_t Wrong = Row.Get("wrong_codes").AsInt();
-		const int64_t Now = NowMicros();
-		// review: a known browser never waits: what else bounds its tries at the code, on all servers together, and how one becomes known
-		if (!bKnownBrowser && Now - Row.Get("wrong_at").AsDatetime().Micros < WaitAfter(Wrong) * Second) // untested (< as <=): to the microsecond
+		const FDatetimeValue Now = DatabaseNow(System);
+		// review: a known browser does not wait here: it is known no longer after FreeTries wrong ones (FSessionRows::CountWrongCode)
+		if (!bKnownBrowser && Wrong >= FreeTries && Now.Micros - Row.Get("wrong_at").AsDatetime().Micros < WaitAfter(Wrong) * Second) // untested (< as <=): to the microsecond
 		{
 			return EResult::CodeLocked;
 		}
 		const bool bRight = TakeCode(System, Row, Uid, Typed);
 		if (!bRight)
 		{
-			Base::Write(Row, System.Vals({{"wrong_codes", Wrong + 1}, {"wrong_at", FValue(FDatetimeValue{Now})}}));
+			Base::Write(Row, System.Vals({{"wrong_codes", Wrong + 1}, {"wrong_at", FValue(Now)}}));
 			if (Wrong == FreeTries - 1)
 			{ // somebody knows the password: the person is to see it
 				Note(System, Uid, "codes_wrong", 0);
@@ -274,7 +265,7 @@ namespace Strata::Core::Auth::TwoFactor
 
 	int64_t NowSeconds()
 	{
-		return TestsClock() ? TestsClock()() : NowMicros() / Second;
+		return TestsClock() ? TestsClock()() : FDatetimeValue::Now().Micros / Second;
 	}
 
 	void SetClock(std::function<int64_t()> Seconds) noexcept
@@ -289,7 +280,7 @@ namespace Strata::Core::Auth::TwoFactor
 		{
 			Out.Secret = Crypto::ToBase32(Crypto::RandomBytes(20)); // as long as RFC 4226 asks for
 			const FRecordset Row = RowOf(System, By.Uid);
-			const FVals Values = System.Vals({{"user_id", FValue::Ref(By.Uid)}, {"waiting_secret", SealSeed(System, By.Uid, Out.Secret)}, {"waiting_since", FValue(FDatetimeValue::Now())}, {"waiting_wrong", int64_t{0}}});
+			const FVals Values = System.Vals({{"user_id", FValue::Ref(By.Uid)}, {"waiting_secret", SealSeed(System, By.Uid, Out.Secret)}, {"waiting_since", FValue(DatabaseNow(System))}, {"waiting_wrong", int64_t{0}}});
 			if (Row.IsEmpty())
 			{
 				Base::Create(Row, Values);
@@ -311,7 +302,7 @@ namespace Strata::Core::Auth::TwoFactor
 		const FRecordset Row = RowOf(SystemLogin.Env, Uid);
 		const std::string Secret = SeedIn(Row, "waiting_secret", Uid);
 		// untested (> as >=): to the microsecond
-		if (!bLoggedIn || Secret.empty() || NowMicros() - Row.Get("waiting_since").AsDatetime().Micros > SetUpSeconds * Second)
+		if (!bLoggedIn || Secret.empty() || DatabaseNow(SystemLogin.Env).Micros - Row.Get("waiting_since").AsDatetime().Micros > SetUpSeconds * Second)
 		{
 			Out.Result = EResult::BeginAgain;
 			return Out;

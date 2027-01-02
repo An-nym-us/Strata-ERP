@@ -122,7 +122,7 @@ namespace Strata::Server
 			{
 				const FRecordset Target = View.Related("inherit_id");
 				const auto Named = All.find(Target.Id());
-				// untested: no app here changes a screen of its own, and every screen of the apps has an external id
+				// untested (without): no app here changes a screen of its own, and every screen of the apps has an external id
 				if (Target.IsEmpty() || (Named != All.end() && Named->second.starts_with(App + ".")))
 				{
 					continue; // a screen of its own, or a change of one

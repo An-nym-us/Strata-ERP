@@ -57,6 +57,26 @@ namespace
 			});
 		});
 
+		Run("purchase prices: where one of a vendor's prices is chosen, each says from how much and what it costs behind the vendor's name", []
+		{
+			const FPurchaseWorld World;
+			const st_id Few = FPurchaseWorld::Charges(World.Acme, World.Product, 10.5);
+			const st_id Many = FPurchaseWorld::Charges(World.Acme, World.Product, 80, {{"min_qty", FValue(12.0)}, {"uom_id", FValue::Ref(World.Dozens)}});
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Prices = Env["product.supplierinfo"];
+				const std::string Dozens(Env["uom.uom"].Browse({World.Dozens}).Get("name").AsStr());
+				const std::string OfMany(Base::DisplayName(Prices.Browse({Many})));
+				CHECK(OfMany.starts_with("Acme (12"));
+				CHECK(OfMany.find(" " + Dozens + " - ") != std::string::npos);
+				CHECK(OfMany.find("80.00") != std::string::npos);
+				const std::string OfFew(Base::DisplayName(Prices.Browse({Few})));
+				CHECK(OfFew.starts_with("Acme (0"));
+				CHECK(OfFew.find("10.50") != std::string::npos);
+				CHECK_EQ(std::string(Base::DisplayName(Prices.Browse({}))), "");
+			});
+		});
+
 		Run("purchase prices: a vendor without a price for so little leaves the price to the buyer", []
 		{
 			const FPurchaseWorld World;

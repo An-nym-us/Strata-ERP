@@ -38,7 +38,7 @@ export function offersOf(screens, names = {}) {
   const parts = searchParts(screens.search, fields, names)
   parts.groups = parts.groups.filter((group) => !ofOneCompany(fields[group.field]))
   const listed = screens.list ? listColumns(screens.list, fields).map((column) => column.field).filter((field) => !ofOneCompany(field)) : []
-  if (!parts.textFields.length && fields.name && fields.name.type === 'char' && fields.name.searchable) {
+  if (!parts.textFields.some((name) => TEXTS.includes(fields[name].type)) && fields.name && fields.name.type === 'char' && fields.name.searchable) {
     parts.textFields.push('name')
   }
   const more = [...parts.textFields.map((name) => fields[name]), ...listed].filter((field) => field.searchable && field.type !== 'binary' && field.type !== 'json' && field.type !== 'reference')

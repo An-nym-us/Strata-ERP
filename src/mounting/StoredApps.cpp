@@ -51,6 +51,7 @@ namespace Strata::Core
 
 	FStoredApps ReadStoredApps(IStore& Store)
 	{
+		const int64_t Number = Store.ClassesNumberNow(); // before the rest: a change in between is then seen the next time
 		std::set<std::string> Installed;
 		std::map<std::string, std::string> Versions;
 		std::map<std::string, std::string> Choices;
@@ -61,7 +62,7 @@ namespace Strata::Core
 		}
 		if (Installed.empty())
 		{
-			return {}; // a new database: its tables are not there yet
+			return {.ClassesNumber = Number}; // a new database: its tables are not there yet
 		}
 		// access: none, the system reads which apps are installed and the choices kept about them, before any user exists
 		const std::vector<st_id> Modules = Store.Search("ir_module_module", {}, {});
@@ -85,7 +86,7 @@ namespace Strata::Core
 				Choices[Row.at(0).Text().substr(ChoicePrefix.size())] = Row.at(1).Text();
 			}
 		}
-		return {.Installed = std::move(Installed), .Versions = std::move(Versions), .Choices = std::move(Choices), .Builds = std::move(Builds)};
+		return {.Installed = std::move(Installed), .Versions = std::move(Versions), .Choices = std::move(Choices), .ClassesNumber = Number, .Builds = std::move(Builds)};
 	}
 
 	std::set<std::string> AppsToRun(const FStoredApps& Stored, const std::set<std::string>& Off)

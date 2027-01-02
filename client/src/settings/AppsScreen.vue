@@ -16,11 +16,12 @@ import { t } from '../shared/texts.js'
 import { focus } from '../shared/focus.js'
 import AppIcon from '../shared/AppIcon.vue'
 import DialogBox from '../shared/DialogBox.vue'
+import KeptData from './KeptData.vue'
 
 export default {
   name: 'AppsScreen',
   directives: { focus },
-  components: { AppChanges, AppIcon, DialogBox },
+  components: { AppChanges, AppIcon, DialogBox, KeptData },
 
   setup(_props, { expose }) {
     expose({})
@@ -32,6 +33,7 @@ export default {
     const asking = ref(null) // { app, what }: what is asked before it is done
     const named = ref('') // the app's name as it was typed to confirm
     const looking = ref(null) // { app, changes }: what an app changes in the others, shown
+    const left = ref(null) // { app, kept }: what an app's earlier versions left, shown
     const router = useRouter()
 
     const byName = (list) => [...list].sort((one, other) => titleOf(one.name).localeCompare(titleOf(other.name)))
@@ -73,6 +75,16 @@ export default {
         looking.value = { app: app.name, changes: got }
       }
     }
+    const showKept = async (app) => {
+      const got = await attempt(() => api.changeApps(`${app.name}/kept`))
+      if (got) {
+        left.value = { app: app.name, kept: got.kept }
+      }
+    }
+    const keptChanged = (list) => {
+      left.value = null
+      apps.value = byName(list)
+    }
     const isNamed = computed(() => Boolean(asking.value) && namesApp(named.value, asking.value.app.name))
     const change = async (app, what) => {
       asking.value = null
@@ -89,7 +101,7 @@ export default {
     const along = (app) => broughtAlong(app, apps.value).map(titleOf)
     const WORKING = { install: 'Installing...', upgrade: 'Upgrading...', uninstall: 'Removing...', run_anyway: 'Trying...' }
     const STATES = { installed: 'Installed', uninstalled: 'Not installed', off: 'Switched off', refused: 'Refused' }
-    return { device, apps, typed, part, parts, busy, done, asking, named, looking, showChanges, isNamed, askUninstall, shown, look, change, along, titleOf, colorOf, staggerOf, WORKING, STATES, t }
+    return { device, apps, typed, part, parts, busy, done, asking, named, looking, showChanges, left, showKept, keptChanged, isNamed, askUninstall, shown, look, change, along, titleOf, colorOf, staggerOf, WORKING, STATES, t }
   },
 }
 </script>
@@ -120,6 +132,7 @@ export default {
             <button v-if="app.newer" class="btn primary" type="button" :disabled="Boolean(busy.what)" @click="change(app, 'upgrade')">{{ t('Upgrade to {0}', app.newer) }}</button>
             <button v-else-if="app.state === 'installed'" class="btn quiet" type="button" :disabled="Boolean(busy.what)" :title="t('Reads what the app ships again: its views, menus and records.')" @click="change(app, 'upgrade')">{{ t('Upgrade') }}</button>
             <button v-if="app.state === 'installed'" class="btn quiet" type="button" :disabled="Boolean(busy.what)" :title="t('The models and screens of other apps it changes, and the apps that change it.')" @click="showChanges(app)">{{ t('Changes') }}</button>
+            <button v-if="app.keeps" class="btn quiet" type="button" :disabled="Boolean(busy.what)" :title="t('What earlier versions of it saved and this one does not use.')" @click="showKept(app)">{{ t('Kept data') }}</button>
             <span class="grow" />
             <button v-if="app.state === 'installed' && app.name !== 'base'" class="btn quiet" type="button" :disabled="Boolean(busy.what) || Boolean(app.needed_by.length)" :title="app.needed_by.length ? t('Needed by: {0}', app.needed_by.map(titleOf).join(', ')) : ''" @click="askUninstall(app)">{{ t('Uninstall') }}</button>
             <button v-if="app.weak" class="btn danger" type="button" :disabled="Boolean(busy.what)" @click="asking = {app, what: 'run_anyway'}">{{ t('Run it anyway') }}</button>
@@ -129,6 +142,7 @@ export default {
     </transition-group>
     <div v-if="apps && !shown.length" class="empty">{{ t('No records match.') }}</div>
     <AppChanges v-if="looking" :app="looking.app" :changes="looking.changes" @close="looking = null" />
+    <KeptData v-if="left" :app="left.app" :kept="left.kept" @close="left = null" @changed="keptChanged" />
     <DialogBox v-if="asking && asking.what === 'uninstall'" question :title="t('Remove {0}?', titleOf(asking.app.name))" @close="asking = null">
       <p>{{ t('Its screens, menus and what it adds to other apps go, for everybody.') }}</p>
       <p class="goes-for-good"><b>{{ asking.records.length ? t('These records are deleted for good:') : t('It holds no records yet.') }}</b></p>

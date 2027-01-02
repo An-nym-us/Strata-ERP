@@ -227,6 +227,7 @@ namespace Strata::Core
 			void AddRules()
 			{
 				const FDeclaredRules Declared = DeclaredRules(*Env->ModelRegistry);
+				std::set<std::string> WithRow;
 				std::map<st_id, std::string> ExternalId = RuleNames(SystemEnv);
 				const FRecordset Rows = Base::Search(SystemEnv["ir.rule"], FDomain());
 				for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
@@ -244,11 +245,19 @@ namespace Strata::Core
 					if (Known != Declared.end() && Known->second.first->Abi.index == Found->second)
 					{
 						Rule.Definition = Known->second.second;
+						WithRow.insert(Known->first);
 					}
 					for (const FRights::FRule::EHow How : WaysItHolds(Row))
 					{
 						Rule.How = How;
 						Rights->AddRule(Found->second, Rule);
+					}
+				}
+				for (const auto& [Id, Rule] : Declared)
+				{ // what is declared in records may be known here before the rows of its rules: closed to everybody until they are there
+					if (Rule.first->bFromRecords && !WithRow.contains(Id))
+					{
+						Rights->AddRule(Rule.first->Abi.index, FRights::FRule{.How = FRights::FRule::EHow::Global, .Perms = ST_PERM_ALL});
 					}
 				}
 			}
@@ -351,9 +360,9 @@ namespace Strata::Core
 			{
 				if (Cache && Cache->ModelClass->bAccessTable)
 				{
-					for (auto& Column : Cache->States)
+					for (uint32_t Slot = 0; Slot < Cache->States.size(); ++Slot)
 					{
-						std::ranges::fill(Column, uint8_t{0});
+						Cache->ForgetField(Slot);
 					}
 					std::fill(Cache->Gone.begin(), Cache->Gone.end(), uint8_t{0});
 				}
@@ -362,8 +371,8 @@ namespace Strata::Core
 
 	} // namespace
 
-	// What others change meanwhile: the count of changes is taken before the reading, so a plan read across a commit is not used
-	// again. What this transaction changes itself is noted before its first row is stored (NoteWritten), so that a plan which
+	// What others change meanwhile: what was changed is asked before the reading and after it, and a plan read across a commit is
+	// not given to others, who may read where that commit has not come yet. What this transaction changes itself is noted before its first row is stored (NoteWritten), so that a plan which
 	// has read any of it is never given to others.
 	std::shared_ptr<const FAccessPlan> PlanOf(FEnv* Env)
 	{
@@ -395,7 +404,7 @@ namespace Strata::Core
 		std::shared_ptr<FAccessPlan> const Built = BuildPlan(Env);
 		Built->MadeFrom = Now.Seen();
 		Env->Access.KeepPlan(Built);
-		if (!Env->Access.IsWritten())
+		if (Now.MayBeShared())
 		{
 			OwningDatabase->Access.KeepPlan(Env->Who.Uid, Env->Access.Plan());
 		}

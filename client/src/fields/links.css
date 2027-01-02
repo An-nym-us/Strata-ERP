@@ -1,0 +1,123 @@
+/* Values that open something (an address, a letter, a call) and the button that copies one. */
+
+/* ---- a value that is read ---- */
+/* An address has no spaces to be broken at: it is broken anywhere rather than going out of its place. */
+.value-link {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.value-link:hover {
+  text-decoration: underline;
+}
+
+.value-link:focus-visible,
+.copy-button .btn:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---- a box with its link beside it ---- */
+.link-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.link-field .f-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.link-field-open {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 4px;
+}
+
+.link-field-open:hover {
+  background: var(--hover);
+}
+
+:is(.link-field-open, .copy-button) svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---- the button that copies ---- */
+/* The button stays in sight however long its text is. */
+.with-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.with-copy:has(> .f-input) {
+  display: flex;
+}
+
+.with-copy > .f-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.copied-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.grid .copied-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copy-button {
+  position: relative; /* what only a screen reader reads stays by its button */
+  display: inline-flex;
+  flex: none;
+  vertical-align: middle;
+}
+
+.copy-button .btn {
+  display: grid;
+  place-items: center;
+  color: var(--ink-soft);
+}
+
+.copy-button .btn.copied {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* A line of a phone's card is lower than a button for a finger: there the text stands alone, and is copied in its record. */
+.list-card .copy-button {
+  display: none;
+}
+
+/* ---- for a finger ---- */
+:root.is-touch :is(.link-field-open, .copy-button .btn) {
+  width: var(--tap);
+  height: var(--tap);
+}
+
+/* A cell cuts off what goes out of its line, and the target of a link with it: the line takes the room above and under it that
+   the row has anyway, and shows no second line there. */
+:root.is-touch .grid td .one-line:has(> .value-link) {
+  display: block;
+  margin-block: -12px;
+  padding-block: 12px;
+  white-space: nowrap;
+}

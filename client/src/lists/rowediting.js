@@ -4,7 +4,8 @@ import { computed, onBeforeUnmount, provide, reactive, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 
 import { api } from '../server/api.js'
-import { changedValues, missingFields, reactions, startingValues } from '../forms/editing.js'
+import { troubledIn } from '../forms/date-troubles.js'
+import { changedValues, keptAnswers, missingFields, reactions, startingValues } from '../forms/editing.js'
 import { registerUnsaved } from '../forms/leaving.js'
 import { valuesAsShown } from '../shared/shown-values.js'
 import { attempt, flashSaved, notify, selfMayHaveChanged, showWarning } from '../shared/store.js'
@@ -13,8 +14,9 @@ import { t } from '../shared/texts.js'
 const copy = (value) => JSON.parse(JSON.stringify(value))
 
 // `records` gives the list's records in the order they stand in, with undefined where some were not read yet; `defaults` what its action gives new ones;
-// `added`, where given, is called with a record just made; what `whenSaved` is given, after every save.
-export function rowEditing({ model, fields, names, arch, defaults, records, added }) {
+// `added`, where given, is called with a record just made; what `whenSaved` is given, after every save. `names`: the fields a row
+// saves; `read`: those it is read with, where more is needed to show it (the currency of an amount).
+export function rowEditing({ model, fields, names, read = names, arch, defaults, records, added }) {
   // The row being typed in: { record (null for a new one), id, values, original, begun: the values it opened with, chosen: the fields given a value since, at: the column pressed }.
   const row = ref(null)
   let reacting = null // the model's answer to the last change, while it is under way
@@ -44,6 +46,11 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
       notify(t('Fill in: {0}', missing.map((name) => fields[name].label).join(', ')))
       return false
     }
+    const troubled = troubledIn(arch, fields, now.values, now.id ? now.original : {})
+    if (troubled) {
+      notify(troubled.words)
+      return false
+    }
     now.busy = true
     let clashed = false
     const done = await attempt(async () => {
@@ -62,7 +69,7 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
         Object.assign(now, { id })
       }
       // asked once: what the person just saved, as the server has it now
-      const [fresh] = (await api.model(model, 'read', { ids: [now.id], fields: names })).records
+      const [fresh] = (await api.model(model, 'read', { ids: [now.id], fields: read })).records
       if (now.record) {
         Object.assign(now.record, fresh || {})
       } else if (fresh && added) {
@@ -78,7 +85,7 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
         row.value = null
       }
       // asked once: what the server has of this record now, after the refusal
-      const [fresh] = (await api.model(model, 'read', { ids: [now.id], fields: names }).catch(() => ({ records: [] }))).records
+      const [fresh] = (await api.model(model, 'read', { ids: [now.id], fields: read }).catch(() => ({ records: [] }))).records
       if (fresh && now.record) {
         Object.assign(now.record, fresh)
       }
@@ -115,7 +122,7 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
       return
     }
     await attempt(async () => {
-      const start = await startingValues(model, fields, names, defaults)
+      const start = await startingValues(model, fields, read, defaults, { saved: names })
       open(null, start.values, start.own, 0)
       showWarning(start.warning)
     })
@@ -138,9 +145,10 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
     const now = row.value
     reacting =
       now &&
-      reactions(model, now.id, now.values, fields, names, name).then(({ values, warning }) => {
-        Object.assign(now.values, values)
-        Object.keys(values).forEach((key) => now.chosen.add(key))
+      reactions(model, now.id, now.values, fields, read, name).then(({ values, warning }) => {
+        const kept = keptAnswers(values, names, fields)
+        Object.assign(now.values, kept)
+        Object.keys(kept).forEach((key) => now.chosen.add(key))
         showWarning(warning)
       })
     return reacting

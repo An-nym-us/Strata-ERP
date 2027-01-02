@@ -1,5 +1,6 @@
 <script>
-// The line above every view of an action: its buttons (slot "left"), the search field with its filters, groupings and kept
+// The line above every view of an action: its buttons (slot "left"), the windows its view leads to from there (alwaysThere,
+// views/views.js), the search field with its filters, groupings and kept
 // searches (SearchBox.vue), what the view counts (slot "right"), the buttons that switch views, and
 // the gear: import and export everywhere, and what the view adds for the records picked in it.
 // On a phone its buttons, and the gear while records are picked, stand in the bar at the bottom (LowBar.vue), the
@@ -10,8 +11,9 @@ import { session } from '../server/api.js'
 import { printing } from '../documents/printing.js'
 import { theSearch } from './search.js'
 import { device } from '../shared/device.js'
+import { formatNumber } from '../server/moments.js'
 import { t } from '../shared/texts.js'
-import { listColumns, offered } from '../views/views.js'
+import { alwaysThere, firstOrder, listColumns, offered } from '../views/views.js'
 import ExportDialog from '../exchange/ExportDialog.vue'
 import GearMenu from './GearMenu.vue'
 import ImportDialog from '../exchange/ImportDialog.vue'
@@ -27,8 +29,9 @@ export default {
     ExportDialog, GearMenu, ImportDialog, LowBar, RouterLink, SearchBox, ViewIcon,
   },
 
-  // phone, which shows no column heads to press, offers to sort by
-  props: { crumbs: { type: Array, default: () => [] }, title: String, picked: { type: Array, default: () => [] }, acts: { type: Array, default: () => [] }, sorts: { type: Array, default: () => [] } },
+  // `shown`: where a list shows only some of what it finds, { count, ids(): asks for them }: then the gear puts those in a file, and no
+  // others. `sorts`: what a phone, which shows no column heads to press, offers to sort by
+  props: { crumbs: { type: Array, default: () => [] }, title: String, picked: { type: Array, default: () => [] }, acts: { type: Array, default: () => [] }, sorts: { type: Array, default: () => [] }, shown: { type: Object, default: null } },
 
   setup(props, { expose }) {
     expose({})
@@ -38,13 +41,22 @@ export default {
     const kinds = computed(() => search.kinds.map((each) => ({ kind: each, label: names[each] || each })))
     const views = computed(() => [{ title: '', items: kinds.value.map((one) => ({ label: one.label, kind: one.kind, on: one.kind === search.kind, run: () => search.switchTo(one.kind) })) }])
     const { list, may, documents, printers } = search.screens
+    const ways = computed(() => alwaysThere(search.screens[search.kind]))
     const dialog = ref('') // 'import' or 'export' while it is open
     const what = ref(null) // what is exported: the records picked, or all that the search finds
     const start = list ? listColumns(list, search.fields).map((column) => column.name) : []
     const exportThem = (ids) => {
-      what.value = ids ? { ids } : { domain: search.domain(), order: search.view.order || undefined }
+      what.value = ids ? { ids } : { domain: search.domain(), order: search.view.order || (search.kind === 'list' && firstOrder(list)) || undefined }
       dialog.value = 'export'
     }
+    const exportShown = async () => {
+      const ids = await props.shown.ids()
+      if (ids) {
+        exportThem([...ids])
+      }
+    }
+    const exportMost = computed(() => (props.shown ? { label: t('Export the {0} shown', formatNumber(props.shown.count)), run: exportShown } : { label: t('Export all'), run: () => exportThem(null) }))
+    const listTitle = computed(() => (props.picked.length ? (props.shown ? t('The list') : t('All of them')) : ''))
     const gear = computed(() => [
       ...(props.picked.length ? [printing(search.action.res_model, documents, [...props.picked], printers)] : []),
       {
@@ -52,15 +64,15 @@ export default {
         items: props.picked.length ? [...(session.user.may_export ? [{ label: t('Export'), run: () => exportThem([...props.picked]) }] : []), ...props.acts] : [],
       },
       {
-        title: props.picked.length ? t('All of them') : '',
-        items: [...(offered(list, may).create && session.user.may_import ? [{ label: t('Import records'), run: () => (dialog.value = 'import') }] : []), ...(session.user.may_export ? [{ label: t('Export all'), run: () => exportThem(null) }] : [])],
+        title: listTitle.value,
+        items: [...(offered(list, may).create && session.user.may_import ? [{ label: t('Import records'), run: () => (dialog.value = 'import') }] : []), ...(session.user.may_export ? [exportMost.value] : [])],
       },
     ])
     const showThem = (ids) => {
       dialog.value = ''
       search.openWithin([['id', 'in', ids]], t('Imported'))
     }
-    return { action, kind, switchTo, live, reload, device, views, theKinds: kinds, dialog, what, start, gear, showThem, t }
+    return { action, kind, switchTo, live, reload, device, ways, openFrom: search.openFrom, views, theKinds: kinds, dialog, what, start, gear, showThem, t }
   },
 }
 </script>
@@ -68,7 +80,7 @@ export default {
 <template>
   <div class="cp">
     <div class="cp-left">
-      <LowBar><slot name="left" /></LowBar>
+      <LowBar><slot name="left" /><button v-for="node in ways" :key="node.attrs.name" class="btn" type="button" :title="node.attrs.help || null" @click="openFrom(0, node.attrs.name)">{{ node.attrs.string }}</button></LowBar>
       <h1 class="crumbs title"><template v-for="(crumb, at) in crumbs" :key="at"><RouterLink class="crumb" :to="crumb.to">{{ crumb.label }}</RouterLink><span class="crumb-sep">/</span></template><span class="crumb-here">{{ title || action.name }}</span></h1>
       <LowBar v-if="$slots.after"><slot name="after" /></LowBar>
     </div>

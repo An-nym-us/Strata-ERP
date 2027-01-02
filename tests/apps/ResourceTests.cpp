@@ -7,6 +7,7 @@
 #include "Strata/Server.h"
 #include "resource/WorkingTime.h"
 
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -56,6 +57,14 @@ namespace
 			CHECK_EQ(End(Week, At(1, 6), 0), "2024-01-01 06:00:00"); // nothing to do is over at once, worked or not
 			CHECK_EQ(End(Week, At(1, 9), 0.25), "2024-01-01 09:15:00");
 			CHECK_EQ(End(Week, At(1, 9), 40.0 * 52 * 11), "never");
+			const Resource::FWorkingTime Always; // every hour of every day
+			CHECK_EQ(End(Always, At(1, 9), 24.0 * 366), "2025-01-01 09:00:00");
+			for (const double Far : {24.0 * 366 * 1000 + 1, 2.6e9, 1e300, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+			{ // more than a moment can be away: never, not a day long gone (615)
+				CHECK_EQ(End(Always, At(1, 9), Far), "never");
+				CHECK_EQ(End(Week, At(1, 9), Far), "never");
+			}
+			CHECK_EQ(End(Week, At(1, 9), -1e300).substr(0, 5), "1021-");
 		});
 		Run("resource: how many hours are worked between two moments", []
 		{

@@ -133,7 +133,9 @@ namespace Strata::Core
 		// Records on their way out count as kept from the user, so that the checks that end early without rules see them
 		// too: a record loaded before it was marked is not read after (S15).
 		// One gate for who reaches a record; asking it costs a copy of what is being deleted, kept by the environment
-		// untested: only a record loaded in the instant before another server marks it reaches these checks
+		// The checks say the same when they are asked for nothing; and of what is on its way out only a record loaded in the
+		// instant before another server marks it reaches them.
+		// untested (always so; without "!NotOnTheirWayOut): as above
 		return Plan.Everywhere->IsNarrowed(Model, Perm) || DiffersByCompany(Plan, Model, Perm) || !NotOnTheirWayOut(Env, Model).empty() || !NoHostSettings(Env, Model).empty();
 	}
 

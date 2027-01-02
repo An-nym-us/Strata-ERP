@@ -103,7 +103,7 @@ namespace Strata::Server::Session
 		Routes["twofactor/confirm"] = {.Get = nullptr, .Post = ConfirmTwoFactor, .Who = FRoute::EWho::Session, .WhoGets = FRoute::EWho::Session, .bSettingUp = true};
 		Routes["twofactor/codes"] = {.Get = nullptr, .Post = NewCodes};
 		Routes["twofactor/off"] = {.Get = nullptr, .Post = EndTwoFactor};
-		Routes["twofactor/of"] = {.Get = nullptr, .Post = TwoFactorOfAnother};
+		Routes["twofactor/of"] = {.Get = nullptr, .Post = TwoFactorOfAnother, .bPostOnlyReads = true};
 	}
 
 } // namespace Strata::Server::Session

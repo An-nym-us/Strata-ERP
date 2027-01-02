@@ -210,6 +210,7 @@ namespace Strata::Core
 		if (!Env.bDraft || Model->Rules.empty()) // untested (without "Model->Rules.empty()"): only the time a savepoint takes
 		{
 			Store.Update(Model->Table, Ids, Values);
+			NoteKept(Env, Model, Ids);
 			return;
 		}
 		FRow Sent = Values;

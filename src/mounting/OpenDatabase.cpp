@@ -8,6 +8,7 @@
 #include "mounting/AppVersions.h"
 #include "mounting/Apps.h"
 #include "mounting/AppsTurn.h"
+#include "mounting/DeclareHooks.h"
 #include "mounting/Runtime.h"
 #include "mounting/StoredApps.h"
 #include "records/Environment.h"
@@ -155,6 +156,10 @@ namespace Strata::Host
 				}
 				throw FError(AppsNamed(Upgraded) + " could not be brought up to date as the database opened, and the upgrade was taken back but for the new tables, " +
 				             "columns and rules of the database, which stay until a server sets the apps up again: " + Problem.what());
+			}
+			if (Had.empty() || !What.Fresh.empty() || !What.Again.empty() || !Upgraded.empty()) // untested (always so): asked once more, and nothing is found to do
+			{
+				AskAfterSetUp(Database, Turn, SetUpOrder(Runtime, Want));
 			}
 			if (!What.BuildUnnoted.empty())
 			{

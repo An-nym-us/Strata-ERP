@@ -229,7 +229,7 @@ namespace Strata::Server
 		FJson Out = FJson::array();
 		const Strata::FEnv Asking(ClientRequest.Env()->Raw());
 		// Whoever opens a model with documents holds base.group_user today, which may read printers; this is for portal users.
-		// untested: no user who may open documents lacks the right to read printers yet
+		// untested (never so): no user who may open documents lacks the right to read printers yet
 		if (!Core::IsOperationAllowed(ClientRequest.Env(), PrinterModel(ClientRequest), ST_PERM_READ))
 		{
 			return Out;

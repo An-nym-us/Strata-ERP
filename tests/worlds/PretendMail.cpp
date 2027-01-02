@@ -6,6 +6,8 @@
 #	include <WS2tcpip.h>
 #else
 #	include <netdb.h>
+#	include <netinet/in.h>
+#	include <netinet/tcp.h>
 #	include <poll.h>
 #	include <sys/select.h>
 #	include <sys/socket.h>
@@ -233,6 +235,10 @@ namespace Pretend
 			FSocketTalk(FHandle InHandle, FContext InContext) noexcept
 				: Handle(InHandle), Context(std::move(InContext))
 			{
+				// What is written goes at once: held back until the other end has confirmed what came before, each answer in pieces takes 40 ms longer.
+				constexpr int Yes = 1;
+				const void* const On = &Yes;
+				setsockopt(Handle, IPPROTO_TCP, TCP_NODELAY, static_cast<const char*>(On), sizeof Yes);
 			}
 			FSocketTalk(const FSocketTalk&) = delete;
 			FSocketTalk& operator=(const FSocketTalk&) = delete;
@@ -410,6 +416,20 @@ namespace Pretend
 	}
 
 	FTalk::~FTalk() = default;
+
+	bool TalkTo(const std::string& Address, int Port, const std::function<void(FTalk&)>& Say)
+	{
+		FPlace Server(Address, Port);
+		const FHandle Connection = socket(Server.Bytes.ss_family, SOCK_STREAM, 0);
+		const bool bConnected = connect(Connection, Server.Get(), Server.Size) == 0;
+		if (bConnected)
+		{
+			FSocketTalk Talking(Connection, nullptr);
+			Say(Talking);
+		}
+		CloseHandleOf(Connection);
+		return bConnected;
+	}
 
 	bool FHeardLines::Hear(FTalk& Talk, std::string& Line)
 	{

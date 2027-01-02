@@ -18,17 +18,6 @@
                 <button type="linked" name="stock.move.line.product_id" invisible="1"/>
                 <button type="linked" name="stock.scrap.product_id" invisible="1"/>
             </xpath>
-            <xpath expr="//notebook" position="before">
-                <group string="Stock" name="stock_part" invisible="type != 'consu' or not id" groups="stock.group_stock_user">
-                    <group name="stock_figures">
-                        <field name="free_qty"/>
-                    </group>
-                    <group name="stock_on_its_way">
-                        <field name="incoming_qty"/>
-                        <field name="outgoing_qty"/>
-                    </group>
-                </group>
-            </xpath>
         </field>
     </record>
     <record id="view_product_list_stock" model="ir.ui.view">
@@ -38,6 +27,9 @@
         <field name="arch" type="xml">
             <field name="list_price" position="after">
                 <field name="qty_available" groups="stock.group_stock_user"/>
+                <field name="free_qty" groups="stock.group_stock_user"/>
+                <field name="incoming_qty" optional="hide" groups="stock.group_stock_user"/>
+                <field name="outgoing_qty" optional="hide" groups="stock.group_stock_user"/>
                 <field name="virtual_available" groups="stock.group_stock_user"/>
             </field>
         </field>

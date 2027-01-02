@@ -113,6 +113,9 @@ function findBash() {
 }
 export const bash = findBash()
 export const withBash = { skip: bash ? false : 'needs bash' }
+// The installer needs Python; Windows has a placeholder of that name, which only says where to get one.
+const countsWithPython = () => spawnSync(bash, ['-c', 'python3 -I -c "print(6 * 7)"'], { encoding: 'utf8' }).stdout?.trim() === '42'
+export const withPython = { skip: withBash.skip || (countsWithPython() ? false : 'needs python3 for bash') }
 export const forBash = (path) => path.replace(/^([A-Za-z]):/u, (_, drive) => `/${drive.toLowerCase()}`).replaceAll('\\', '/')
 
 // Loads the installer's functions, moves its folders into a test's own, and puts a recorder in the place of every program

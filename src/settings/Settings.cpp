@@ -245,7 +245,7 @@ namespace Strata::Core
 			ReadValues(Env, *Built);
 			ReadBranches(Env, *Built);
 			Env->Access.KeepSettings(Built);
-			if (!Env->Access.IsWritten()) // untested (never so): the settings are then read again, which is only slower
+			if (Now.MayBeShared()) // untested (never so): the settings are then read again, which is only slower
 			{
 				OwningDatabase->Access.KeepSettings(Env->Access.Settings()); // untested: without it everyone reads them for themselves, which only takes longer
 			}

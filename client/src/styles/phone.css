@@ -538,6 +538,29 @@
   background: var(--paper);
 }
 
+/* The places in the counter: as high to a finger as any button, and no higher to the eye, so that nothing moves when one types there. */
+:root.is-phone :is(.places, .places-all, .places-box) {
+  position: relative;
+}
+
+:root.is-phone :is(.places, .places-all)::after {
+  position: absolute;
+  inset: 50% -6px auto;
+  height: var(--tap);
+  content: "";
+  transform: translateY(-50%);
+}
+
+:root.is-phone .places-box {
+  height: var(--tap);
+  margin-block: calc((28px - var(--tap)) / 2);
+  border-radius: 12px;
+}
+
+:root.is-phone .places-all {
+  width: 32px;
+}
+
 /* What is searched for already is a row of its own under it, as wide as the screen, and scrolls inside itself. */
 :root.is-phone .facets {
   display: flex;
@@ -605,7 +628,7 @@
   box-shadow: var(--card-shadow);
 }
 
-:root.is-phone :is(.list-card, .card, .agenda-row):active {
+:root.is-phone :is(.list-card, .card, .agenda-row):where(:not(.still)):active {
   background-color: var(--hover);
 }
 
@@ -790,26 +813,6 @@ button.list-card-tick {
   text-overflow: ellipsis;
   font-size: 12.5px;
   font-weight: 400;
-}
-
-.pill {
-  max-width: 100%;
-  height: 22px;
-  margin-top: 1px;
-  padding: 0 10px;
-  overflow: hidden;
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--tone) 22%, var(--paper));
-  color: color-mix(in srgb, var(--tone) 55%, var(--ink));
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 22px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pill.danger {
-  --tone: var(--danger);
 }
 
 .list-card.coming i {

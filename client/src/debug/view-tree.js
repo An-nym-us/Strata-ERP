@@ -2,6 +2,7 @@
 // unfolded, where a search text is found, and the XPath an app would write to change an
 // element. No screen and no server: ViewTree.vue draws what these functions give.
 import { parseXml } from '../views/xml.js'
+import { OWN, splitMarks } from './view-marks.js'
 
 // A row path begins at the one outermost element, "0"; each step is the child's place in
 // the parser's children list, text between elements included.
@@ -14,7 +15,7 @@ export function readViewTree(text) {
     return { root: null, problem: 'The view is empty.' }
   }
   try {
-    return { root: parseXml(source), problem: '' }
+    return { root: splitMarks(parseXml(source)), problem: '' }
   } catch (error) {
     return { root: null, problem: String(error.message) }
   }
@@ -79,7 +80,7 @@ export function treeRows(root, open, search) {
     const children = node.children || []
     const folds = children.some(isRowChild)
     const isOpen = folds && unfolded.has(path)
-    rows.push({ path, depth, tag: node.tag, attrs: Object.entries(node.attrs || {}), text: '', folds, isOpen, found: found.has(path) })
+    rows.push({ path, depth, tag: node.tag, attrs: Object.entries(node.attrs || {}), text: '', folds, isOpen, found: found.has(path), ...(node.marks ? { marks: node.marks } : {}) })
     if (isOpen) {
       for (let at = children.length - 1; at >= 0; at -= 1) {
         if (isRowChild(children[at])) {
@@ -126,9 +127,16 @@ function foldablePaths(root, deepest = Infinity) {
   return paths
 }
 
-// The paths unfolded when a view is first shown: its two outermost levels that can fold.
+// The paths of the elements that were changed on the screen itself.
+function ownPaths(node, path = ROOT_PATH) {
+  const mine = node.marks && [node.marks.from, ...node.marks.changed].some(({ view }) => view === OWN) ? [path] : []
+  return mine.concat(...(node.children || []).map((child, at) => (child.tag ? ownPaths(child, `${path}/${at}`) : [])))
+}
+
+// The paths unfolded when a view is first shown: its two outermost levels that can fold, and what hides a change made on the
+// screen itself.
 export function initiallyOpen(root) {
-  return new Set(foldablePaths(root, 1))
+  return new Set([...foldablePaths(root, 1), ...(root ? ownPaths(root) : []).flatMap(pathsAbove)])
 }
 
 // Every path that can be unfolded, for "unfold all".
@@ -161,6 +169,9 @@ function locateNode(root, path) {
   }
   return { node, ancestors }
 }
+
+// The element or text at a row path, or null.
+export const nodeAt = (root, path) => (locateNode(root, path) || { node: null }).node
 
 // How many elements of each tag hold each name, to tell a name used once from one shared.
 function countNames(root) {
@@ -249,4 +260,23 @@ export function xpathOf(root, path) {
   }
   const chain = ancestors.concat([target])
   return `/${[chain[0].tag, ...stepsDown(chain[0], chain.slice(1))].join('/')}`
+}
+
+// The elements a change is most often made to, those that have a name and the large parts of a form, as an XPath names them:
+// [{ word, hint }] for the editor to offer.
+export function anchorsOf(root) {
+  const found = []
+  const left = [[root, ROOT_PATH]]
+  while (left.length) {
+    const [node, path] = left.pop()
+    if (node.attrs.name || ['sheet', 'header', 'notebook'].includes(node.tag)) {
+      found.push({ word: xpathOf(root, path), hint: node.attrs.string || '' })
+    }
+    for (let at = node.children.length - 1; at >= 0; at -= 1) {
+      if (node.children[at].tag) {
+        left.push([node.children[at], `${path}/${at}`])
+      }
+    }
+  }
+  return found
 }

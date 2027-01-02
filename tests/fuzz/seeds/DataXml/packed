@@ -1,0 +1,8 @@
+<odoo>
+	<record id="thing_four" model="fuzz.thing">
+		<field name="name">Four</field>
+		<field name="body" type="html" file="fuzz/static/note.html"/>
+		<field name="note" type="xml" file="fuzz/static/form.xml"/>
+		<field name="blob" type="base64">iVBORw0KGgo=</field>
+	</record>
+</odoo>

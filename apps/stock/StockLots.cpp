@@ -137,7 +137,7 @@ namespace StockEngine
 				return Found;
 			}
 			FVals Values = Line.Env().Vals({{"name", FValue(std::string_view(Name))}, {"product_id", Line.Get("product_id")}, {"company_id", Line.Get("company_id")}});
-			if (!Line.Get("expiration_date").IsNull())
+			if (!Line.Get("expiration_date").IsNull() && Line.Sudo().Related("product_id").Get("use_expiration_date").AsBool()) // others have no dates
 			{
 				Values.Set("expiration_date", Line.Get("expiration_date"));
 			}
@@ -320,6 +320,14 @@ void FLotProduct::ComputeIsStorable_Implementation()
 	for (const FLotProduct& Product : *this)
 	{
 		Product.IsStorable = std::string(Product.Get("store_by").AsStr()) != "untracked";
+	}
+}
+
+void FLotProduct::ComputeHasLots_Implementation()
+{
+	for (const FLotProduct& Product : *this)
+	{
+		Product.HasLots = IsNumbered(Product);
 	}
 }
 

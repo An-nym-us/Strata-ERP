@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -125,6 +127,153 @@ namespace Strata::Core
 		return true;
 	}
 
+	bool FHeldRows::Has(const std::string& Table, st_id Id) const
+	{
+		const auto Waiting = Places.find(Table);
+		return Waiting != Places.end() && Waiting->second.contains(Id);
+	}
+
+	std::optional<std::vector<FVal>> FHeldRows::ValuesOf(const std::string& Table, st_id Id, const std::vector<std::string>& Columns) const
+	{
+		const FPlace At = Places.at(Table).at(Id);
+		const FRowGroup& Group = Groups.at(At.Group);
+		std::vector<FVal> Values;
+		Values.reserve(Columns.size());
+		for (const std::string& Column : Columns)
+		{
+			const auto Found = std::ranges::find(Group.Columns, Column);
+			if (Found == Group.Columns.end())
+			{
+				return std::nullopt;
+			}
+			Values.push_back(Group.Rows.at(At.Row).at(NumberAs<size_t>(Found - Group.Columns.begin()) + 1)); // the id is the row's first value
+		}
+		return Values;
+	}
+
+	namespace
+	{
+		bool IsWhole(const FVal& Value) noexcept
+		{
+			return Value.Type == ST_INT || Value.Type == ST_REF;
+		}
+		// One column beside one value (FSearchText::Comparison). A comparison with a missing value, which is neither true nor
+		// false to the database, is false here: every condition put together of such ones holds for the same rows then, as
+		// "not" counts it as not holding there too (FSearchText::OfGroup).
+		std::optional<bool> Compares(const FVal& Has, const FStoreTerm& Term)
+		{
+			const bool bEqual = Term.OperatorCode == ST_EQ;
+			if (bEqual || Term.OperatorCode == ST_NE)
+			{
+				const bool bSameKind = (IsWhole(Has) && IsWhole(Term.Value)) || (Has.Type == ST_BOOL && Term.Value.Type == ST_BOOL);
+				if (!Term.Values.empty() || (!bSameKind && !Has.IsNull() && !Term.Value.IsNull()))
+				{
+					return std::nullopt;
+				}
+				const bool bSame = Has.IsNull() || Term.Value.IsNull() ? Has.IsNull() && Term.Value.IsNull() : Has.IntValue == Term.Value.IntValue;
+				return bSame == bEqual;
+			}
+			if ((Term.OperatorCode != ST_IN && Term.OperatorCode != ST_NOT_IN) || !Term.Values.empty() || (!IsWhole(Has) && !Has.IsNull()))
+			{
+				return std::nullopt;
+			}
+			const bool bAmong = !Has.IsNull() && std::ranges::find(Term.Ids, Has.IntValue) != Term.Ids.end();
+			return bAmong == (Term.OperatorCode == ST_IN);
+		}
+	} // namespace
+
+	std::optional<bool> FHeldRows::Meets(const FRowGroup& Group, const std::vector<FVal>& Row, const FStoreTerm& Term)
+	{
+		if (Term.Group == FStoreTerm::Leaf)
+		{
+			const auto Found = std::ranges::find(Group.Columns, Term.Column);
+			if (Term.Link != nullptr || (Found == Group.Columns.end() && Term.Column != "id"))
+			{
+				return std::nullopt;
+			}
+			return Compares(Found == Group.Columns.end() ? Row.front() : Row.at(NumberAs<size_t>(Found - Group.Columns.begin()) + 1), Term); // the id is the row's first value
+		}
+		const bool bAny = Term.Group == FStoreTerm::Any;
+		bool bHolds = !bAny;
+		for (const FStoreTerm& Part : Term.Parts)
+		{
+			const std::optional<bool> One = Meets(Group, Row, Part);
+			if (!One)
+			{
+				return std::nullopt;
+			}
+			bHolds = bAny ? bHolds || *One : bHolds && *One;
+		}
+		return bHolds != (Term.Group == FStoreTerm::Not);
+	}
+
+	std::optional<FHeldRows::FJudged> FHeldRows::Judge(const std::string& Table, const std::vector<FStoreTerm>& Terms, const std::vector<st_id>& Asked) const
+	{
+		FJudged Out;
+		FStoreTerm All;
+		All.Group = FStoreTerm::All;
+		All.Parts = Terms;
+		const auto Waiting = Places.find(Table);
+		for (const st_id Id : std::set<st_id>(Asked.begin(), Asked.end()))
+		{
+			if (Waiting == Places.end() || !Waiting->second.contains(Id))
+			{
+				Out.NotHeld.push_back(Id);
+				continue;
+			}
+			const FPlace At = Waiting->second.at(Id);
+			const std::optional<bool> Holds = Meets(Groups.at(At.Group), Groups.at(At.Group).Rows.at(At.Row), All);
+			if (!Holds)
+			{
+				return std::nullopt;
+			}
+			if (*Holds)
+			{
+				Out.Met.push_back(Id);
+			}
+		}
+		return Out;
+	}
+
+	bool FHeldRows::IsRuledOut(const FRowGroup& Group, const std::vector<FVal>& Row, const std::vector<FStoreTerm>& Terms)
+	{
+		return std::ranges::any_of(Terms, [&](const FStoreTerm& Term)
+		{
+			const auto Found = std::ranges::find(Group.Columns, Term.Column);
+			if (Term.Group != FStoreTerm::Leaf || Term.Link != nullptr || Term.OperatorCode != ST_EQ || Found == Group.Columns.end())
+			{
+				return false;
+			}
+			const FVal& Has = Row.at(NumberAs<size_t>(Found - Group.Columns.begin()) + 1); // the id is the row's first value
+			// Only of two kinds is it known here what the database calls equal: whole numbers, and texts of the same bytes.
+			return (IsWhole(Has) && IsWhole(Term.Value) && Has.IntValue != Term.Value.IntValue) || (Has.Type == ST_STR && Term.Value.Type == ST_STR && Has.StringValue != Term.Value.StringValue);
+		});
+	}
+
+	bool FHeldRows::MayMeet(const std::string& Table, const std::vector<FStoreTerm>& Terms) const
+	{
+		const auto Waiting = Places.find(Table);
+		if (Waiting == Places.end())
+		{
+			return false;
+		}
+		const auto Asked = std::ranges::find_if(Terms, [](const FStoreTerm& Term) noexcept
+		{ return Term.Group == FStoreTerm::Leaf && Term.Link == nullptr && Term.Column == "id" && Term.OperatorCode == ST_IN; });
+		if (Asked != Terms.end())
+		{
+			return std::ranges::any_of(Asked->Ids, [&](st_id Id)
+			{
+				const auto At = Waiting->second.find(Id);
+				return At != Waiting->second.end() && !IsRuledOut(Groups.at(At->second.Group), Groups.at(At->second.Group).Rows.at(At->second.Row), Terms);
+			});
+		}
+		return Waiting->second.size() > MostCompared || std::ranges::any_of(Groups, [&](const FRowGroup& Group)
+		{
+			return Group.Table == Table && !std::ranges::all_of(Group.Rows, [&](const std::vector<FVal>& Row)
+			{ return IsRuledOut(Group, Row, Terms); });
+		});
+	}
+
 	// Is the value a link to a row that goes out after those of this group? Both have to be there first.
 	bool FHeldRows::IsLinkedLater(const FVal& Value, size_t Group) const
 	{
@@ -134,6 +283,33 @@ namespace Strata::Core
 			const size_t LinkedGroup = Linked == Table.second.end() ? 0 : Linked->second.Group;
 			return LinkedGroup > Group; // untested (always so; > as >=): the rows are then sent and changed in the database, which is only slower
 		});
+	}
+
+	bool FHeldRows::IsLinkedByNobody(const std::string& Table, const std::string& Column, const std::string& Linked, const std::vector<st_id>& Ids) const
+	{
+		const auto Waiting = Places.find(Linked);
+		if (Waiting == Places.end() || !std::ranges::all_of(Ids, [&](st_id Id)
+		{ return Waiting->second.contains(Id); }))
+		{
+			return false;
+		}
+		size_t Looked = 0;
+		for (const FRowGroup& Group : Groups)
+		{
+			const auto Found = std::ranges::find(Group.Columns, Column);
+			if (Group.Table != Table || Found == Group.Columns.end())
+			{
+				continue;
+			}
+			const size_t At = NumberAs<size_t>(Found - Group.Columns.begin()) + 1; // the id is the row's first value
+			Looked += Group.Rows.size();
+			if (Looked > MostLookedThrough || std::ranges::any_of(Group.Rows, [&](const std::vector<FVal>& Row)
+			{ return !Row.at(At).IsNull() && std::ranges::find(Ids, Row.at(At).IntValue) != Ids.end(); }))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	void FHeldRows::AddLinks(const FRelSpec& RelationTable, st_id FirstId, const std::vector<st_id>& SecondIds)

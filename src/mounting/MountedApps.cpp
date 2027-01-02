@@ -7,6 +7,7 @@
 #include "models/Definitions.h"
 #include "mounting/AppVersions.h"
 #include "mounting/LibraryKeys.h"
+#include "mounting/OpenDefinition.h"
 
 #include <atomic>
 #include <cstdint>
@@ -85,6 +86,7 @@ namespace Strata::Core
 		{
 			try
 			{
+				const FOpenDefinition Open(AppDef, FOpenDefinition::EAsked::Code);
 				if (Info.define(&Api, AppSide<st_appdef>(&AppDef)) == 0)
 				{
 					return false;

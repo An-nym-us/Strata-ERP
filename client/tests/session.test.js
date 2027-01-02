@@ -12,13 +12,13 @@ Object.defineProperty(globalThis, 'localStorage', {
   value: { getItem: (key) => (kept.has(key) ? kept.get(key) : null), setItem: (key, value) => kept.set(key, String(value)) },
 })
 
-let server = () => [500, null] // (method, path, body) -> [status, answer]
+let server = () => [500, null] // (method, path, body) -> [status, answer], or a promise of it
 const asked = []
 let headersSent = {}
 globalThis.fetch = async (url, options) => {
   asked.push(`${options.method} ${url}`)
   headersSent = options.headers
-  const [status, data] = server(options.method, url, options.body ? JSON.parse(options.body) : undefined)
+  const [status, data] = await server(options.method, url, options.body ? JSON.parse(options.body) : undefined)
   return { ok: status >= 200 && status < 300, status, json: async () => data }
 }
 
@@ -104,6 +104,20 @@ test('a session that ended brings the login screen back', async () => {
   server = () => refusal(401, 'login_required')
   await assert.rejects(api.model('res.partner', 'search', {}), { status: 401, code: 'login_required' })
   assert.equal(session.user, null)
+})
+
+test('a "not logged in" that comes late, to a question of the login before, leaves the next one in (943)', async () => {
+  server = oneUser()
+  await logIn('ada', 'correct horse')
+  const late = Promise.withResolvers()
+  server = () => late.promise
+  const question = api.model('res.partner', 'search', {})
+  server = oneUser()
+  await logOut()
+  await logIn('ada', 'correct horse')
+  late.resolve(refusal(401, 'login_required'))
+  await assert.rejects(question, { status: 401, code: 'login_required' })
+  assert.equal(session.user.name, 'Ada')
 })
 
 test('a user who must choose a new password sees no menu until they have', async () => {

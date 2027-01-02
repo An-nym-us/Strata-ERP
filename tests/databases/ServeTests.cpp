@@ -69,12 +69,18 @@ namespace
 		FStarted(FStarted&&) = delete;
 		FStarted& operator=(FStarted&&) = delete;
 
-		// All it said until a line with `Text`, or until it ended.
+		// All it said until a line with `Text`, or until it ended. One that runs for ten minutes without it hangs, and the test says
+		// so with what was heard of it: a start takes seconds, on a busy computer a minute or two (812).
 		std::string SaysUntil(const std::string& Text)
 		{
+			const auto Until = std::chrono::steady_clock::now() + std::chrono::minutes(10);
 			std::unique_lock<std::mutex> Lock(Mutex);
 			while (!Has(Said, Text) && Process->IsRunning())
 			{
+				if (std::chrono::steady_clock::now() >= Until)
+				{
+					throw FError("the server runs and has not said '" + Text + "' in ten minutes; it said: " + Said);
+				}
 				Heard.wait_for(Lock, std::chrono::milliseconds(100));
 			}
 			return Said;
@@ -247,6 +253,49 @@ namespace
 			CHECK(!Behind());
 		});
 
+		Run("strata views: the screens changed in the browser are listed and taken back from the console, and nothing else is", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("databases are PostgreSQL's");
+				return;
+			}
+			const FServedWorld World;
+			const auto Views = [&](const FStrings& More)
+			{
+				FStrings Words = WordsFor("views", World.Name, World.Own.Path);
+				Words.insert(Words.end(), More.begin(), More.end());
+				const Core::FProgramResult Result = Core::RunToEnd(StrataProgram(), Words, {}, "", []
+				{ return true; });
+				std::string Said;
+				for (const std::string& Line : Result.Lines)
+				{
+					Said += Line;
+					Said += '\n';
+				}
+				return std::pair(Result.Code, Said);
+			};
+			World.SetPassword();
+			CHECK(Has(Views({}).second, "no screen was changed"));
+			const auto [NoWord, Usage] = Views({"--take-back"});
+			CHECK(NoWord != 0 && Has(Usage, "strata views [<apps-folder>]"));
+			{
+				FStarted Server(World.Words());
+				const FJsonDoc Change{{"model", "res.partner"}, {"view_type", "form"}, {"version", 0}, {"arch", R"(<xpath expr="/form" position="inside"><p>Hello</p></xpath>)"}};
+				const Server::FReply Saved = World.Ask("POST", "/api/debug/view/save", Change, World.LogIn(Server));
+				CHECK_EQ(Saved.Status == 200 ? "" : Saved.Body, "");
+			}
+			const auto [Listed, Lines] = Views({});
+			CHECK(Listed == 0 && Has(Lines, "  res.partner  form  1 change, last by "));
+			const auto [Wrong, Why] = Views({"--take-back", "1"}); // a view of base's, which is nobody's change
+			CHECK(Wrong != 0 && Has(Why, "no screen is changed under the number 1"));
+			CHECK(Has(Views({}).second, "1 change"));
+			const std::string Before = Lines.substr(0, Lines.find("  res.partner")); // the last word of it is the number
+			const auto [Gone, Said] = Views({"--take-back", Before.substr(Before.rfind('\n') + 1)});
+			CHECK(Gone == 0 && Has(Said, "1 screen is as the apps ship it again"));
+			CHECK(Has(Views({}).second, "no screen was changed"));
+		});
+
 		Run("serve: a new database is prepared for the administrator it is told, and not at all for one without a login (579)", []
 		{
 			if (!OnPostgres())
@@ -288,12 +337,23 @@ namespace
 			Words.erase(std::ranges::find(Words, "--database"), std::ranges::find(Words, World.Name) + 1);
 			Words.insert(Words.end(), {"-c", Core::Utf8Of(World.Own.Path / "strata.conf")});
 			const FileSystem::path File = World.Own.Path / "database-manager.txt";
+			FileSystem::create_directory(World.Own.Path / "pages");
+			WriteText(World.Own.Path / "pages" / "index.html", "<!DOCTYPE html><title>the client</title>");
+			Words.insert(Words.end(), {"--client", Core::Utf8Of(World.Own.Path / "pages")});
 			const std::string Place = Server::DatabasesPath;
 			{
 				FStarted Server(Words);
-				const std::string Key = After(Server.SaysUntil("is in "), "/#/databases?key=");
+				const std::string Key = After(Server.SaysUntil("is in "), "/databases?key=");
 				CHECK_EQ(Key.size(), size_t{32});
-				CHECK_EQ(TextOf(File), "http://localhost:" + std::to_string(World.Port) + "/#/databases?key=" + Key + "\n");
+				CHECK_EQ(TextOf(File), "http://localhost:" + std::to_string(World.Port) + "/databases?key=" + Key + "\n");
+				// A browser that opens it, on a server without databases, is shown the page; whoever has another key is told what everybody is (1052).
+				const Server::FReply Opened = World.Ask("GET", "/databases?key=" + Key);
+				CHECK_EQ(Opened.Status, 303);
+				const std::string Cookie = Opened.Header("Set-Cookie");
+				CHECK_EQ(World.Ask("GET", "/web", nullptr, {{"Cookie", Cookie.substr(0, Cookie.find(';'))}}).Status, 200);
+				CHECK_EQ(World.Ask("GET", "/web").Status, 404);
+				CHECK_EQ(World.Ask("GET", "/databases?key=" + Key.substr(1)).Body, World.Ask("GET", "/anything").Body);
+				CHECK_EQ(World.Ask("HEAD", "/databases?key=" + Key).Status, 404);
 				for (const Server::FHeaders& Stranger : {Server::FHeaders{}, Server::FHeaders{{"Cookie", "strata_manager=" + Key.substr(1)}}, Server::FHeaders{{"Cookie", "strata_manager=" + Key}, {"X-Forwarded-For", "8.8.8.8"}},
 				                                         Server::FHeaders{{"Cookie", "strata_manager=" + Key}, {"x-client-ip", "8.8.8.8"}}, Server::FHeaders{{"Cookie", "strata_manager=" + Key}, {"CF-Visitor", "{}"}}, Server::FHeaders{{"Cookie", "strata_manager=" + Key}, {"X-Forwarded-Server", "front"}}})
 				{
@@ -422,6 +482,44 @@ namespace
 			Server.SaysUntil("press Ctrl+C");
 			const FJsonDoc Replies = JsonOf(World.Ask("POST", "/api/rpc", FJsonDoc::array({Rename, Rename}), Admin));
 			CHECK(Has(Replies[1].dump(), "limit_time_request"));
+		});
+
+		Run("serve: what only reads is asked of db_read_hosts, from the first request that does", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("databases are PostgreSQL's");
+				return;
+			}
+			const FServedWorld World;
+			World.SetPassword();
+			const auto Readers = [&]
+			{
+				Core::FParams Database;
+				Database.Add(Core::FVal::OfStr(World.Name));
+				return std::string(PQgetvalue(Core::FPostgresConnection(Program().Postgres).RunPrepared("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE application_name LIKE 'strata-read:%' AND datname = $1", Database, "counting connections").get(), 0, 0));
+			};
+			std::string Host = "localhost";
+			for (const auto& [Part, Value] : PostgresParts())
+			{
+				Host = Part == "host" ? Value : Host;
+			}
+			const auto CountOfOne = [&World](const Server::FHeaders& Admin)
+			{ return World.Ask("POST", "/api/models/res.partner/count", {{"domain", {{"name", "=", "One"}}}}, Admin).Body; };
+			{
+				FStarted Server(World.Words({"--db_read_hosts", Host}));
+				const Server::FHeaders Admin = World.LogIn(Server);
+				CHECK_EQ(Readers(), std::string("0"));
+				CHECK_EQ(World.Ask("POST", "/api/models/res.partner/create", {{"values", {{"name", "One"}}}}, Admin).Status, 200);
+				CHECK_EQ(Readers(), std::string("0"));
+			}
+			{ // another one, which knows of nothing this person saved a moment ago
+				FStarted Server(World.Words({"--db_read_hosts", Host}));
+				const Server::FHeaders Admin = World.LogIn(Server);
+				CHECK_EQ(Readers(), std::string("0"));
+				CHECK_EQ(CountOfOne(Admin), std::string(R"({"count":1})"));
+				CHECK_EQ(Readers(), std::string("1"));
+			}
 		});
 
 		Run("serve: a public demo does not start while something is left open, and says what, before it loads anything", []
@@ -604,7 +702,7 @@ namespace
 				WriteText(Kept / "in the way", "");
 				FStarted Server(DoorOf(Own, {}));
 				const std::string Said = Server.SaysUntil("It could not be kept in ");
-				CHECK(Has(Said, "It could not be kept in ") && Has(Said, "/#/databases?key="));
+				CHECK(Has(Said, "It could not be kept in ") && Has(Said, "/databases?key="));
 				CHECK(Server::Request("127.0.0.1", Own.Port, "GET", "/api/session", "", {}).Status != 0);
 			}
 			{

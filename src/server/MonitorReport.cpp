@@ -366,7 +366,7 @@ namespace Strata::Server
 		try
 		{
 			const FInside Inside(Gate());
-			const Core::Auth::FSystem System;
+			const Core::Auth::FSystem System; // access: none; only how many there are goes to the monitor the operator named
 			Core::FConnections& Connections = Core::TheRuntime().OwningDatabase().Connections;
 			FMonitorFacts Facts;
 			Facts.SessionsOpen = Base::SearchCount(System.Env["res.users.session"], FDomain{{.Field = "kind", .OperatorCode = ST_EQ, .Value = "session"}, {.Field = "expires", .OperatorCode = ST_GT, .Value = FValue(FDatetimeValue::Now())}});

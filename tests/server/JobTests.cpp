@@ -22,6 +22,9 @@
 #include "server/ServerJobs.h"
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
+#include "storage/Store.h"
+#include "swarm/Swarm.h"
+#include "worlds/ServersWorld.h"
 #include <access/AgentLimits.h>
 #include <base/models/ir_cron.h>
 #include <base/models/ir_job.h>
@@ -56,6 +59,8 @@ namespace
 	bool GTellingFails = false;                                  // whether that app fails when it is told of a failure
 	std::atomic<int> GJobAttempts{0};                            // how often a job's method was called
 	constinit TOfTest<std::function<void(st_id)>> GBeforeWrite;  // what the test does just before a note that was read is changed
+	// What the test does once a job was made and is not saved yet.
+	constinit TOfTest<std::function<void(const FEnv&)>> GWhenPlanned;
 } // namespace
 
 // Beneath the mail app, which tells the administrators of a job that failed: this is still asked. Apps are set up in the
@@ -65,6 +70,16 @@ struct FJobTold : TModel<FJobTold>
 	STRATA_MODEL_CLASS(FJobTold)
 	static constexpr auto _inherit = "ir.job";
 
+	STRATA_METHOD("create", OnCreate)
+	FRecordset OnCreate_Implementation(FSuper Super, FVals Vals)
+	{
+		FRecordset Made = Super(Vals);
+		if (*GWhenPlanned)
+		{
+			(*GWhenPlanned)(Env());
+		}
+		return Made;
+	}
 	STRATA_METHOD("_tell_failed", TellFailed)
 	void TellFailed_Implementation(FSuper Super)
 	{
@@ -380,19 +395,6 @@ namespace
 		{ Count = Base::SearchCount(Env["ir.job.activity"], FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Person)}}); });
 		return Count;
 	}
-	// The notices for the operator of this kind, as "<times>: <notice>".
-	FStrings NoticesOf(const char* Kind)
-	{
-		FStrings Out;
-		AsSystem([&](FEnv& Env)
-		{
-			for (const FRecordset&& Notice : Base::Search(Env["ir.notice"], FDomain{{.Field = "kind", .OperatorCode = ST_EQ, .Value = Kind}}.OrderBy("id")))
-			{
-				Out.push_back(std::to_string(Notice.Get("times").AsInt()) + ": " + std::string(Notice.Get("name").AsStr()));
-			}
-		});
-		return Out;
-	}
 	FRemote Call(const Server::FHeaders& Who, st_id Id, const std::string& Method)
 	{
 		return On(Who, "ir.job", "call/" + Method, {{"ids", {Id}}});
@@ -695,6 +697,23 @@ namespace
 			CHECK(Seen(First)["state"] == "done" && Seen(First)["takes"] == 2);
 			CHECK(Seen(Second)["state"] == "done" && Seen(Second)["takes"] == 1);
 		});
+		Run("jobs: one of which it cannot be read what it is to work on is given up at once, and the next one runs (593)", []
+		{
+			const FJobWorld World;
+			for (const char* const List : {"record_ids", "companies"})
+			{
+				for (const char* const Text : {"\"no list\"", "{}", R"(["1"])", "[1.5]", "[9223372036854775808]"})
+				{
+					const st_id Id = Start(World, "_mark");
+					Put(Id, List, Text);
+					const st_id Next = Start(World, "_mark");
+					CHECK(RunDue() == std::pair(1, std::string()));
+					const FJsonDoc Job = Seen(Id);
+					CHECK(Job["state"] == "failed" && Job["takes"] == 1 && Job["ended"] == true && Has(Job.dump(), "What it was to work on cannot be read."));
+					CHECK(Seen(Next)["state"] == "done");
+				}
+			}
+		});
 		Run("jobs: one whose server was lost is taken by another, and only the last to take it may finish it", []
 		{
 			const FJobWorld World;
@@ -856,6 +875,33 @@ namespace
 			});
 			CHECK(RunDue() == std::pair(1, std::string("job 'Kept': only a server runs this")));
 			CHECK(Seen(Kept)["state"] == "failed" && Seen(Kept)["failures"] == 1);
+		});
+		Run("jobs: those of an app that is taken away go with it, and the others stay (612)", []
+		{
+			const FJobWorld World;
+			const auto Left = []
+			{
+				std::vector<std::string> Names;
+				AsSystem([&](FEnv& Env)
+				{
+					for (const FRecordset&& Job : Base::Search(Env["ir.job"], FDomain{{.Field = "name", .OperatorCode = ST_ILIKE, .Value = "Of "}}))
+					{
+						Names.emplace_back(Job.Get("name").AsStr());
+					}
+				});
+				return Names;
+			};
+			AsSystem([](FEnv& Env)
+			{
+				Base::Create(Env["ir.job"], Env.Vals({{"name", "Of it"}, {"model_name", "tjob.note"}, {"method_name", "/import"}, {"state", "failed"}}));
+				Base::Create(Env["ir.job"], Env.Vals({{"name", "Of another"}, {"model_name", "res.partner"}, {"method_name", "/import"}, {"state", "failed"}}));
+				Env.Commit();
+			});
+			CHECK_EQ(Left().size(), size_t{2});
+			std::string Why;
+			CHECK(Host::Uninstall("tjob", Why));
+			CHECK_EQ(Why, std::string());
+			CHECK(Left() == (std::vector<std::string>{"Of another"}));
 		});
 		Run("jobs: one works in the companies it was planned in, and in all of theirs when none were chosen", []
 		{
@@ -2527,6 +2573,237 @@ namespace
 		});
 	}
 
+	// Does the work in a transaction of its own, as a server does that beats, joins or leaves (FSwarm::FInTransaction).
+	void InOwnTransaction(const std::function<void(Core::IStore&)>& Work)
+	{
+		AsSystem([&](FEnv& Env)
+		{
+			Work(Core::Owner(Env.Raw())->Store());
+			Env.Commit();
+		});
+	}
+	// The servers that work with the test's database, by their marks.
+	FStrings ServersNow()
+	{
+		FStrings Out;
+		AsSystem([&](FEnv& Env)
+		{ Out = ServersListed(Program().Opened, Core::Owner(Env.Raw())->Store()); });
+		return Out;
+	}
+	// Plans what is due as a server with this place does; gives how many jobs there are then.
+	int64_t PlanAs(const Core::FSwarm* Swarm)
+	{
+		std::string Problems;
+		Core::Jobs::PlanDueActions(Problems, Swarm);
+		CHECK_EQ(Problems, "");
+		return JobsIn();
+	}
+
+	void SeveralServersTests()
+	{
+		Run("jobs: of several servers the Dom alone plans what is due, and the first Sub once it left; a script plans by itself", []
+		{
+			const FJobWorld World;
+			Core::FSwarm First(AnHour);
+			Core::FSwarm Second(AnHour);
+			ActionDue(MakeAction());
+			CHECK_EQ(PlanAs(&First), int64_t{0}); // it has not joined
+			First.Beat(InOwnTransaction);
+			Second.Beat(InOwnTransaction);
+			CHECK_EQ(PlanAs(&Second), int64_t{0});
+			CHECK_EQ(PlanAs(&First), int64_t{1});
+			// Each is told whether it plans, also when nothing is due.
+			std::string Problems;
+			CHECK(!Core::Jobs::PlanDueActions(Problems, &Second));
+			CHECK(Core::Jobs::PlanDueActions(Problems, &First));
+			CHECK(Core::Jobs::PlanDueActions(Problems));
+			ActionDue(MakeAction());
+			ActionDue(MakeAction());
+			CHECK_EQ(PlanAs(&Second), int64_t{1});
+			First.Leave(InOwnTransaction);
+			CHECK_EQ(PlanAs(&First), int64_t{1});
+			CHECK_EQ(PlanAs(&Second), int64_t{3});
+			ActionDue(MakeAction());
+			CHECK_EQ(PlanAs(nullptr), int64_t{4});
+		});
+		Run("jobs: a Dom that freezes while it plans loses what it had begun, and the next Dom plans that very action", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("only there a transaction that stands still is ended");
+				return;
+			}
+			const FJobWorld World;
+			const st_id Action = MakeAction();
+			ActionDue(Action);
+			Core::FSwarm First(AnHour);
+			Core::FSwarm Second(AnHour);
+			First.Beat(InOwnTransaction);
+			Second.Beat(InOwnTransaction);
+			Core::EndServersIdleAfter(500);
+			Host::FEnvPtr Frozen;
+			// A computer may be so busy that it is ended before it has done anything: then once more.
+			CHECK(Becomes([&]
+			{
+				try
+				{
+					Frozen = Host::NewEnv();
+					Core::IStore& Store = Core::Owner(Frozen.get())->Store();
+					const bool bFirst = First.HoldFirstPlace(Store);
+					Store.Update("ir_cron", {Action}, {{"nextcall", Core::FVal::From(FValue(Now().AddSeconds(3600)).Raw)}});
+					return bFirst;
+				}
+				catch (const FError&)
+				{
+					return false;
+				}
+			}));
+			Core::EndServersIdleAfter(0);
+			const bool bEnded = Becomes([]
+			{ return HowManyStandStill() == 0; });
+			if (!bEnded)
+			{
+				throw std::runtime_error("the Dom that stands still was not ended");
+			}
+			CHECK_EQ(PlanAs(&Second), int64_t{0}); // it still counts as one that lives
+			AsSystem([&](FEnv& Env)
+			{ SetLastBeat(Program().Opened, Core::Owner(Env.Raw())->Store(), ServersNow().at(0), TwoHours); });
+			InOwnTransaction([](Core::IStore& Store)
+			{ Store.RemoveSilentServers(AnHour.count()); });
+			CHECK_EQ(PlanAs(&Second), int64_t{1});
+			AsSystem([&](FEnv& Env)
+			{ CHECK_EQ(Base::SearchCount(Env["ir.job"], FDomain{{.Field = "cron_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Action)}}), int64_t{1}); });
+			CHECK_ERROR("", FEnv(Frozen.get()).Commit());
+			CHECK_EQ(JobsIn(), int64_t{1});
+		});
+		Run("jobs: the Dom holds the first place in the very transaction that plans, until the job is saved", []
+		{
+			const FJobWorld World;
+			Core::EndServersIdleAfter(0);
+			Core::FSwarm First(AnHour);
+			Core::FSwarm Second(AnHour);
+			First.Beat(InOwnTransaction);
+			Second.Beat(InOwnTransaction);
+			const FStrings Both = ServersNow();
+			ActionDue(MakeAction());
+			// Meanwhile whoever holds nothing is taken out.
+			*GWhenPlanned = [](const FEnv& Env)
+			{
+				InTransactionOf(*Core::Owner(Env.Raw())->Store().Connect(), [](Core::IStore& Beside)
+				{ Beside.RemoveSilentServers(0); });
+			};
+			CHECK_EQ(PlanAs(&First), int64_t{1});
+			CHECK_EQ(ServersNow(), FStrings{Both.at(0)});
+		});
+		Run("jobs: the threads of a Sub plan nothing until it is the Dom, and leave no server behind when they end", []
+		{
+			const FJobWorld World;
+			const st_id Action = MakeAction();
+			std::atomic<int> Rounds = 0;
+			Server::FJobThreads::SetHourlyWorkAfter(0);
+			Core::FSwarm Other(AnHour);
+			Other.Beat(InOwnTransaction);
+			std::optional<FServersKept> Kept; // else the threads would take it out as silent on a very busy computer
+			AsSystem([&](FEnv& Env)
+			{ Kept.emplace(Program().Opened, Core::Owner(Env.Raw())->Store()); });
+			{
+				const Server::FJobThreads Threads(0, 0, [&Rounds]() noexcept
+				{ ++Rounds; });
+				CHECK(Becomes([]
+				{ return ServersNow().size() == 2; }));
+				ActionDue(Action);
+				CHECK(Becomes([&, Wanted = Rounds + 3]() noexcept
+				{ return Rounds >= Wanted; }));
+				CHECK_EQ(JobsIn(), int64_t{0});
+				Kept.reset();
+				Other.Leave(InOwnTransaction);
+				CHECK(Becomes([]
+				{ return JobsIn() == 1; }));
+				CHECK_EQ(ServersNow().size(), size_t{1});
+			}
+			CHECK(ServersNow().empty());
+			Server::FJobThreads::SetHourlyWorkAfter(3600);
+		});
+		Run("jobs: a Sub whose time to plan came while another was the Dom plans at its next second once it is the Dom, and then no more often than before", []
+		{
+			using FClock = std::chrono::steady_clock;
+			constexpr std::chrono::seconds Each{4};
+			const FJobWorld World;
+			const st_id Next = MakeAction();
+			ActionDue(MakeAction());
+			Core::FSwarm Other(AnHour);
+			Other.Beat(InOwnTransaction);
+			std::optional<FServersKept> Kept; // else the threads would take it out as silent on a very busy computer
+			AsSystem([&](FEnv& Env)
+			{ Kept.emplace(Program().Opened, Core::Owner(Env.Raw())->Store()); });
+			std::vector<FClock::time_point> Rounds; // when each round of the planning thread was over; that thread's alone, as is the next
+			size_t Left = 0;                        // the round in which the other server left
+			std::atomic<int64_t> RoundAfter = -1;   // how many jobs there were one round after it
+			std::atomic<bool> bTooEarly = false;
+			std::atomic<bool> bOver = false;
+			Server::FJobThreads::SetHourlyWorkAfter(0);
+			{
+				const Server::FJobThreads Threads(NumberAs<int>(Each.count()), 0, [&]
+				{
+					Rounds.push_back(FClock::now());
+					if (Left == 0)
+					{ // a round begins a second after the one before it: this one began four seconds after the thread did, and was due
+						if (Rounds.size() > 1 && Rounds.at(Rounds.size() - 2) - Rounds.front() >= Each - std::chrono::seconds(2))
+						{
+							Kept.reset();
+							Other.Leave(InOwnTransaction);
+							Left = Rounds.size();
+						}
+					}
+					else if (Rounds.size() == Left + 1)
+					{
+						RoundAfter = JobsIn();
+						ActionDue(Next);
+					}
+					else if (Rounds.size() == Left + 2)
+					{
+						bTooEarly = JobsIn() > 1 && Rounds.back() - Rounds.at(Left - 1) < Each; // on a very busy computer it may be time again
+						bOver = true;
+					}
+				});
+				CHECK(Becomes([&]() noexcept
+				{ return bOver.load(); }));
+			}
+			Server::FJobThreads::SetHourlyWorkAfter(3600);
+			CHECK_EQ(RoundAfter.load(), int64_t{1});
+			CHECK(!bTooEarly);
+		});
+		Run("jobs: a server that stops leaves the others at once, and goes on saying that its jobs live until the last of them has ended", []
+		{
+			const FJobWorld World;
+			const st_id Id = Start(World, "_mark");
+			std::atomic<bool> bInside = false;
+			std::atomic<bool> bLetGo = false;
+			*GInside = [&](const FEnv&)
+			{
+				bInside = true;
+				static_cast<void>(Becomes([&]() noexcept
+				{ return bLetGo.load(); }));
+			};
+			std::optional<Server::FJobThreads> Threads;
+			Threads.emplace(3600, 3, []() noexcept {});
+			CHECK(Becomes([&]
+			{ return bInside && ServersNow().size() == 1; }));
+			std::thread Stop([&]
+			{ Threads.reset(); });
+			const bool bLeft = Becomes([]
+			{ return ServersNow().empty(); });
+			Put(Id, "seen_at", Now().AddSeconds(-60)); // sixty more, and another server runs it too
+			const bool bSeen = Becomes([&]
+			{ return IsSeenSince(Id, Now().AddSeconds(-40)); });
+			const FJsonDoc Meanwhile = Seen(Id);
+			bLetGo = true;
+			Stop.join();
+			CHECK(bLeft && bSeen);
+			CHECK_EQ(Meanwhile["takes"], FJsonDoc(1));
+		});
+	}
+
 	void ServerJobTestsEach()
 	{
 		RunningTests();
@@ -2539,6 +2816,7 @@ namespace
 		KeptRowTests();
 		ShareTests();
 		ReachTests();
+		SeveralServersTests();
 	}
 } // namespace
 

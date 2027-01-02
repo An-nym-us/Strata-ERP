@@ -466,7 +466,7 @@ msgstr ""
 
 #: model helpdesk.sla
 msgctxt "helpdesk.sla,rule.check_time"
-msgid "A promise leaves some time to keep it."
+msgid "A promise leaves some time to keep it, and ten years at the most."
 msgstr ""
 
 #: model helpdesk.sla

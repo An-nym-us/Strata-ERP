@@ -22,8 +22,9 @@ namespace Strata::Core
 		IDataFormat(IDataFormat&&) = delete;
 		IDataFormat& operator=(IDataFormat&&) = delete;
 		virtual void LoadRecords(FDataLoad& Load, const FAppDef::FFile& File) const = 0;
-		// Adds the external ids ("app.id") the file of `App` gives records for, or deletes, without loading it.
-		virtual void AddIds(const std::string& App, const FAppDef::FFile& File, std::vector<std::string>& Out) const = 0;
+		// Adds the external ids ("app.id") the file of `App` gives records for, or deletes, without loading it: those that stand
+		// under `Attribute`, "id" or "formerly".
+		virtual void AddIds(const std::string& App, const FAppDef::FFile& File, const char* Attribute, std::vector<std::string>& Out) const = 0;
 	};
 	const IDataFormat& XmlFormat() noexcept; // Odoo's XML: record, menuitem, function, delete
 	const IDataFormat& CsvFormat() noexcept; // a table of records of the model the file is named after

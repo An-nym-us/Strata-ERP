@@ -9,8 +9,6 @@
 #include <map>
 #include <string>
 
-#define LOCTEXT_NAMESPACE "Sale"
-
 namespace Sale
 {
 	// While it lives, what is written into orders and lines is followed by nothing: a form is being filled in, which keeps
@@ -34,8 +32,9 @@ namespace Sale
 	// Asks Inventory for what the lines of confirmed orders ask for beyond what was delivered and is under way. Doing it
 	// again asks for nothing more. As the system: a salesperson need not have a role in Inventory.
 	void AskForMore(const Strata::FRecordset& Lines);
-	// Takes back from the open deliveries what the lines no longer ask for, and from the steps before them.
-	void AskForLess(const Strata::FRecordset& Lines);
+	// Takes back from the open deliveries what the lines no longer ask for, and from the steps before them. `bConfirming`: of
+	// what was delivered before the order was cancelled and set back to a draft, the customer brings back what is too much.
+	void AskForLess(const Strata::FRecordset& Lines, bool bConfirming = false);
 	// Cancels what is open of these orders' transfers, also what somebody added to one by hand, and leaves a note of what was
 	// delivered. What takes goods back to their place in the warehouse stays.
 	void CancelDeliveries(const Strata::FRecordset& Orders);
@@ -47,12 +46,16 @@ namespace Sale
 	double LeastOf(const Strata::FRecordset& Line);
 	// Whether the line is of goods, which are delivered, and not of a service or of words alone.
 	bool IsOfGoods(const Strata::FRecordset& Line);
+	// Whether the order is still one the customer may accept: a quotation, sent or not.
+	bool IsQuotation(const Strata::FRecordset& Order);
+	// Refuses when one of the orders is locked, whoever asks.
+	void RefuseLocked(const Strata::FRecordset& Orders);
 	// Whether goods of these lines are under way or were delivered.
 	bool HaveMoves(const Strata::FRecordset& Lines);
 	// Whether an order has a transfer that is open or done, whatever is in it.
 	bool HaveTransfers(const Strata::FRecordset& Order);
-	// Goods added by hand to an order's delivery, before it was done or by a correction after, come onto the order, as Odoo has it: they
-	// count on its line of the same product, or on a new one that asks for none and costs nothing.
+	// Goods added by hand to an order's delivery or to a return of one, before it was done or by a correction after, come onto the order, as Odoo has it: they
+	// count on its line of the same product, or on a new one that asks for none and costs nothing. What came back unsold is less than none.
 	void SellWhatWasAdded(const Strata::FRecordset& Moves);
 	// Writes on the lines of these moves how much of them was delivered, worked out from every move of theirs that is done. Of
 	// two who finish parts of one order at once, the second waits for the first and counts both.
@@ -66,11 +69,16 @@ namespace Sale
 	Strata::FRecordset FirstWarehouseOf(const Strata::FRecordset& Company);
 	// The warehouse an order of this salesperson (none: 0) starts with there: the one they work in, else the company's first.
 	Strata::FRecordset WarehouseFor(const Strata::FRecordset& Company, st_id Salesperson);
+	// Where a line's goods leave: the order's usual warehouse, unless the line's own routes bring goods to customers from
+	// others alone; then the first of those. As Odoo: a rule of the usual one, or of none, goes before.
+	Strata::FRecordset WarehouseByRoutes(const Strata::FRecordset& Line, const Strata::FRecordset& Usual);
 	// Gives a warehouse to the orders of its company that have none, so that they say where their goods will come from.
 	void GiveToOrdersWithout(const Strata::FRecordset& Warehouse);
 	// The orders made before there were deliveries get what a new one begins with, its company's first warehouse. Told to nobody and noted in no chatter.
 	void CompleteOldOrders(const Strata::FEnv& Env);
-	// The day a line's goods are to go out: so many days after its order was confirmed as the line says.
+	// The day a line's goods can go out: so many days after its order was confirmed as the line says.
+	Strata::FDatetimeValue DayExpected(const Strata::FRecordset& Line);
+	// The day they are to go out: the one promised for the order, else the one they can.
 	Strata::FDatetimeValue DayOfDelivery(const Strata::FRecordset& Line);
 	// The open deliveries of these lines are planned for the day the lines now say.
 	void FollowLeadTime(const Strata::FRecordset& Lines);
@@ -97,6 +105,9 @@ struct FSaleMove : Strata::TModel<FSaleMove>
 	// the one that goods an earlier correction added came to.
 	STRATA_METHOD("write", TakeLineOfCorrected)
 	bool TakeLineOfCorrected_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+	// Moves of two order lines stay two.
+	STRATA_METHOD("_alike_key", AlikeKey)
+	std::string AlikeKey_Implementation(Strata::FSuper Super);
 	// The next step of the way to the customer is of the same line.
 	STRATA_METHOD("_next_step_values", CarryLineOn)
 	Strata::FVals CarryLineOn_Implementation(Strata::FSuper Super, Strata::FVals Values);
@@ -131,6 +142,16 @@ struct FSaleWarehouse : Strata::TModel<FSaleWarehouse>
 	Strata::FRecordset ServeWaitingOrders_Implementation(Strata::FSuper Super, Strata::FVals Vals);
 };
 
+// class StockRoute(models.Model):
+//     _inherit = 'stock.route'
+struct FSaleRoute : Strata::TModel<FSaleRoute>
+{
+	STRATA_MODEL_CLASS(FSaleRoute)
+	static constexpr auto _inherit = "stock.route";
+
+	Strata::FBoolean SaleSelectable = Boolean("sale_selectable").String("Selectable on Sales Order Line");
+};
+
 // class StockPicking(models.Model):
 //     _inherit = 'stock.picking'
 //
@@ -153,5 +174,3 @@ struct FSalePicking : Strata::TModel<FSalePicking>
 	STRATA_METHOD("action_view_sale", ActionViewSale)
 	Strata::FVals ActionViewSale_Implementation();
 };
-
-#undef LOCTEXT_NAMESPACE

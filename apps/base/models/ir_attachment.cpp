@@ -6,6 +6,7 @@
 #include "basics/Crypto.h"
 #include "records/Environment.h"
 #include "records/Files.h"
+#include "records/PictureNotes.h"
 #include <base/models/ir_attachment.h>
 
 #include <algorithm>
@@ -64,6 +65,15 @@ namespace Strata
 			throw FError("The file cannot be read right now.");
 		}
 		return Env().Hold(Bytes);
+	}
+
+	std::string_view FIrAttachment::ShownBytes_Implementation(int64_t Most)
+	{
+		if (Sudo().Get("received").AsInt() > Most)
+		{
+			throw FError("The picture is too large to be shown.");
+		}
+		return Env().Hold(Core::WithoutNotes(Base::BytesOf(*this, 0, Most)));
 	}
 
 	Strata::FRecordset FIrAttachment::CopyNamingSameBytes_Implementation(FSuper Super, FVals Values)

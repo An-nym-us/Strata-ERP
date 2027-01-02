@@ -753,25 +753,26 @@ namespace
 				StockVersion = Info.Name == "stock" ? Info.Version : StockVersion;
 			}
 			// The build's fingerprint, worked out again here as cmake/StrataApp.cmake does: SHA-256 of each
-			// header's name and contents, then of the fingerprints of the apps it builds on.
+			// header's path in the app and contents, in its subfolders too, then of the fingerprints of the apps it builds on.
 			const auto Fingerprint = [](const std::string& App, const std::string& Below)
 			{
-				std::vector<std::filesystem::path> Headers;
-				for (const auto& Entry : std::filesystem::directory_iterator(STRATA_SOURCE_DIR "/apps/" + App))
+				const std::filesystem::path Folder = STRATA_SOURCE_DIR "/apps/" + App;
+				std::vector<std::string> Headers;
+				for (const auto& Entry : std::filesystem::recursive_directory_iterator(Folder))
 				{
 					if (Entry.path().extension() == ".h")
 					{
-						Headers.push_back(Entry.path());
+						Headers.push_back(Entry.path().lexically_relative(Folder).generic_string());
 					}
 				}
 				std::ranges::stable_sort(Headers);
 				std::string Text;
-				for (const std::filesystem::path& Header : Headers)
+				for (const std::string& Header : Headers)
 				{
-					std::ifstream const In(Header, std::ios::binary);
+					std::ifstream const In(Folder / Header, std::ios::binary);
 					std::stringstream Bytes;
 					Bytes << In.rdbuf();
-					Text += Header.filename().string() + ":" + Core::Crypto::Sha256Hex(Bytes.str()) + ";";
+					Text += Header + ":" + Core::Crypto::Sha256Hex(Bytes.str()) + ";";
 				}
 				return Core::Crypto::Sha256Hex(Text + Below).substr(0, 16);
 			};

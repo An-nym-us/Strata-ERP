@@ -936,7 +936,14 @@ namespace Strata
 			EPerm Ops = EPerm::All;
 			bool bGlobal = false;
 			std::vector<std::pair<std::string_view, st_rule_mode>> Switches;
+			std::string_view Former = {};
 
+			// The rule "<app>.<key>" it was until now: see FModelBuilder::RuleFormerly.
+			FRuleDecl& Formerly(std::string_view Id) noexcept // since 19
+			{
+				Former = Id;
+				return *this;
+			}
 			// Holds for every user (Odoo's global rule): typically the company rule.
 			FRuleDecl& Global() noexcept
 			{
@@ -988,6 +995,10 @@ namespace Strata
 				for (const auto& Switch : Declaration.Switches)
 				{
 					Declaration.Declaring->RuleOn(Declaration.Key, Switch.first, Switch.second);
+				}
+				if (!Declaration.Former.empty())
+				{
+					Declaration.Declaring->RuleFormerly(Declaration.Key, Declaration.Former);
 				}
 			}
 		}

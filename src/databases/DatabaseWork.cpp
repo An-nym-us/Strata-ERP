@@ -931,8 +931,9 @@ namespace Strata::Databases
 		{                                  // before and after the records, so that none a record names is missing
 			BringFiles(Files, Held, Tell); // untested: of these two, either brings every file when none is added between them
 		}
-		// Not which transactions changed something: those are numbers of this PostgreSQL server alone.
-		RunPostgres("pg_dump", Setup.Options, Source, {"--format=custom", "--no-owner", "--no-privileges", "--no-password", "--exclude-table-data=strata_change", "--file=" + Core::Utf8Of(Passing.Folder / "records")});
+		// Not which transactions changed something: those are numbers of this PostgreSQL server alone. Nor which servers work with it now.
+		// Nor the wrong passwords of a moment ago, whose table is made when the database is opened: a restore takes none that is not logged.
+		RunPostgres("pg_dump", Setup.Options, Source, {"--format=custom", "--no-owner", "--no-privileges", "--no-password", "--exclude-table-data=strata_change", "--exclude-table-data=strata_classes", "--exclude-table-data=strata_server", "--exclude-table=strata_wrong_password", "--file=" + Core::Utf8Of(Passing.Folder / "records")});
 		if (bFiles)
 		{
 			BringFiles(Files, Held, Tell); // untested: as above

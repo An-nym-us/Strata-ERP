@@ -329,7 +329,10 @@ namespace
 			AsSystem([&](FEnv& Env)
 			{
 				const auto Quiet = Env.WithContext({{"tracking_disable", true}});
-				Base::Write(Env["sale.order"].Browse({World.Own}), Env.Vals({{"state", "draft"}}));
+				for (const char* State : {"cancel", "draft"})
+				{
+					Base::Write(Env["sale.order"].Browse({World.Own}), Env.Vals({{"state", State}}));
+				}
 				CHECK_EQ(Env["sale.order"].Browse({World.Own}).Related("message_ids").Num(), 4U);
 			});
 		});
@@ -1062,6 +1065,17 @@ namespace
 			CHECK(ByEva.Status == 403 && Has(ByEva.Body.dump(), "Only the Settings role") && CompaniesOf(World.Sal) == (std::set<st_id>{World.Company}));
 			CHECK_EQ(Write(AsEva, "res.users", World.Sal, {{"all_companies", false}, {"name", "Sal"}}).Status, 200); // nothing of it changes
 			CHECK_EQ(On(AsEva, "res.users", "create", {{"values", {{"name", "Zed"}, {"login", "zed"}, {"all_companies", false}}}}).Status, 200);
+			// Who may change no user is told the same of one of another company and of nobody, ticked or not (489).
+			std::set<std::string> Answers;
+			for (const st_id Whom : {S.Bob, st_id{987'654'321}})
+			{
+				for (const bool bTicked : {true, false})
+				{
+					const FRemote Told = Write(LogIn("sal", SalPw), "res.users", Whom, {{"all_companies", bTicked}});
+					Answers.insert(std::to_string(Told.Status) + " " + Told.Body.dump());
+				}
+			}
+			CHECK(Answers.size() == 1 && Answers.begin()->starts_with("403 "));
 			st_id Old = 0; // a company that is archived for now
 			AsSystem([&](FEnv& Env)
 			{

@@ -14,6 +14,8 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace Strata::Core
@@ -21,6 +23,12 @@ namespace Strata::Core
 
 	namespace
 	{
+		// Whether the records a link of this model leads to are to find those that point at them: not who made and changed a record.
+		bool IsLinkFollowedBack(const FModelClass& Owner, uint32_t Slot) noexcept
+		{
+			return !Owner.IsKeptByHost(NumberAs<int>(Slot));
+		}
+
 		// The indexes a model's fields ask for; those of its links are made with the references (EnsureLinks).
 		void EnsureIndexes(IStore& Store, const FModelClass& Model)
 		{
@@ -41,25 +49,28 @@ namespace Strata::Core
 			}
 		}
 
-		// A table for every model that holds records, with its columns, indexes and rules.
-		void EnsureRecordTables(IStore& Store, const FRegistry& Next, std::vector<FMovedColumn>& Moved)
+		std::vector<FColumnSpec> ColumnsOf(const FModelClass& Model)
+		{
+			std::vector<FColumnSpec> Out;
+			for (const FField& Field : Model.Fields)
+			{
+				if (!Field.bInherited && Field.Stored())
+				{
+					Out.push_back({.Name = Field.Column, .Type = Field.Type, .bRequired = Field.Required(), .Digits = Field.Digits, .Formerly = Field.Formerly});
+				}
+			}
+			return Out;
+		}
+
+		// The indexes and rules of every table of records.
+		void EnsureRecordRules(IStore& Store, const FRegistry& Next, const std::set<std::string>& Later)
 		{
 			for (const auto& Model : Next.AllModels())
 			{
-				if (Model->bAbstract)
+				if (Model->bAbstract || Later.contains(Model->Table))
 				{
 					continue;
 				}
-				std::vector<FColumnSpec> ColumnList;
-				for (const FField& Field : Model->Fields)
-				{
-					if (!Field.bInherited && Field.Stored())
-					{
-						ColumnList.push_back({.Name = Field.Column, .Type = Field.Type, .bRequired = Field.Required(), .Digits = Field.Digits, .Formerly = Field.Formerly});
-					}
-				}
-				std::vector<FMovedColumn> Renamed = Store.EnsureTable(Model->Table, ColumnList);
-				std::ranges::move(Renamed, std::back_inserter(Moved));
 				EnsureIndexes(Store, *Model);
 				std::vector<FStoreConstraint> Rules;
 				for (const FModelClass::FRule& Rule : Model->Rules)
@@ -79,7 +90,7 @@ namespace Strata::Core
 		}
 
 		// The link tables of lists, and the references between tables: none is made to a record that is not there.
-		void EnsureLinks(IStore& Store, const FRegistry& Next)
+		void EnsureLinks(IStore& Store, const FRegistry& Next, const std::set<std::string>& Later)
 		{
 			for (const auto& Model : Next.AllModels())
 			{
@@ -102,7 +113,11 @@ namespace Strata::Core
 			{
 				for (const auto& [Owner, Slot] : Model->Referrers)
 				{
-					if (Owner->IsKeptByHost(NumberAs<int>(Slot)))
+					if (Later.contains(Owner->Table))
+					{
+						continue;
+					}
+					if (!IsLinkFollowedBack(*Owner, Slot))
 					{ // who made and changed a record: always somebody who is there, and cleared when a user is deleted (BaseUnlink),
 						// so that not every row of every table pays PostgreSQL for two checks (the owner's decision, 2026-12-11)
 						Store.DropReference(Owner->Table, Owner->Fields.at(Slot).Column); // untested: only a database from before that decision has such a check to drop
@@ -153,10 +168,50 @@ namespace Strata::Core
 		}
 	} // namespace
 
-	void EnsureTables(IStore& Store, const FRegistry& Next, std::vector<FMovedColumn>& Moved)
+	bool HasIndex(const FModelClass& Model, const FField& Field)
 	{
-		EnsureRecordTables(Store, Next, Moved);
-		EnsureLinks(Store, Next);
+		if (Field.bInherited)
+		{
+			const FModelClass& Above = RequirePointed(Model.ModelRegistry->Get(Field.ParentModel));
+			return HasIndex(Above, Above.RequireField(Field.Name));
+		}
+		if (Model.bAbstract || !Field.Stored() || IsMany(Field.Type))
+		{
+			return false;
+		}
+		const bool bLink = Field.Type == ST_F_MANY2ONE && (Field.LinkedModel != nullptr) && !Field.LinkedModel->bAbstract && IsLinkFollowedBack(Model, Field.Slot);
+		return Field.bIndex || bLink || std::ranges::any_of(Model.Rules, [&](const FModelClass::FRule& Rule)
+		{ return !Rule.Store.Columns.empty() && Rule.Store.Columns.front() == Field.Column && Rule.Store.Check.empty() && Rule.Store.Among.empty(); });
+	}
+
+	void EnsureColumns(IStore& Store, const FRegistry& Next, const FRegistry* Had, std::vector<FMovedColumn>& Moved)
+	{
+		for (const auto& Model : Next.AllModels())
+		{
+			if (Model->bAbstract)
+			{
+				continue;
+			}
+			const std::vector<FColumnSpec> Columns = ColumnsOf(*Model);
+			const FModelClass* const Before = (Had == nullptr) ? nullptr : Had->Get(Model->Name);
+			if (Before != nullptr && ColumnsOf(*Before).size() == Columns.size()) // untested: what is there is only gone over once more
+			{                                                                     // classes that are more than `Had` only add fields
+				continue;
+			}
+			for (FMovedColumn& One : Store.EnsureTable(Model->Table, Columns))
+			{
+				if (std::ranges::find(Moved, One) == Moved.end()) // untested (always so): a column that is moved twice goes only once
+				{
+					Moved.push_back(std::move(One));
+				}
+			}
+		}
+	}
+
+	void EnsureRules(IStore& Store, const FRegistry& Next, const std::set<std::string>& Later)
+	{
+		EnsureRecordRules(Store, Next, Later);
+		EnsureLinks(Store, Next, Later);
 		WatchAccess(Store, Next);
 	}
 

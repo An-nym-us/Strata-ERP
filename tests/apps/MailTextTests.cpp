@@ -4,10 +4,12 @@
 #include "Harness.h"
 #include "Strata/Base.h"
 #include "Strata/Server.h"
+#include "records/Environment.h"
 #include "worlds/LoginWorld.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,9 +19,25 @@
 using namespace Strata;
 
 static constexpr TMethod<bool(int64_t, int64_t, std::string_view, std::string_view)> SendByItself{"_message_automatic"};
+static constexpr TMethod<std::string_view(int64_t, int64_t, std::string_view, std::string_view)> SendAsCaller{"_message_as_caller"};
+static constexpr TMethod<int64_t(std::string_view, FValue)> NoteFor{"_message_note_for"};
 
 namespace
 {
+	// Works as somebody, with their rights, and keeps what was done.
+	void InNameOf(st_id Who, const std::function<void(FEnv&)>& Work)
+	{
+		AsSystem([&](FEnv& Env)
+		{
+			Core::WorkAsUser(*Core::Owner(Env.Raw()), Who, [&](Core::FEnv& Theirs)
+			{
+				FEnv As(&Theirs.Abi);
+				Work(As);
+			});
+			Env.Commit();
+		});
+	}
+
 	struct FTextWorld : FOutWorld
 	{
 		st_id Thanks = 0;
@@ -64,7 +82,9 @@ namespace
 		Run("email texts: those of a kind of record are offered on it, and filled in from it", []
 		{
 			const FTextWorld World;
-			CHECK_EQ(World.Receivers(World.AsSal, World.Own)["texts"], FJsonDoc::array({{{"id", World.Thanks}, {"name", "Thanks"}}}));
+			const FJsonDoc Texts = FTextWorld::Receivers(World.AsSal, World.Own)["texts"];
+			CHECK_EQ(Texts.size(), 3U); // with the two Sales brings
+			CHECK_EQ(Texts.at(2), FJsonDoc({{"id", World.Thanks}, {"name", "Thanks"}}));
 			CHECK_EQ(World.Filled(World.AsSal, World.Own), "Order O-own|Dear Bob,\nsal \xE2\x80\xA6 {{");
 			CHECK(Has(World.Filled(World.AsSal, World.Own, {}, World.Thanks + 1), "not there any more"));                    // one of another kind of record
 			CHECK(Has(World.Filled(World.AsSal, World.Own, {}, World.Thanks + 2), "not there any more"));                    // one put away
@@ -115,12 +135,78 @@ namespace
 				CHECK(!SendByItself(Order, World.Thanks, World.Partner, "bob", ""));
 				const std::vector<st_id> Both{Base::Create(Env["tmail.duo"], Env.Vals({{"name", "one"}})).Id(), Base::Create(Env["tmail.duo"], Env.Vals({{"name", "two"}})).Id()};
 				CHECK_ERROR("expected one record", SendByItself(Env["tmail.duo"].Browse(Both), World.Thanks, 0, "bob@customer.example", ""));
+				for (const char* Broken : {"{", "[]", "1"}) // the buttons and the like an app gives
+				{
+					CHECK_ERROR("is no JSON object", SendByItself(Order, World.Thanks, World.Partner, "bob@customer.example", Broken));
+				}
 				CHECK(Base::Search(Env["mail.mail"], FDomain()).IsEmpty());
 				CHECK(SendByItself(Order, World.Thanks, World.Partner, " bob@customer.example ", ""));
 				const FRecordset Letter = Base::Search(Env["mail.mail"], FDomain());
 				CHECK_EQ(Letter.Get("kind").AsStr(), "automatic");
 				CHECK_EQ(Letter.Get("to_name").AsStr(), "Bob"); // the name kept here
 			});
+		});
+
+		Run("email texts: one that goes out in somebody's name says nothing they may not read, and says why it did not go (800)", []
+		{
+			const FTextWorld World;
+			FTextWorld::Write("mail.template", World.Thanks, {{"subject", "Order {{t_margin}}"}, {"body", "{{t_margin}} for {{partner_id.name}}"}});
+			FTextWorld::Write("sale.order", World.Own, {{"t_margin", 2.5}});
+			const auto Sent = [&](st_id Who, st_id Template, const char* Address)
+			{
+				std::string Why;
+				InNameOf(Who, [&](FEnv& Env)
+				{ Why = SendAsCaller(Env.Sudo()["sale.order"].Browse({World.Own}), Template, World.Partner, Address, ""); }); // the system's rights are not lent
+				return Why;
+			};
+			CHECK_ERROR("you may not read it", Sent(World.Nia, World.Thanks, "bob@customer.example"));
+			CHECK_EQ(Sent(World.Sal, World.Thanks + 1000, "bob@customer.example"), "This text is not there any more.");
+			CHECK_EQ(Sent(World.Sal, World.Thanks + 1, "bob@customer.example"), "This text is not there any more."); // of another kind of record
+			CHECK_EQ(Sent(World.Sal, World.Thanks, "bob"), "There is no email address to send it to.");
+			CHECK_EQ(Sent(World.Sal, World.Thanks, "bob@customer.example"), "");
+			CHECK_EQ(Sent(Administrator(), World.Thanks, "bob@customer.example"), "");
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Letters = Base::Search(Env["mail.mail"], FDomain().OrderBy("id"));
+				CHECK_EQ(Letters.Num(), 2U);
+				CHECK_EQ(Letters[0].Get("subject").AsStr(), "Order \xE2\x80\xA6");
+				CHECK(Letters[0].Get("body").AsStr().starts_with("\xE2\x80\xA6 for Bob"));
+				CHECK_EQ(Letters[1].Get("subject").AsStr(), "Order 2.5");
+				for (int Nth = 2; Nth < 10; ++Nth)
+				{
+					CHECK(SendByItself(Env["sale.order"].Browse({World.Own}), World.Thanks, World.Partner, "bob@customer.example", ""));
+				}
+				Env.Commit();
+			});
+			CHECK(Has(Sent(World.Sal, World.Thanks, "bob@customer.example"), "Too many letters went to this address"));
+			AsSystem([](FEnv& Env)
+			{
+				Env.SetSetting("mail_from", "");
+				Env.Commit();
+			});
+			CHECK(Has(Sent(World.Sal, World.Thanks, "eve@customer.example"), "Email is not set up yet"));
+		});
+
+		Run("email texts: a note written in somebody's name reaches them too, and nobody who may not open the record (800)", []
+		{
+			const FTextWorld World;
+			const std::vector<st_id> People{World.Sal, World.Nia, World.Sam};
+			const size_t Before = FTextWorld::Inbox(World.AsSal).size(); // that the order is theirs
+			InNameOf(World.Sal, [&](FEnv& Env)
+			{ CHECK(NoteFor(Env["sale.order"].Browse({World.Own}), "Look at this", FValue::Ids(People)) > 0); });
+			const FJsonDoc Entries = FTextWorld::Inbox(World.AsSal);
+			CHECK_EQ(Entries.size(), Before + 1);
+			CHECK(Entries.at(0).at("reason") == "mention" && Has(Entries.at(0).at("body").get<std::string>(), "Look at this"));
+			CHECK_EQ(FTextWorld::Messages(World.AsSal, World.Own).at(0).at("kind"), "note");
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Told = Base::Search(Env["mail.notification"], FDomain{{"res_id", ST_EQ, World.Own}});
+				CHECK(Told.Mapped("user_id").Contains(World.Sal) && !Told.Mapped("user_id").Contains(World.Nia));
+			});
+			InNameOf(World.Nia, [&](FEnv& Env)
+			{ CHECK_ERROR("you may not read it", NoteFor(Env.Sudo()["sale.order"].Browse({World.Own}), "Mine too", FValue::Ids(People))); }); // the system's rights are not lent
+			CHECK_EQ(FTextWorld::Say(World.AsSal, World.Own, "Mine", {}, "note").Status, 200);                                                // an ordinary one still tells its writer nothing
+			CHECK_EQ(FTextWorld::Inbox(World.AsSal).size(), Before + 1);
 		});
 
 		Run("email texts: by themselves ten within two hours go to one mailbox, whatever stands behind a + in its address", []

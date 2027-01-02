@@ -28,6 +28,7 @@ using namespace Strata;
 
 namespace
 {
+	constexpr double AnyDisk = 0; // no share of the disk is left free: a test brings a few bytes, and is not refused where the disk is nearly full
 	void SayNothing(uint64_t /*unused*/, uint64_t /*unused*/) noexcept
 	{
 	}
@@ -114,7 +115,7 @@ namespace
 			const auto Read = [&](const std::string& Zip)
 			{
 				WriteText(File, Zip);
-				Databases::ReadBackup(File, Records, Own.Path / "files", true, SayNothing);
+				Databases::ReadBackup(File, Records, Own.Path / "files", true, SayNothing, AnyDisk);
 			};
 			const std::string Kept = "filestore/ab/" + FirstFile;
 			WriteZip(File, {{"manifest.json", Manifest}, {"records.dump", "xyz"}, {Kept, "of a record"}});
@@ -148,7 +149,7 @@ namespace
 			WriteText(Own.Path / "b.zip", {static_cast<const char*>(Data), Size});
 			mz_free(Data);
 			mz_zip_writer_end(&Zip);
-			Databases::ReadBackup(Own.Path / "b.zip", Own.Path / "records", Own.Path / "files", true, SayNothing);
+			Databases::ReadBackup(Own.Path / "b.zip", Own.Path / "records", Own.Path / "files", true, SayNothing, AnyDisk);
 			CHECK_EQ(TextOf(Own.Path / "records"), Three);
 		});
 	}
@@ -175,7 +176,7 @@ namespace
 			CHECK(TextOf(Long / "linked" / File) == "kept" && TextOf(Long / "copied" / File) == "kept");
 			WriteText(Own.Path / "records", "all");
 			Databases::WriteBackup(Own.Path / "b.zip", {.Database = "acme", .Made = "today", .Dump = Own.Path / "records", .Files = Long / "copied"}, SayNothing);
-			Databases::ReadBackup(Own.Path / "b.zip", Own.Path / "again", Long / "back", true, SayNothing);
+			Databases::ReadBackup(Own.Path / "b.zip", Own.Path / "again", Long / "back", true, SayNothing, AnyDisk);
 			CHECK_EQ(TextOf(Long / "back" / File), std::string("kept"));
 			DropFolder(Long);
 			CHECK(!FileSystem::exists(Long));
@@ -204,7 +205,7 @@ namespace
 			const FileSystem::path Out = Own.Path / "out";
 			FileSystem::create_directories(Out);
 			const auto Read = [&]
-			{ Databases::ReadBackup(File, Out / "records", Out / "files", true, SayNothing); };
+			{ Databases::ReadBackup(File, Out / "records", Out / "files", true, SayNothing, AnyDisk); };
 			const std::string Good = R"({"strata_backup": 1})";
 			CHECK_ERROR("not a zip", Read()); // none at all
 			WriteText(File, "this is a letter, not a backup");
@@ -230,7 +231,7 @@ namespace
 			WriteZip(File, {{"manifest.json", Padded}, {"records.dump", "x"}});
 			Read();
 			CHECK_EQ(TextOf(Out / "records"), std::string("x"));
-			CHECK_ERROR("could not be taken out", Databases::ReadBackup(File, Out, Out / "files", true, SayNothing)); // a folder is there
+			CHECK_ERROR("could not be taken out", Databases::ReadBackup(File, Out, Out / "files", true, SayNothing, AnyDisk)); // a folder is there
 			FileSystem::remove(Out / "records");
 			// One letter of the records changed on the way.
 			WriteZip(File, {{"manifest.json", Good}, {"records.dump", std::string(5000, 'q')}});
@@ -247,7 +248,7 @@ namespace
 			const FileSystem::path Out = Own.Path / "out";
 			FileSystem::create_directories(Out);
 			WriteZip(File, {{"manifest.json", R"({"strata_backup": 1})"}, {"records.dump", "x"}, {"filestore/../../evil", "e"}, {"../evil", "e"}, {"filestore/" + Id + "/../../../evil", "e"}, {"filestore/C:/evil", "e"}, {"evil", "e"}});
-			Databases::ReadBackup(File, Out / "records", Out / "files", true, SayNothing);
+			Databases::ReadBackup(File, Out / "records", Out / "files", true, SayNothing, AnyDisk);
 			CHECK(TextOf(Out / "records") == "x" && !FileSystem::exists(Out / "files"));
 			CHECK(!FileSystem::exists(Own.Path / "evil") && !FileSystem::exists(Out / "evil"));
 		});
@@ -307,7 +308,7 @@ namespace
 			WriteText(Own.Path / "files" / Id / "database", "its mark");
 			WriteText(Own.Path / "files" / Other / "database", "another's");
 			Databases::WriteBackup(Own.Path / "a.zip", {.Database = "acme", .Made = "", .Dump = Own.Path / "records", .Files = Own.Path / "files"}, SayNothing);
-			Databases::ReadBackup(Own.Path / "a.zip", Own.Path / "again", Own.Path / "out", true, SayNothing);
+			Databases::ReadBackup(Own.Path / "a.zip", Own.Path / "again", Own.Path / "out", true, SayNothing, AnyDisk);
 			const auto Out = [&](const std::string& Place, const std::string& Name)
 			{ return FileSystem::exists(Own.Path / "out" / Place / Name.substr(0, 2) / Name) ? TextOf(Own.Path / "out" / Place / Name.substr(0, 2) / Name) : "none"; };
 			CHECK(Out(Id, FirstFile) == "whole" && Out(Other, FirstFile) == "none" && Out(Id, SecondFile) == "none" && Out(Other, SecondFile) == "whole too");
@@ -353,7 +354,7 @@ namespace
 				FileSystem::create_directories(Out);
 				std::vector<std::pair<uint64_t, uint64_t>> Read;
 				Databases::ReadBackup(Own.Path / "a.zip", Out / "records", Out / "files", bCopy, [&](uint64_t Done, uint64_t Of)
-				{ Read.emplace_back(Done, Of); });
+				{ Read.emplace_back(Done, Of); }, AnyDisk);
 				CHECK(Read.size() == (bCopy ? 4U : 3U) && Read.at(0).first == 0 && Read.at(1).first == Records.size());
 				CHECK(Read.at(0).second == Records.size() + (bCopy ? 16 : 8));
 				CHECK(TextOf(Out / "records") == Records);
@@ -363,7 +364,7 @@ namespace
 			}
 			// Stopped in the middle of it.
 			const Databases::FTellProgress Stop = Throwing(FError("enough"));
-			CHECK_ERROR("enough", Databases::ReadBackup(Own.Path / "a.zip", Own.Path / "again", Own.Path / "again_files", true, Stop));
+			CHECK_ERROR("enough", Databases::ReadBackup(Own.Path / "a.zip", Own.Path / "again", Own.Path / "again_files", true, Stop, AnyDisk));
 			CHECK_ERROR("enough", Databases::BringFiles(Own.Path / "files", Own.Path / "brought", Stop));
 		});
 		Run("backup: files are brought beside a copy once, and each keeps its own", []

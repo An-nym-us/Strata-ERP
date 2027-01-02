@@ -12,7 +12,7 @@ import { inTurn } from '../../client/src/shared/in-turn.js'
 const own = mkdtempSync(join(tmpdir(), 'strata-runner-test-'))
 Object.assign(process.env, { TEMP: own, TMP: own, TMPDIR: own })
 process.env.STRATA_TEST_JOBS = '1'
-const { byLine, giveBack, outcomeOf, runOnce, saidOfFailure, saidOfSkips, sanitizerSaid, testFailed } = await import('../tests.mjs')
+const { byLine, giveBack, listTests, outcomeOf, partOf, runOnce, saidOfFailure, saidOfSkips, sanitizerSaid, testFailed, tidyCatalog } = await import('../tests.mjs')
 
 // Every test here stands on its own: what several need is made before the first.
 const notAProgram = join(own, 'not-a-program.exe')
@@ -23,6 +23,27 @@ test('a program that cannot be started gives its place and its folder back', { t
   await inTurn(['once', 'and again, in the same place'], () => assert.rejects(runOnce(notAProgram, 0)))
   assert.deepEqual(readdirSync(join(own, 'strata-test-places')), [])
   assert.deepEqual(readdirSync(own).filter((name) => name.startsWith('strata-test-') && name !== 'strata-test-places'), [])
+})
+
+test('a file of commands that does not say what runs them is refused, and none of them is run', { timeout: 60_000 }, async () => {
+  const commands = join(own, 'commands.exe')
+  writeFileSync(commands, "echo run > was-run\necho '1 checks, 0 failed'\n", { mode: 0o755 }) // a shell would run it, and it would pass for a test
+  await assert.rejects(runOnce(commands, 0))
+  assert.throws(() => listTests(commands))
+  try {
+    tidyCatalog(commands, { ...process.env, STRATA_TEST_POSTGRES: 'none' })
+  } catch {
+    // whether this one says it is no program does not matter here, only that nothing of it is run
+  }
+  assert.equal(existsSync(join(own, 'was-run')), false)
+})
+
+test('a script that says what runs it is started, and so is a program', { timeout: 60_000, skip: process.platform === 'win32' && 'Windows starts no scripts' }, async () => {
+  const script = join(own, 'script')
+  writeFileSync(script, "#!/bin/sh\necho '1 checks, 0 failed'\n", { mode: 0o755 })
+  const { checks, failed } = await runOnce(script, 0)
+  assert.deepEqual({ checks, failed }, { checks: 1, failed: 0 })
+  assert.match((await runOnce(process.execPath, 0)).out, /--only/u) // node says it knows no such option
 })
 
 test('a run told to have one test at once takes any free place, not only the first', { timeout: 20_000, skip: cpus().length < 4 && 'this computer has too few places' }, async () => {
@@ -49,7 +70,8 @@ test('a folder that something holds stays, and is said; the place is given back 
   } finally {
     spawnSync('taskkill', ['/T', '/F', '/PID', String(holder.pid)], { stdio: 'ignore' })
   }
-  assert.ok(existsSync(folder) && !existsSync(place))
+  assert.ok(existsSync(folder), 'the folder is gone though a process was in it')
+  assert.ok(!existsSync(place), 'the place was not given back')
   assert.equal(said.mock.callCount(), 1)
   assert.match(said.mock.calls[0].arguments[0], /^ {2}the folder .*held stays: /u)
 })
@@ -115,4 +137,13 @@ test('a test has 900 seconds of processor time, or as many as STRATA_TEST_SECOND
   }).stdout.trim()
   assert.equal(limitWith(''), '900000')
   assert.equal(limitWith('2700'), '2700000')
+})
+
+test('the parts of a run hold every test once between them, shared out one by one; what names no part is refused', () => {
+  const list = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+  assert.deepEqual([1, 2, 3].map((part) => partOf(`${part}/3`, list)), [['a', 'd', 'g'], ['b', 'e'], ['c', 'f']])
+  assert.deepEqual(partOf('1/1', list), list)
+  for (const wrong of [undefined, '', '2', '0/3', '4/3', '1/0', '1/3x', '-1/3', '1.5/3']) {
+    assert.throws(() => partOf(wrong, list), /is no part/u)
+  }
 })

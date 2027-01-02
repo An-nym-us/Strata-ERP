@@ -11,6 +11,7 @@
 #include "mail/Mail.h"
 #include "mail/MailOut.h"
 #include "mail/MailServer.h"
+#include "mail/MailWords.h"
 #include "mail/wire/Connection.h"
 #include "mail/wire/Imap.h"
 #include "mail/wire/Mime.h"
@@ -184,7 +185,7 @@ namespace
 		// that went out by itself, as thanks for one that came, makes nobody known.
 		[[nodiscard]] bool IsStranger() const
 		{
-			return (Came.Partner == 0) && Mail::WithAddress(Root["res.users"], "email", Came.Address).IsEmpty() &&
+			return (Came.Partner == 0) && !Mail::IsColleague(Root, Came.Address) &&
 			       Base::SearchCount(Letters(), FDomain{{.Field = "kind", .OperatorCode = ST_EQ, .Value = "customer"}} && Mail::OfSameMailbox("email_to", Came.Address)) == 0;
 		}
 
@@ -250,8 +251,10 @@ namespace
 
 		void PutOn(const FRecordset& Record)
 		{
+			const FContextScope Stranger = Root.WithContext({{"from_outside", true}});
 			Mail::ReceiveLetter(Record, Came.AsText(), FValue::Ids(KeepFiles(false).Files));
 			Base::Write(Keep("placed"), Root.Vals({{"res_model", Root.Hold(Record.Model())}, {"res_id", Record.Id()}, {"placed_bytes", Bytes()}, {"stranger_bytes", IsStranger() ? Bytes() : int64_t{0}}}));
+			Root.WorkOutStored(); // what is worked out from it comes from outside as well
 		}
 
 		// A letter says that one of ours came back. Nothing proves that a mail server wrote it, so it is only marked on ours,
@@ -371,7 +374,7 @@ namespace
 		// Whether anybody here has had to do with this address before.
 		[[nodiscard]] bool IsKnown() const
 		{
-			return (Came.Partner != 0) || !Mail::WithAddress(Root["res.users"], "email", Came.Address).IsEmpty() || !Mail::WithAddress(Letters(), "email_to", Came.Address, FDomain{{.Field = "kind", .OperatorCode = ST_NE, .Value = "returned"}}).IsEmpty() ||
+			return (Came.Partner != 0) || Mail::IsColleague(Root, Came.Address) || !Mail::WithAddress(Letters(), "email_to", Came.Address, FDomain{{.Field = "kind", .OperatorCode = ST_NE, .Value = "returned"}}).IsEmpty() ||
 			       Base::SearchCount(Received(), FDomain{{.Field = "email_from", .OperatorCode = ST_EQ, .Value = Came.Address}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "placed"}}) > 0;
 		}
 
@@ -604,6 +607,35 @@ namespace
 		size_t TextBytes; // how much of a letter's text is kept, and as much of its page
 	};
 
+	// A letter as it came, or only what stands above the text of one that is too large. None when the server gives out the one
+	// after it but refuses this one, twice: else the mailbox would stop at it for good (772). While it gives out neither, or
+	// says it is the server's own trouble, the letter waits.
+	std::optional<std::string> AskFor(Wire::FImap& Reader, const Wire::FImap::FWaiting& One, const Wire::FImap::FWaiting* After)
+	{
+		const auto Asked = [&]() -> std::optional<std::string>
+		{
+			try
+			{
+				return Reader.Fetch(One.Number, One.Bytes > MostLetterBytes);
+			}
+			catch (const Wire::FWireError& Wrong)
+			{
+				if (Wrong.Trouble() != Wire::ETrouble::ForGood || After == nullptr)
+				{
+					throw;
+				}
+				return std::nullopt;
+			}
+		};
+		std::optional<std::string> Raw = Asked();
+		if (!Raw)
+		{
+			Reader.Fetch(RequirePointed(After).Number, true);
+			Raw = Asked();
+		}
+		return Raw;
+	}
+
 	// What came since the last time, one letter after the other, each saved by itself.
 	// No letter is lost or taken twice, whenever the server stops or a letter cannot be placed: how far the mailbox was read
 	// is saved in one transaction with the letter.
@@ -624,24 +656,33 @@ namespace
 			Base::Write(Box.Server, Env.Vals({{"note", (Known != 0) ? FValue(Env.Hold(Told)) : FValue()}}));
 			return;
 		}
-		for (const Wire::FImap::FWaiting& One : Reader.From(NumberAs<uint64_t>(Box.Server.Get("next_number").AsInt())))
+		const std::vector<Wire::FImap::FWaiting> Waiting = Reader.From(NumberAs<uint64_t>(Box.Server.Get("next_number").AsInt()));
+		for (size_t At = 0; At < Waiting.size(); ++At)
 		{
-			const bool bTooLarge = One.Bytes > MostLetterBytes;
-			const std::string Raw = Reader.Fetch(One.Number, bTooLarge);
+			const Wire::FImap::FWaiting& One = Waiting.at(At);
+			const std::optional<std::string> Raw = AskFor(Reader, One, At + 1 < Waiting.size() ? &Waiting.at(At + 1) : nullptr);
 			// Up to where the mailbox was read is asked of the database again, which keeps the mailbox to this server until the
 			// letter is saved. A server that stood still with these letters before it finds them placed by another, and leaves.
 			if (std::cmp_greater(Box.Server.Increment("next_number", 0), One.Number))
 			{
 				return;
 			}
-			if (!Raw.empty())
+			if (!Raw)
 			{
-				ReadAndPlace(Env, Raw, bTooLarge, Box.TextBytes);
+				const std::string Told = LOCTEXT("NotGivenOut", "The mail server does not give out one of the emails, so it was passed over. It is still in the mailbox: look into it there.").ToString();
+				Base::Create(Env["mail.received"], Env.Vals({{"state", "unsorted"}, {"reason", Env.Hold(Told)}}));
+			}
+			else if (!Raw->empty())
+			{
+				ReadAndPlace(Env, *Raw, One.Bytes > MostLetterBytes, Box.TextBytes);
 			}
 			NoteRead(NumberAs<int64_t>(One.Number) + 1);
 			// untested: in memory another reader sees what is not saved yet; on PostgreSQL "email in: each letter is saved before the next one is fetched" fails without it
 			Env.Commit();
-			Reader.MarkRead(One.Number);
+			if (Raw)
+			{
+				Reader.MarkRead(One.Number);
+			}
 		}
 	}
 
@@ -656,7 +697,7 @@ namespace
 		}
 		catch (const Wire::FWireError& Wrong)
 		{
-			Problem = Wrong.what(); // what was read before that is saved already, and no letter is half placed
+			Problem = Mail::ToldOf(Wrong); // what was read before that is saved already, and no letter is half placed
 		}
 		catch (const std::exception& Wrong)
 		{                   // a password that opens no more, a letter of which nothing at all could be kept, or anything else: what was begun for it is taken back, and the next mailbox is read all the same
@@ -781,8 +822,11 @@ Mail::FCame FMailReceived::Came() const
 
 FRecordset FMailReceived::MakeRecord(const std::string& Kind, const Mail::FCame& Letter, std::string_view Defaults) const
 {
+	const FContextScope Stranger = Env().WithContext({{"from_outside", true}}); // also where a colleague says what becomes of it: the words are not theirs
 	const FRecordset Model = Env().Sudo()[Kind];
-	return Model.Browse({Mail::MakeFromLetter(Model, Letter.AsText(), Defaults)});
+	const FRecordset Made = Model.Browse({Mail::MakeFromLetter(Model, Letter.AsText(), Defaults)});
+	Env().WorkOutStored(); // what is worked out from it comes from outside as well
+	return Made;
 }
 
 void FMailReceived::PutOn(const FRecordset& Record)
@@ -794,7 +838,9 @@ void FMailReceived::PutOn(const FRecordset& Record)
 	{
 		Ids.push_back(Base::AddFile(Kept.Env(), File.Get("name").AsStr(), Base::BytesOf(File, 0, NumberAs<int64_t>(MostLetterBytes))).Id());
 	}
+	const FContextScope Stranger = Env().WithContext({{"from_outside", true}}); // as in MakeRecord
 	Mail::ReceiveLetter(Record.Sudo(), Came().AsText(), FValue::Ids(Ids));
+	Env().WorkOutStored();
 	const std::string Model = Record.Model();
 	Empty({{"state", "placed"}, {"res_model", Model}, {"res_id", Record.Id()}, {"sorter_id", FValue::Ref(Env().Uid())}, {"body", FValue()}, {"reason", FValue()}, {"target_id", Env().Hold(Model + "," + std::to_string(Record.Id()))}});
 }

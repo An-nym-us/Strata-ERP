@@ -5,6 +5,7 @@
 
 #include "storage/PostgresConnection.h"
 
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -25,7 +26,8 @@ namespace Strata::Core
 		FRecordIds& operator=(FRecordIds&&) = delete;
 		~FRecordIds() = default;
 
-		st_id Next(const std::string& Table);
+		// `AtFirst`: how many are taken the first time.
+		st_id Next(const std::string& Table, uint32_t AtFirst = 8);
 		// Ids of this table were taken and are not used yet.
 		[[nodiscard]] bool HasSpare(const std::string& Table) const
 		{

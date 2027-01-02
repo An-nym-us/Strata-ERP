@@ -15,11 +15,11 @@
 
 namespace Stock
 {
-	// Transfers new moves may join: once a transfer's pick round has started, what is on the picker's list stays whole.
-	inline Strata::FDomain MayTakeMoves()
-	{
-		return Strata::FDomain{{.Field = "being_picked", .OperatorCode = ST_EQ, .Value = false}};
-	}
+	// Those of the transfers such a condition finds that new moves may join: once a transfer's pick round has started, what is
+	// on the picker's list stays whole, and a wave holds what somebody chose for it, as in Odoo.
+	Strata::FDomain MayTakeMoves(const Strata::FEnv& Env, const Strata::FDomain& Wanted);
+	// The same of one transfer, which is kept.
+	bool TakesNewMoves(const Strata::FRecordset& Transfer);
 	// Whether the transfer is on a pick round under way. The answer stands once the transfer is kept: a round starts and
 	// ends only with all its transfers kept.
 	bool IsBeingPicked(const Strata::FRecordset& Transfer);
@@ -144,11 +144,20 @@ namespace StockEngine
 	{
 		std::set<st_id> Batches{};     // made, or added to
 		std::vector<st_id> TooLarge{}; // the transfers beyond the limits even alone
+		FBatching() = default;
+		FBatching(const FBatching&) = default;
+		FBatching& operator=(const FBatching&) = default;
+		FBatching(FBatching&&) noexcept(false) = default; // a std::set takes memory for the one it leaves behind, on Windows
+		FBatching& operator=(FBatching&&) noexcept(false) = default;
+		~FBatching() = default;
 	};
 	// Puts the transfers, kept and in no batch, in batches of their operation type, by its limits and grouping: a fitting
 	// batch that has not started, else a new one (StockBatchMake.cpp). Keeps the names of the operation types in name
 	// order, then by id the batches that have not started together with those of `Follow`, which are to follow next.
 	FBatching PutInBatches(const Strata::FRecordset& Transfers, const Strata::FRecordset& Follow);
+	// The transfer that goes on a wave for these lines of one: itself when they are all it can move, else a new one with these
+	// alone (StockWave.cpp). Its moves are kept already.
+	Strata::FRecordset GoingFor(const Strata::FRecordset& Transfer, const Strata::FRecordset& Lines);
 	// Whether the operation type says how transfers are put together: with no limit and no grouping, all would go in one.
 	bool SaysHowToBatch(const Strata::FRecordset& OperationType);
 
@@ -175,9 +184,10 @@ struct FStockPickingBatch : Strata::TModel<FStockPickingBatch>
 	Strata::FMany2one PickingTypeId = Many2one("picking_type_id", "stock.picking.type").String("Operation Type").Required().Index().OnDelete(Strata::Restrict);
 	Strata::FMany2one CompanyId = Many2one("company_id", "res.company").String("Company").Required().Index().Readonly();
 	Strata::FSelection State = Selection("state", {{"draft", "Draft"}, {"in_progress", "In progress"}, {"done", "Done"}, {"cancel", "Cancelled"}}).String("State").Default("draft").Required().Index().Readonly().Copy(false);
-	Strata::FDatetime ScheduledDate = Datetime("scheduled_date").String("Scheduled Date").Index().Readonly().Copy(false).Help("When the first of its open transfers is planned.");
+	Strata::FDatetime ScheduledDate = Datetime("scheduled_date").String("Scheduled Date").Index().Copy(false).Help("When the first of its open transfers is planned. Another day given here is every one's.");
 	Strata::FDatetime DateStarted = Datetime("date_started").String("Started on").Readonly().Copy(false);
 	Strata::FDatetime DateDone = Datetime("date_done").String("Done on").Readonly().Copy(false);
+	Strata::FBoolean IsWave = Boolean("is_wave").String("Is a Wave").Default(false).Readonly().Copy(false).Help("Made of chosen lines, also of parts of transfers, and no batch of whole ones.");
 	Strata::FBoolean CalledOff = Boolean("called_off").String("Called Off").Default(false).Readonly().Copy(false);
 	Strata::FText Note = Text("note").String("Note for the Picker");
 	Strata::FOne2many PickingIds = One2many("picking_ids", "stock.picking", "batch_id").String("Transfers").Copy(false);
@@ -265,6 +275,9 @@ struct FStockPickingBatchLine : Strata::TModel<FStockPickingBatchLine>
 	bool ActionPickAll_Implementation();
 	STRATA_METHOD("action_pick_none", ActionPickNone)
 	bool ActionPickNone_Implementation();
+	// Opens the transfers' lines at this stop, to say that the goods are taken from another shelf.
+	STRATA_METHOD("action_stop_lines", ActionStopLines)
+	Strata::FVals ActionStopLines_Implementation();
 };
 
 // class StockPickingBatchLineSlot(models.Model):
@@ -374,12 +387,21 @@ struct FStockPickingTypeOfBatches : Strata::TExtend<FStockPickingTypeOfBatches, 
 	STRATA_MODEL_CLASS(FStockPickingTypeOfBatches)
 	Strata::FBoolean AutoBatch = Boolean("auto_batch").String("Automatic Batches").Groups("stock.group_stock_picking_batch").Default(false).Help("A transfer that becomes ready joins a fitting batch that has not started, or starts a new one.");
 
+	// With one of these it makes waves (StockWave.h) of the lines that share all it groups by, and no batches of whole transfers.
+	Strata::FBoolean WaveGroupByProduct = Boolean("wave_group_by_product").String("Waves by Product").Groups("stock.group_stock_picking_batch").Default(false).Help("The goods of one product are picked together, whichever transfers they are of.");
+	Strata::FBoolean WaveGroupByCategory = Boolean("wave_group_by_category").String("Waves by Product Category").Groups("stock.group_stock_picking_batch").Default(false);
+	Strata::FMany2many WaveCategoryIds = Many2many("wave_category_ids", "product.category").String("Categories Picked in Waves").Groups("stock.group_stock_picking_batch").Help("Goods of other categories stay out of waves.");
+	Strata::FBoolean WaveGroupByLocation = Boolean("wave_group_by_location").String("Waves by Location").Groups("stock.group_stock_picking_batch").Default(false);
+	Strata::FMany2many WaveLocationIds = Many2many("wave_location_ids", "stock.location").String("Locations Picked in Waves").Groups("stock.group_stock_picking_batch").Domain("[('usage', '=', 'internal')]").Help("Goods are picked together with those at or under the same of these places, the nearest one. What lies elsewhere stays out of waves.");
+	Strata::FBoolean WaveGroupByDate = Boolean("wave_group_by_date").String("Waves by Date").Groups("stock.group_stock_picking_batch").Default(false);
+	Strata::FSelection WaveDateGranularity = Selection("wave_date_granularity", {{"day", "Day"}, {"week", "Week"}}).String("Together When Planned for the Same").Groups("stock.group_stock_picking_batch").Default("day").Required();
+
 	// What the overview's card asks before it offers to batch: without a limit or a grouping the button only refuses.
-	Strata::FBoolean SaysHowToBatch = Boolean("says_how_to_batch").String("Says How to Batch").Compute("_compute_says_how_to_batch").Depends({"batch_max_lines", "batch_max_pickings", "batch_max_weight", "batch_group_by_partner", "batch_group_by_destination", "batch_group_by_src_loc", "batch_group_by_dest_loc"}).Groups("stock.group_stock_picking_batch");
+	Strata::FBoolean SaysHowToBatch = Boolean("says_how_to_batch").String("Says How to Batch").Compute("_compute_says_how_to_batch").Depends({"batch_max_lines", "batch_max_pickings", "batch_max_weight", "batch_group_by_partner", "batch_group_by_destination", "batch_group_by_src_loc", "batch_group_by_dest_loc", "wave_group_by_product", "wave_group_by_category", "wave_group_by_location", "wave_group_by_date"}).Groups("stock.group_stock_picking_batch");
 
 	Strata::FConstraint BatchLimitsNotNegative = Check("batch_limits_not_negative", Strata::FDomain{{.Field = "batch_max_lines", .OperatorCode = ST_GE, .Value = 0}, {.Field = "batch_max_pickings", .OperatorCode = ST_GE, .Value = 0}, {.Field = "batch_max_weight", .OperatorCode = ST_GE, .Value = 0.0}}, "A batch cannot be limited to less than nothing.");
 
-	STRATA_CONSTRAINS("_check_auto_batch", CheckAutoBatch, "auto_batch", "batch_max_lines", "batch_max_pickings", "batch_max_weight", "batch_group_by_partner", "batch_group_by_destination", "batch_group_by_src_loc", "batch_group_by_dest_loc")
+	STRATA_CONSTRAINS("_check_auto_batch", CheckAutoBatch, "auto_batch", "batch_max_lines", "batch_max_pickings", "batch_max_weight", "batch_group_by_partner", "batch_group_by_destination", "batch_group_by_src_loc", "batch_group_by_dest_loc", "wave_group_by_product", "wave_group_by_category", "wave_group_by_location", "wave_group_by_date", "wave_category_ids", "wave_location_ids")
 	void CheckAutoBatch_Implementation();
 	STRATA_METHOD("_compute_says_how_to_batch", ComputeSaysHowToBatch)
 	void ComputeSaysHowToBatch_Implementation();

@@ -1,7 +1,8 @@
 <script>
 // A record's smart buttons: what is linked to it, each with its picture, how many there are and what they are, opened by a
 // press. They stand in the top row between the record's name and its other buttons, the last ones behind "More" where there is
-// no room for all; as a `row` of their own (on a phone, in a window) they scroll sideways instead. The counts of all of them come
+// no room for all, and those that count no records always (one marked hide_empty="1" is not there at all then); as a `row` of their own (on a phone, in a window) they scroll
+// sideways instead, those last. The counts of all of them come
 // with one question to the server, which follows them while they are on screen (live.js).
 import { computed, inject, ref, watch } from 'vue'
 
@@ -42,13 +43,17 @@ export default {
     live.follow(read, { atOnce: true })
     watch(() => [form.id, links.value.join()].join(' '), read, { immediate: true })
     const entries = computed(() =>
-      shown.value.map((one) => {
-        const said = saidBy(one.node, form.fields, form.values, counts.value)
-        return { key: props.buttons.indexOf(one), node: one.node, ...said, spoken: [said.count, said.words].filter(Boolean).join(' '), none: said.value === 0 }
-      }),
+      shown.value
+        .map((one) => {
+          const said = saidBy(one.node, form.fields, form.values, counts.value)
+          return { key: props.buttons.indexOf(one), node: one.node, ...said, spoken: [said.count, said.words].filter(Boolean).join(' '), none: said.value === 0 }
+        })
+        .filter((one) => one.node.attrs.hide_empty !== '1' || (one.count && !one.countsNone))
+        .sort((one, other) => Number(one.countsNone) - Number(other.countsNone)),
     )
-    const fitting = useFitting(computed(() => (props.row ? null : line.value)), () => entries.value)
-    const inSight = computed(() => (props.row ? entries.value.length : fitting.value))
+    const full = computed(() => entries.value.filter((one) => !one.countsNone))
+    const fitting = useFitting(computed(() => (props.row ? null : line.value)), () => full.value)
+    const inSight = computed(() => (props.row ? entries.value.length : Math.min(fitting.value, full.value.length)))
     const press = (one) => {
       open.value = false
       form.press(one.node)

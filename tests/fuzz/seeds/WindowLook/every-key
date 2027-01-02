@@ -1,0 +1,3 @@
+{"added": [{"kind": "pivot", "view": 12}, {"kind": "graph", "view": null}], "removed": ["kanban", "tree"], "first": "pivot", "filters_on": ["mine", "late"], "filters_off": ["mine"]}
+====
+{'search_default_mine': True, 'default_note': 'It\'s \\ so', 'deep': {'a': [1, 2.5, None, False]}}

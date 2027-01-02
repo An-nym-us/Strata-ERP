@@ -471,8 +471,8 @@ namespace
 			Server::FServer Http;
 			CHECK(Http.Encrypt(Own.Certificate, Own.Key, ErrorText));
 			CHECK(Http.Start(Local, 0, ErrorText));
-			const std::string Token = CookieSet(Server::Request(Local, Http.Port(), "POST", "/api/session/login", FJsonDoc{{"login", "sal"}, {"password", SalPw}}.dump(), {}, "application/json", Own.Certificate), "__Secure-session_id");
-			const std::string One = "GET /api/session HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: __Secure-session_id=" + Token + "\r\n\r\n";
+			const std::string Token = CookieSet(Server::Request(Local, Http.Port(), "POST", "/api/session/login", FJsonDoc{{"login", "sal"}, {"password", SalPw}}.dump(), {}, "application/json", Own.Certificate), "__Host-session_id");
+			const std::string One = "GET /api/session HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: __Host-session_id=" + Token + "\r\n\r\n";
 			Network::FConnection Browser = Connected(Http.Port(), Own.Certificate);
 			for (const bool bMore : {false, false, true})
 			{
@@ -505,7 +505,7 @@ namespace
 			Server::FServer Http;
 			CHECK(Http.Encrypt(Own.Certificate, Own.Key, ErrorText));
 			CHECK(Http.Start(Local, 0, ErrorText));
-			const std::string Cookie = "Cookie: __Secure-session_id=" + CookieSet(Server::Request(Local, Http.Port(), "POST", "/api/session/login", FJsonDoc{{"login", "sal"}, {"password", SalPw}}.dump(), {}, "application/json", Own.Certificate), "__Secure-session_id") + "\r\n";
+			const std::string Cookie = "Cookie: __Host-session_id=" + CookieSet(Server::Request(Local, Http.Port(), "POST", "/api/session/login", FJsonDoc{{"login", "sal"}, {"password", SalPw}}.dump(), {}, "application/json", Own.Certificate), "__Host-session_id") + "\r\n";
 			{
 				std::unique_ptr<FSentByHand> Slow;
 				CHECK(ComesTrue([&]

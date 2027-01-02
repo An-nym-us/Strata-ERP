@@ -1582,6 +1582,15 @@ namespace
 			{ std::ignore = FImap(AddressOf(Box, ESafety::Tls), {"in", "secret", ""}); }),
 			         Login + " This mailbox takes no password. Sign in with the provider instead.");
 		});
+
+		Run("mailbox: one that takes a password only once the connection is encrypted says that", []
+		{
+			Pretend::FMailbox Box(Pretend::FPostOffice::ESafety::None);
+			Box.Offers = "IDLE STARTTLS LOGINDISABLED";
+			CHECK_EQ(TroubleOf([&]
+			{ std::ignore = FImap(AddressOf(Box, ESafety::None), {"in", "secret", ""}); }),
+			         Login + " This mailbox takes no password while the connection is not encrypted. Choose TLS or STARTTLS for this server.");
+		});
 	}
 
 	void AppsLetterTestsEach()

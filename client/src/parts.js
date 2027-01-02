@@ -20,12 +20,17 @@ import ChatterMessage from './chatter/ChatterMessage.vue'
 import ChatterPanel from './chatter/ChatterPanel.vue'
 import ChatterReceivers from './chatter/ChatterReceivers.vue'
 import ChatterWriter from './chatter/ChatterWriter.vue'
+import ChoiceButtons from './fields/ChoiceButtons.vue'
 import ControlPanel from './search/ControlPanel.vue'
+import CopyButton from './shared/CopyButton.vue'
 import CountUp from './shared/CountUp.vue'
 import CustomFilter from './search/CustomFilter.vue'
+import DateField from './fields/DateField.vue'
+import DateRange from './fields/DateRange.vue'
 import DayRow from './calendar/DayRow.vue'
 import DialogBox from './shared/DialogBox.vue'
 import DocumentLook from './documents/DocumentLook.vue'
+import EmailState from './settings/EmailState.vue'
 import ExportDialog from './exchange/ExportDialog.vue'
 import FaceMark from './shared/FaceMark.vue'
 import FacetIcon from './search/FacetIcon.vue'
@@ -53,24 +58,31 @@ import KanbanNode from './boards/KanbanNode.vue'
 import KanbanView from './boards/KanbanView.vue'
 import LetterText from './fields/LetterText.vue'
 import LineFields from './forms/LineFields.vue'
+import LinkChoice from './fields/LinkChoice.vue'
+import LinkField from './fields/LinkField.vue'
 import ListCards from './lists/ListCards.vue'
 import ListPages from './lists/ListPages.vue'
 import ListView from './lists/ListView.vue'
 import LowBar from './shared/LowBar.vue'
+import Many2manyCheckboxes from './fields/Many2manyCheckboxes.vue'
 import Many2manyTags from './fields/Many2manyTags.vue'
 import Many2oneField from './fields/Many2oneField.vue'
 import MenuDrop from './shared/MenuDrop.vue'
 import NotesPanel from './chatter/NotesPanel.vue'
 import OwnMailbox from './chatter/OwnMailbox.vue'
 import PeopleBox from './chatter/PeopleBox.vue'
+import PercentBox from './fields/PercentBox.vue'
 import PictureField from './files/PictureField.vue'
 import PivotOpen from './charts/PivotOpen.vue'
 import PivotView from './charts/PivotView.vue'
 import PressCard from './shared/PressCard.vue'
+import ProgressBar from './fields/ProgressBar.vue'
+import RadioChoice from './fields/RadioChoice.vue'
 import RecordCard from './lists/RecordCard.vue'
 import RecordCount from './search/RecordCount.vue'
 import RecordPopover from './calendar/RecordPopover.vue'
 import ReferenceField from './fields/ReferenceField.vue'
+import RibbonMark from './forms/RibbonMark.vue'
 import RoleRights from './people/RoleRights.vue'
 import RolesPicker from './people/RolesPicker.vue'
 import RowEditor from './lists/RowEditor.vue'
@@ -85,10 +97,12 @@ import SmallBars from './charts/SmallBars.vue'
 import SmartButtons from './forms/SmartButtons.vue'
 import StageBar from './fields/StageBar.vue'
 import StatIcon from './forms/StatIcon.vue'
+import SwitchButton from './fields/SwitchButton.vue'
 import TileStrip from './boards/TileStrip.vue'
 import TimeBar from './calendar/TimeBar.vue'
 import TotalCell from './charts/TotalCell.vue'
 import UserAccess from './people/UserAccess.vue'
+import ValueLink from './fields/ValueLink.vue'
 import ViewIcon from './search/ViewIcon.vue'
 import X2manyList from './fields/X2manyList.vue'
 import X2manyRow from './fields/X2manyRow.vue'
@@ -101,14 +115,16 @@ const GraphView = defineAsyncComponent({ loader: () => import('./charts/GraphVie
 export const parts = {
   ActivityCard, ActivityIcon, ActivityPlan, ActivityView, AppIcon, BarDrop, CalendarDays, CalendarMonth,
   CalendarView, CalendarYear, CameraBox, CertificateSetting, ChangeMany, ChatterMessage, ChatterPanel, ChatterReceivers,
-  ChatterWriter, ControlPanel, CountUp, CustomFilter, DayRow, DialogBox, DocumentLook, ExportDialog, FaceMark,
+  ChatterWriter, ChoiceButtons, ControlPanel, CopyButton, CountUp, CustomFilter, DateField, DateRange, DayRow, DialogBox, DocumentLook,
+  EmailState, ExportDialog, FaceMark,
   FacetIcon, FieldCard, FieldMenu, FieldValue, FieldWidget, FilesField, FileThumb, FileViewer, FormNode, FormView,
   GanttArrows, GanttBar, GanttCard, GanttEnds, GanttStrip, GanttView, GearMenu, GraphView, ImportDialog, JobMark,
-  JobWatch, KanbanCard, KanbanNode, KanbanView, LetterText, LineFields,
-  ListCards, ListPages, ListView, LowBar, Many2manyTags, Many2oneField, MenuDrop, NotesPanel, OwnMailbox, PeopleBox, PictureField,
-  PivotOpen, PivotView, PressCard, RecordCard, RecordCount, RecordPopover, ReferenceField, RoleRights, RolesPicker,
+  JobWatch, KanbanCard, KanbanNode, KanbanView, LetterText, LineFields, LinkChoice, LinkField,
+  ListCards, ListPages, ListView, LowBar, Many2manyCheckboxes, Many2manyTags, Many2oneField, MenuDrop, NotesPanel, OwnMailbox, PeopleBox,
+  PercentBox, PictureField, PivotOpen, PivotView, PressCard, ProgressBar, RadioChoice, RecordCard, RecordCount, RecordPopover,
+  ReferenceField, RibbonMark, RoleRights, RolesPicker,
   RowEditor, RowSheet, RuleGroup, SavedSearch, SearchBox, SearchPanel, SettingsView, ShareRing, SmallBars, SmartButtons, StageBar, StatIcon,
-  TileStrip, TimeBar, TotalCell, UserAccess, ViewIcon, X2manyList, X2manyRow,
+  SwitchButton, TileStrip, TimeBar, TotalCell, UserAccess, ValueLink, ViewIcon, X2manyList, X2manyRow,
 }
 
 // Gives a Vue application every component by its name, t() for its texts, and v-focus (focus.js).

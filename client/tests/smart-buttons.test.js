@@ -52,7 +52,7 @@ const parts = {
   GearMenu: { render: () => null },
 }
 
-const FIELDS = [{ name: 'name', label: 'Name', type: 'char' }, { name: 'state', label: 'State', type: 'char' }, { name: 'trips', label: 'Trips', type: 'integer' }]
+const FIELDS = [{ name: 'name', label: 'Name', type: 'char' }, { name: 'state', label: 'State', type: 'char' }, { name: 'trips', label: 'Trips', type: 'integer' }, { name: 'on_hand', label: 'On Hand', type: 'float', digits: 2 }]
 const BOX = `<div name="button_box" class="oe_button_box">
   <button type="linked" name="trip.move.trip_id" string="Moves" opens="9" follows="=" link-string="Trip"/>
   <button type="linked" name="trip.scrap.trip_id" string="Scrap" invisible="state == 'draft'" action="12"/>
@@ -131,7 +131,7 @@ test('what a button says: a count of links, a field\'s number and its label, wor
 
 test('they stand above the form with their counts, asked for with one question, and no longer in it', async () => {
   const it = await openForm({ counts: { 'trip.move.trip_id': { count: 3, more: false }, 'trip.scrap.trip_id': { count: 0, more: false } } })
-  assert.deepEqual(it.words(), ['3 Moves', '0 Scrap', '4 Trips', 'New Trip'])
+  assert.deepEqual(it.words(), ['3 Moves', '4 Trips', 'New Trip'])
   assert.equal(it.asked.length, 1)
   assert.deepEqual([it.asked[0].id, it.asked[0].links], [5, ['trip.move.trip_id', 'trip.scrap.trip_id']])
   assert.equal(said(it.root).split('Moves').length, 2, 'once on the screen')
@@ -141,7 +141,7 @@ test('they stand above the form with their counts, asked for with one question, 
 
 test('one that is hidden now is neither drawn nor counted, and a new or missing record has none at all', async () => {
   const draft = await openForm({ values: { name: 'WH/1', state: 'draft', trips: 0 } })
-  assert.deepEqual(draft.words(), ['Moves', '0 Trips', 'New Trip'])
+  assert.deepEqual(draft.words(), ['Moves', 'New Trip'])
   assert.deepEqual(draft.asked[0].links, ['trip.move.trip_id'])
   app.unmount()
   const fresh = await openForm({ recordId: 0, values: { state: 'done' } })
@@ -185,6 +185,31 @@ test('beside the name the last ones give way to More, which holds them with thei
   assert.deepEqual(find(it.root, (node) => node.tag === 'drop').children.filter((one) => one.tag === 'button').map(said), ['Trips 4', 'New Trip'])
   await smart.press(smart.entries[3])
   assert.equal(smart.open, false)
+})
+
+test('one marked hide_empty is there only once it counts something', async () => {
+  const arch = FORM.replace('<button type="linked" name="trip.scrap.trip_id"', '<button type="linked" hide_empty="1" name="trip.scrap.trip_id"')
+  const scraps = async (counts) => {
+    const it = await openForm({ arch, counts })
+    const there = Boolean(find(it.root, (node) => node.tag === 'div' && node.children?.some((child) => said(child).includes('Scrap'))))
+    app.unmount()
+    app = null
+    return there
+  }
+  const moves = { count: 3, more: false }
+  assert.equal(await scraps({ 'trip.move.trip_id': moves, 'trip.scrap.trip_id': { count: 0, more: false } }), false)
+  assert.equal(await scraps({ 'trip.move.trip_id': moves }), false) // not counted yet, or refused
+  assert.equal(await scraps({ 'trip.move.trip_id': moves, 'trip.scrap.trip_id': { count: 2, more: false } }), true)
+})
+
+test('those that count no records wait in More, however much room there is; a quantity stays at zero too', async () => {
+  const it = await openForm({ counts: { 'trip.move.trip_id': { count: 2, more: false }, 'trip.scrap.trip_id': { count: 0, more: false } }, values: { name: 'WH/1', state: 'done', trips: 0, on_hand: 0 }, arch: FORM.replace('<button type="object" name="begin"', '<button type="action" name="15"><field name="on_hand" widget="statinfo"/></button>$&') })
+  assert.deepEqual(it.words(), ['2 Moves', '0.00 On Hand', 'New Trip'])
+  const more = find(it.root, (node) => node.tag === 'button' && said(node).startsWith('More'))
+  assert.equal(said(more), 'More +2')
+  more.given.onClick()
+  await nextTurn()
+  assert.deepEqual(find(it.root, (node) => node.tag === 'drop').children.filter((one) => one.tag === 'button').map(said), ['Scrap 0', 'Trips 0'])
 })
 
 test('on a phone and in a window they are a row that keeps them all', async () => {

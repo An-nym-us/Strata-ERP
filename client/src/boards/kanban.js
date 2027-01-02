@@ -1,23 +1,20 @@
 // What a board works out with no screen and no server: the parts of its view, its columns from the
 // server's groups, where a dragged card would land, and what a board was like when it was left.
 import { written } from '../views/pyexpr.js'
+import { withCurrencies } from '../shared/money.js'
 import { toneOf } from '../shared/states.js'
 import { formatGroup } from '../shared/words.js'
-import { findAll } from '../views/xml.js'
+import { fieldNames, isOff } from '../views/views.js'
 
 export const PAGE = 40 // cards a column starts with, and how many more come as one scrolls
 
 // What the view says: { card, menu: their elements, fields: the names it needs, groupBy, color,
-// progress: { field, tones, sum } | null, opens: the action a card opens or '', quick }.
+// progress: { field, tones, sum } | null, opens: the action a card opens or '', canOpen: whether a press on one
+// opens anything (can_open="0": only its own buttons do something), quick }.
 export function boardParts(arch, fields) {
   const part = (name) => arch.children.find((node) => node.tag === name) || null
   const card = part('card') || { tag: 'card', attrs: {}, children: [{ tag: 'field', attrs: { name: 'name' }, children: [] }] }
-  const names = new Set()
-  for (const node of findAll(arch, 'field')) {
-    if (Object.hasOwn(fields, node.attrs.name)) {
-      names.add(node.attrs.name)
-    }
-  }
+  const names = new Set(fieldNames(arch, fields).filter((name) => Object.hasOwn(fields, name)))
   const color = arch.attrs.highlight_color && Object.hasOwn(fields, arch.attrs.highlight_color) ? arch.attrs.highlight_color : ''
   const bar = arch.children.find((node) => node.tag === 'progressbar' && Object.hasOwn(fields, node.attrs.field))
   let progress = null
@@ -29,29 +26,31 @@ export function boardParts(arch, fields) {
   if (color) {
     names.add(color)
   }
-  const off = (value) => ['0', 'false', 'False'].includes(value)
   return {
     card,
     menu: part('menu'),
-    fields: [...names],
+    fields: withCurrencies([...names], fields),
     groupBy: arch.attrs.default_group_by || '',
     color,
     progress,
+    catalogOf: arch.attrs.catalog_of || '',
     opens: arch.attrs.type === 'action' ? arch.attrs.action || '' : '',
-    quick: !off(arch.attrs.quick_create),
-    newColumns: !off(arch.attrs.group_create),
-    draggable: !off(arch.attrs.records_draggable),
+    canOpen: !isOff(arch.attrs.can_open),
+    quick: !isOff(arch.attrs.quick_create),
+    newColumns: !isOff(arch.attrs.group_create),
+    draggable: !isOff(arch.attrs.records_draggable),
   }
 }
 
 const keyOf = (value) => (value === null || value === undefined || value === false ? '' : String(value))
 
-// The columns of a grouping, from read_group's answer (its rows are [key, count, sum?]). A choice
-// field has a column for every choice. `kept`: what the board was like before (keptBoard).
-export function columnsOf(got, field, by, kept) {
+// The columns of a grouping, from read_group's answer (its rows are [key, count, sum?, what tells its currency?]). A choice
+// field has a column for every choice. `kept`: what the board was like before (keptBoard); `currencyIn(cells, count)`: the
+// number of the one currency a sum is in, or 0.
+export function columnsOf(got, field, by, kept, currencyIn = () => 0) {
   const columns = got.groups.map((row) => {
     const value = Array.isArray(row[0]) ? row[0][0] : row[0]
-    return { key: keyOf(value), value, label: formatGroup(row[0], field, by), count: row[1], sum: row[2], folded: (got.folded || []).includes(value) }
+    return { key: keyOf(value), value, label: formatGroup(row[0], field, by), count: row[1], sum: row[2], currency: currencyIn(row.slice(3), row[1]), folded: (got.folded || []).includes(value) }
   })
   const ordered = []
   if (field.type === 'selection') {

@@ -6,6 +6,7 @@
 #include <Strata/Sdk.h>
 
 #include <set>
+#include <string>
 #include <string_view>
 
 namespace pugi
@@ -20,6 +21,9 @@ namespace Strata::Core
 	struct FField;
 	struct FModelClass;
 	class FRegistry;
+
+	// What a record's text field says; empty where it says nothing.
+	std::string TextOf(const FRecordset& Record, std::string_view Field);
 
 	// A link by which records of one model lead to those of another: "sale.order.partner_id", a stored link to one record or
 	// to several.

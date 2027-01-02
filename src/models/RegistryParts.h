@@ -27,7 +27,7 @@ namespace Strata::Core
 				Relation = MakePermanentName("relation"), Column1 = MakePermanentName("column1"), Column2 = MakePermanentName("column2"), Ondelete = MakePermanentName("ondelete"), Compute = MakePermanentName("compute"),
 				Depends = MakePermanentName("depends"), Related = MakePermanentName("related"), SumOf = MakePermanentName("sum_of"), Order = MakePermanentName("order"), Digits = MakePermanentName("digits"),
 				Size = MakePermanentName("size"), Index = MakePermanentName("index"), TextIndex = MakePermanentName("text_index"), Copy = MakePermanentName("copy"), CurrencyField = MakePermanentName("currency_field"),
-				Domain = MakePermanentName("domain"), DefaultMethod = MakePermanentName("default_method"), GroupExpand = MakePermanentName("group_expand"), SearchMethod = MakePermanentName("search_method"), RenamedFrom = MakePermanentName("renamed_from"), LogAccess = MakePermanentName("log_access"),
+				Domain = MakePermanentName("domain"), DefaultMethod = MakePermanentName("default_method"), GroupExpand = MakePermanentName("group_expand"), RuleText = MakePermanentName("rule_text"), SearchMethod = MakePermanentName("search_method"), RenamedFrom = MakePermanentName("renamed_from"), LogAccess = MakePermanentName("log_access"),
 				CreateDate = MakePermanentName("create_date"), WriteDate = MakePermanentName("write_date"), Active = MakePermanentName("active"),
 				CreateUid = MakePermanentName("create_uid"), WriteUid = MakePermanentName("write_uid"), ResUsers = MakePermanentName("res.users"),
 				InverseMethod = MakePermanentName("inverse_method"), DependsContext = MakePermanentName("depends_context"), DependsOnModels = MakePermanentName("depends_on_models"), Secret = MakePermanentName("secret"),

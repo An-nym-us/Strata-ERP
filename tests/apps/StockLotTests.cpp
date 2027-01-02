@@ -375,6 +375,35 @@ namespace
 		});
 	}
 
+	void AskedForTests()
+	{
+		Run("stock lots: a line says whether its product has numbers and dates, and a date typed for goods without any is not kept", []
+		{
+			const FLotWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const auto MakesLotOf = [&](st_id Product, std::string_view Name)
+				{
+					const FRecordset In = Env["stock.move"].Browse({World.MakeMove(Env, World.Vendors, World.Shelf, World.Receipts, 1, 0, Product)});
+					const FRecordset Line = Env["stock.move.line"].Browse({FEngineWorld::MakeLine(Env, In, World.Vendors, 1).Id()});
+					Base::Write(Line, Env.Vals({{"lot_name", FValue(Name)}, {"expiration_date", FValue(Now().AddDays(400))}}));
+					In.Call(Stock::FinishMoves, false);
+					return Line;
+				};
+				const FRecordset Undated = MakesLotOf(World.Milk, "U1");
+				CHECK(Undated.Get("has_lots").AsBool());
+				CHECK(!Undated.Get("use_expiration_date").AsBool());
+				CHECK(Undated.Related("lot_id").Get("expiration_date").IsNull());
+				Base::Write(Env["product.product"].Browse({World.Milk}), Env.Vals({{"use_expiration_date", true}}));
+				const FRecordset Dated = MakesLotOf(World.Milk, "D1");
+				CHECK(Dated.Get("use_expiration_date").AsBool());
+				CHECK(!Dated.Related("lot_id").Get("expiration_date").IsNull());
+				const FRecordset Plain = Env["product.product"].Browse({World.Product});
+				CHECK(!Plain.Get("has_lots").AsBool());
+			});
+		});
+	}
+
 	void DateTests()
 	{
 		Run("stock lots: a lot gets its dates from its product, they move with its expiration date, and a used lot keeps its product", []
@@ -507,6 +536,9 @@ namespace
 				CHECK_EQ(Opened(3), "Three:3");                            // the smallest that holds enough
 				CHECK_EQ(Opened(12), "Ten:10 Two:2");                      // two packages, nothing left over
 				CHECK_EQ(Opened(23), "Six:6 Ten:10 Three:3 Two:2 none:2"); // loose stock last
+				CHECK_EQ(Opened(1), "none:1");                             // no package is opened for what lies there loose (889)
+				CHECK_EQ(Opened(14), "Ten:10 none:4");
+				CHECK_EQ(Opened(5), "Six:5"); // four loose ones are not enough
 			});
 		});
 
@@ -526,6 +558,24 @@ namespace
 				const FRecordset Back = Env["stock.move"].Browse({World.MakeMove(Env, World.Shelf, World.Vendors, 0, 1, 0, World.Milk)});
 				Back.Call(Stock::ConfirmMoves);
 				CHECK_EQ(StateOf(Back), "assigned");
+			});
+		});
+
+		Run("stock lots: of moves that reserve in one step only those that may take stock past its removal date do", []
+		{
+			const FLotWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const st_id Old = World.MakeLot(Env, World.Milk, "Old");
+				const st_id Fresh = World.MakeLot(Env, World.Milk, "Fresh");
+				Base::Write(Env["stock.lot"].Browse({Old}), Env.Vals({{"removal_date", FValue(Now().AddDays(-1))}}));
+				World.Bring(Env, World.Milk, Old, 3);
+				World.Bring(Env, World.Milk, Fresh, 2);
+				const FRecordset Moves = Env["stock.move"].Browse({World.MakeMove(Env, World.Shelf, World.Customers, 0, 3, 0, World.Milk), World.MakeMove(Env, World.Shelf, World.Vendors, 0, 2, 0, World.Milk)});
+				Moves.Call(Stock::ConfirmMoves);
+				CHECK_EQ(StateOf(Moves[0]), "partially_available");
+				CHECK_EQ(Taken(Moves[0], "lot_id"), "Fresh:2");
+				CHECK_EQ(Taken(Moves[1], "lot_id"), "Old:2");
 			});
 		});
 
@@ -1062,6 +1112,7 @@ namespace
 		ValidationTests();
 		NumberTests();
 		NumberDateTests();
+		AskedForTests();
 		DateTests();
 		RemovalTests();
 		OwnerSwitchTests();

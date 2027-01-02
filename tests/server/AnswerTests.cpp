@@ -7,10 +7,13 @@
 #include "login/ApiKeys.h"
 #include "login/Auth.h"
 #include "login/LoginSlowdown.h"
+#include "storage/PostgresConnection.h"
+#include "worlds/HeardLog.h"
 #include "worlds/LoginWorld.h"
 
 #include <server/Gate.h>
 #include <server/ServerReply.h>
+#include <server/ServerRpc.h>
 
 #include <atomic>
 #include <chrono>
@@ -20,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -49,13 +53,15 @@ STRATA_STATIC_APP(AppTanswer, "tanswer", "1.0", "sale")
 		.Field("grade", Integer())
 		.Field("name", Char())
 		.Field("secret_order", Integer().Groups("base.group_system"))
+		.Field("fixed_order", Integer().Readonly())
+		.Field("word_fixed", Related("word_id.fixed").Readonly(false)) // an app's own code may set it there, nobody from outside
 		.Field("column_id", Many2one("t.column"))
 		.Field("word_id", Many2one("t.word"))
 		.Field("kept_id", Many2one("t.kept"))
 		.Field("day", Date());
 	App.Model("t.column").Field("fold", Boolean()).Field("name", Char()).Field("active", Boolean().Default(true)).Field("color", Integer());
-	App.Model("t.word").Field("color", Char()).Field("name", Char()).Field("fold", Integer());                                // a colour that is a word, a fold that is a number
-	App.Model("t.kept").Field("name", Char()).Field("fold", Boolean().Groups("base.group_system")).Field("color", Integer()); // a fold not everyone may know
+	App.Model("t.word").Field("color", Char()).Field("name", Char()).Field("fold", Integer()).Field("fixed", Char().Readonly()); // a colour that is a word, a fold that is a number
+	App.Model("t.kept").Field("name", Char()).Field("fold", Boolean().Groups("base.group_system")).Field("color", Integer());    // a fold not everyone may know
 	// Its first field is kept for a role, and has a value to begin with.
 	App.Model("t.form").Field("inner", Char().Default("not for all").Groups("base.group_system")).Field("name", Char().Default("for all"));
 	App.Model("t.hush").RecName("inner").Field("inner", Char().Groups("base.group_system")).Field("name", Char()); // named by a field not everyone may know
@@ -115,6 +121,54 @@ namespace
 			CHECK_EQ(Orders(), 0);
 			AsSystem([](FEnv& Env)
 			{ CHECK_EQ(Base::SearchCount(Env["ir.notice"], FDomain{{"kind", ST_EQ, "server"}}), 1); });
+		});
+
+		Run("answers: while the database cannot be reached whoever asks is told to come again, and not why, and no notice is written for it", []
+		{
+			const FLoginWorld World;
+			for (const bool bTyped : {true, false}) // as it is thrown, and as it comes through a method of a model
+			{
+				const Server::FReply Got = Server::AnswerOrProblem("the work", [bTyped]() -> Server::FReply
+				{
+					if (bTyped)
+					{
+						throw Core::FNoConnection("db.example.com let nobody in");
+					}
+					throw FError(Core::NoConnection);
+				});
+				CHECK_EQ(Got.Status, 503);
+				CHECK_EQ(JsonOf(Got), FJsonDoc({{"error", {{"message", "the database cannot be reached at the moment: try again in a moment"}, {"name", "busy"}}}}));
+				CHECK_EQ(Got.Header("Retry-After"), "5");
+			}
+			CHECK(NoticesOf("server").empty());
+		});
+
+		Run("answers: where the connection to the database was lost whoever asks is told that nobody knows whether it was done, and no notice is written for it", []
+		{
+			const FLoginWorld World;
+			for (const bool bTyped : {true, false}) // as above
+			{
+				const FHeardLog Log;
+				const auto Breaks = [bTyped]() -> Server::FReply
+				{
+					if (bTyped)
+					{
+						throw Core::FConnectionLost();
+					}
+					throw FFault(Core::ConnectionLost);
+				};
+				const Server::FReply Got = Server::AnswerOrProblem("the work", Breaks);
+				CHECK_EQ(Got.Status, 500);
+				CHECK_EQ(JsonOf(Got), FJsonDoc({{"error", {{"message", "the connection to the database was lost: whether this was done is not known"}, {"name", "connection_lost"}}}}));
+				CHECK_EQ(Got.Header("Retry-After"), ""); // not to be asked again by whoever goes by that
+				Server::FRpcError Told{.Code = 0, .Message = ""};
+				CHECK(!Server::RpcGuard([&Breaks]
+				{ std::ignore = Breaks(); }, Told));
+				CHECK_EQ(Told.Code, -32603);
+				CHECK_EQ(Told.Message, Core::ConnectionLost);
+				CHECK_EQ(Log.Text(), ""); // the connection wrote its line as it found out
+			}
+			CHECK(NoticesOf("server").empty());
 		});
 
 		Run("answers: what is noted of a login beside a request neither undoes the request, nor has it done twice, nor fails it (728)", [=]
@@ -371,6 +425,46 @@ namespace
 			// A number somebody may not see keeps no order for them.
 			const FRemote Secret = AskAs(Sal, "POST", "/api/models/t.row/resequence", {{"ids", {Rows.at(0)}}, {"field", "secret_order"}});
 			CHECK(Secret.Status == 400 && Has(Secret.Error(), "keeps no order in a whole number field 'secret_order'"));
+			// Nor does anybody move records by a number that is not theirs to set (598).
+			const FRemote Fixed = AskAs(Sal, "POST", "/api/models/t.row/resequence", {{"ids", {Rows.at(1), Rows.at(0)}}, {"field", "fixed_order"}});
+			CHECK_EQ(Fixed.Status, 422);
+			CHECK(Has(Fixed.Error(), "is read-only: it cannot be set from outside"));
+			AsSystem([&](FEnv& Env)
+			{ CHECK(Env["t.row"].Browse({Rows.at(1)}).Get("fixed_order").AsInt() == 0); });
+		});
+		Run("server: a field read from a record elsewhere is as read-only as the one it is read from, but for an app's own code (597)", []
+		{
+			const FAnswerWorld World;
+			const Server::FHeaders Sal = LogIn("sal", SalPw);
+			st_id Word = 0;
+			st_id Row = 0;
+			AsSystem([&](FEnv& Env)
+			{
+				Word = Base::Create(Env["t.word"], Env.Vals({{"name", "w"}, {"fixed", "as it was"}})).Id();
+				Row = Base::Create(Env["t.row"], Env.Vals({{"name", "r"}, {"word_id", FValue::Ref(Word)}})).Id();
+				Env.Commit();
+			});
+			const auto Is = [&]
+			{
+				std::string Out;
+				AsSystem([&](FEnv& Env)
+				{ Out = Env["t.word"].Browse({Word}).Get("fixed").AsStr(); });
+				return Out;
+			};
+			const FRemote Through = On(Sal, "t.row", "write", {{"ids", {Row}}, {"values", {{"word_fixed", "from outside"}}}});
+			CHECK_EQ(Through.Status, 422);
+			CHECK(Has(Through.Error(), "is read-only: it cannot be set from outside"));
+			CHECK_EQ(Is(), std::string("as it was"));
+			for (const FJsonDoc& Field : AskAs(Sal, "GET", "/api/models/t.row").Body.at("fields"))
+			{
+				CHECK(Field.at("name") != "word_fixed" || Field.at("readonly") == true);
+			}
+			AsSystem([&](FEnv& Env)
+			{
+				Base::Write(Env["t.row"].Browse({Row}), Env.Vals({{"word_fixed", "by the app"}}));
+				Env.Commit();
+			});
+			CHECK_EQ(Is(), std::string("by the app"));
 		});
 
 		Run("boards: columns that are archived, folded, or by something that is no link", []

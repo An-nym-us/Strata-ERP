@@ -4,6 +4,7 @@
 #include "models/Field.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -152,9 +153,23 @@ namespace Strata::Core
 			{
 				return Refused(ErrorText, "expects a number");
 			}
+			if (!std::isfinite(In.Num()))
+			{ // a total over a column that held one would be none either (567)
+				return Refused(ErrorText, "expects a finite number");
+			}
 			Out.Type = ST_FLOAT;
 			Out.FloatValue = RoundDigits(In.Num(), Field.Digits);
 			return true;
+		}
+
+		// The days a field can hold, as in Odoo: those written with a year of four digits. What is worked out to lie further away
+		// ("in 9,999,999,999 days") is the first or the last of them; past them PostgreSQL has no day either, but "infinity" (936).
+		constexpr int64_t FirstDay = FDateValue::Of(1, 1, 1).Days;
+		constexpr int64_t LastDay = FDateValue::Of(9999, 12, 31).Days;
+
+		int64_t WithinDays(int64_t Micros) noexcept
+		{
+			return std::clamp(Micros, FirstDay * Detail::MicrosPerDay, ((LastDay + 1) * Detail::MicrosPerDay) - 1);
 		}
 
 		bool ConvertDate(const FVal& In, FVal& Out, std::string& ErrorText)
@@ -166,14 +181,14 @@ namespace Strata::Core
 			}
 			else if (In.Type == ST_DATETIME)
 			{
-				Date = FDatetimeValue{In.IntValue}.Date();
+				Date = FDatetimeValue{WithinDays(In.IntValue)}.Date();
 			}
-			else if (In.Type != ST_STR || !FDateValue::Parse(In.StringValue, Date))
+			else if (In.Type != ST_STR || !FDateValue::Parse(In.StringValue, Date) || Date.Days < FirstDay)
 			{
 				return Refused(ErrorText, "expects a date, like 2026-12-31");
 			}
 			Out.Type = ST_DATE;
-			Out.IntValue = Date.Days;
+			Out.IntValue = std::clamp(Date.Days, FirstDay, LastDay);
 			return true;
 		}
 
@@ -186,14 +201,14 @@ namespace Strata::Core
 			}
 			else if (In.Type == ST_DATE)
 			{
-				Moment.Micros = In.IntValue * Detail::MicrosPerDay;
+				Moment.Micros = std::clamp(In.IntValue, FirstDay, LastDay) * Detail::MicrosPerDay;
 			}
-			else if (In.Type != ST_STR || !FDatetimeValue::Parse(In.StringValue, Moment))
+			else if (In.Type != ST_STR || !FDatetimeValue::Parse(In.StringValue, Moment) || Moment.Micros < FirstDay * Detail::MicrosPerDay)
 			{
 				return Refused(ErrorText, "expects a date and time, like 2026-12-31 23:59:59");
 			}
 			Out.Type = ST_DATETIME;
-			Out.IntValue = Moment.Micros;
+			Out.IntValue = WithinDays(Moment.Micros);
 			return true;
 		}
 

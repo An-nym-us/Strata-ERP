@@ -1057,6 +1057,11 @@ bool SomeoneWaitsForALock(const std::string& Storage)
 	return HowManyWaitForALock(Storage) > 0;
 }
 
+std::optional<int64_t> HowManyStandStill(const std::string& Storage)
+{
+	return AskOfConnections(Storage, "SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND state LIKE 'idle in transaction%'");
+}
+
 std::optional<int64_t> NamesKept(const std::string& Storage)
 {
 	return AskOfConnections(Storage, "SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE a.application_name = $1 AND l.locktype = 'advisory' AND l.granted");
@@ -1102,6 +1107,12 @@ FStrings StoredColumns(const std::string& Storage, const std::string& Table)
 FStrings StoredTriggers(const std::string& Storage, const std::string& Table)
 {
 	return AskOfTable(Storage, Table, "SELECT t.tgname::text FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2 AND NOT t.tgisinternal ORDER BY 1");
+}
+
+// The locks somebody holds on a table at this moment, by the names PostgreSQL gives them.
+FStrings LocksHeld(const std::string& Storage, const std::string& Table)
+{
+	return AskOfTable(Storage, Table, "SELECT l.mode FROM pg_locks l JOIN pg_class c ON c.oid = l.relation JOIN pg_namespace n ON n.oid = c.relnamespace WHERE l.granted AND n.nspname = $1 AND c.relname = $2 ORDER BY 1");
 }
 
 // The indexes a table really has, as the statements that would make them.

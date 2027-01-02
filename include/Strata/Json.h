@@ -174,4 +174,16 @@ namespace Strata
 		// fuzzed: MailProviderAnswers (what a provider says), WebsitePage and StudioChanges (what a person writes)
 		return IsJsonDeeperThan(Text, Deepest) ? nlohmann::json(nlohmann::json::value_t::discarded) : nlohmann::json::parse(Text, nullptr, false);
 	}
+
+	// The whole number a value is, when an int64_t holds it. nlohmann's own word for "whole" is also true of numbers from 2^63 on,
+	// and its get() makes negative ones of them.
+	template <typename TJson>
+	std::optional<int64_t> WholeNumberIn(const TJson& Value) // since 19
+	{
+		if (!Value.is_number_integer() || (Value.is_number_unsigned() && !std::in_range<int64_t>(Value.template get<uint64_t>())))
+		{
+			return std::nullopt;
+		}
+		return Value.template get<int64_t>();
+	}
 } // namespace Strata

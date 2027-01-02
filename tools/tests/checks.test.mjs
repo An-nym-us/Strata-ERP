@@ -12,12 +12,49 @@ import { APP_BRANCH, appMayChange } from '../frozen.mjs'
 import { interfaceProblems, ownersIn, packed, release } from '../interface.mjs'
 import { filesLike, read } from '../lib.mjs'
 import { includeProblems, included } from '../parts.mjs'
-import { STORE_OTHER_METHODS, STORE_READ_METHODS, declaredMethods, handWrittenMemory, heapSorts, methodSignatureProblems, programEndings, shownListProblems, silencedWarningProblems, storeMethodProblems, storeMethods, storeReadMethods, uncountedReads, unlistedTestProblems, unmarkedReads, wholeStructuresAsBytes } from '../rules.mjs'
+import { referenceText } from '../reference.mjs'
+import { STORE_OTHER_METHODS, STORE_READ_METHODS, declaredMethods, handWrittenMemory, heapSorts, methodSignatureProblems, partsLeftOut, programEndings, readsOutsideText, shownListProblems, silencedWarningProblems, storeMethodProblems, storeMethods, storeReadMethods, typesDefinedTwice, uncountedReads, unlistedTestProblems, unmarkedReads, unmarkedSystemWork, unregisteredModels, viewsOfListsGone, wholeStructuresAsBytes } from '../rules.mjs'
 import { shownNames } from '../shown.mjs'
+import { emptyTextNamespace } from '../unused.mjs'
+
+test('two types of one name in one program are found, and those only one file sees are not', () => {
+  const of = (text, program = 'host', file = `${program}/${text.length}`) => ({ program, file, text })
+  const small = 'struct FTParcel : TModel<FTParcel>\n{\n\tint One;\n};\n'
+  const large = '// struct FOther {\nstruct FTParcel\n{\n\tstruct FPart { int Two; };\n\tint Two[2];\n};\n'
+  assert.equal(typesDefinedTwice([of(small), of(large)]).length, 1)
+  assert.equal(typesDefinedTwice([of(small), of(large, 'app')]).length, 0)
+  assert.equal(typesDefinedTwice([of(small), of(`namespace\n{\n${large}} // namespace\n`)]).length, 0)
+  assert.equal(typesDefinedTwice([of(small), of(`namespace Mine\n{\n${large}}\n`)]).length, 0)
+  assert.equal(typesDefinedTwice([of(`namespace Mine\n{\n${small}}\n`), of(`namespace Mine\n{\n${large}}\n`)]).length, 1)
+  assert.equal(typesDefinedTwice([of('struct FTParcel;\n'), of(large), of('void F()\n{\n\tstruct FTParcel { int One; };\n}\n')]).length, 0)
+})
+
+test('a file that names a namespace for its texts and has no text is found', () => {
+  const named = '#define LOCTEXT_NAMESPACE "Stock"\n'
+  assert.equal(emptyTextNamespace(`${named}int A;\n`), true)
+  assert.equal(emptyTextNamespace(`${named}// LOCTEXT("A", "a")\n`), true)
+  assert.equal(emptyTextNamespace(`${named}auto A = LOCTEXT("A", "a");\n`), false)
+  assert.equal(emptyTextNamespace(`${named}auto A = NSLOCTEXT("Other", "A", "a");\n`), true)
+  assert.equal(emptyTextNamespace('  "LOCTEXT_NAMESPACE is missing"'), false)
+})
+
+test('what a check left out for want of something this computer could have is told from what cannot be done yet, and from single tests', () => {
+  const left = ['skipped: nothing is built', 'on PostgreSQL: skipped (set STRATA_PG_ROOT and STRATA_TEST_POSTGRES)', 'static analysis (clang-tidy): skipped (clang-tidy was not found)']
+  assert.deepEqual(partsLeftOut(['3375 tests, 773803 checks, 0 failed, 104 skipped, 26 cut short', ...left, 'skipped for want of the right to make links (3)'].join('; ')), left)
+  assert.deepEqual(partsLeftOut('skipped: the C++ build script is for Windows so far'), [])
+  assert.deepEqual(partsLeftOut('9 files; 5 rules broken on purpose; skipped return: this computer does not enforce the shadow stack'), [])
+  assert.deepEqual(partsLeftOut(''), [])
+})
 
 test('the access check catches every IStore read, LoadApps included, and lets marked or non-read calls through', () => {
   const text = 'void F()\n{\n\tauto Apps = Env->Store().LoadApps();\n}'
   assert.equal(unmarkedReads('probe', text).length, 1)
+  for (const call of ['Env.Sudo()["res.users"];', 'Env->Sudo();', 'const Core::Auth::FSystem System;', 'FSystemEnv System;', 'const FAsSystem Theirs(Env, true);']) {
+    assert.equal(unmarkedSystemWork('probe', `void F()\n{\n\t${call}\n}`).length, 1, call)
+    assert.equal(unmarkedSystemWork('probe', `void F()\n{\n\t${call} // access: none, a probe\n}`).length, 0, call)
+    assert.equal(unmarkedSystemWork('probe', `// Under sudo. access: none, a probe\nvoid F()\n{\n\t${call}\n}`).length, 0, call)
+  }
+  assert.equal(unmarkedSystemWork('probe', '// as Env.Sudo() does\nSay("Env.Sudo()");').length, 0)
   for (const method of STORE_READ_METHODS) {
     const call = `void F()\n{\n\tauto Rows = Env->Store().${method}(Table, Ids, Columns);\n}`
     assert.equal(unmarkedReads('probe', call).length, 1, method)
@@ -53,6 +90,14 @@ test('a method name declared with two signatures is found; an extension of the s
   assert.equal(problems(declared('go', 'void Do_Implementation(int64_t One);'), 'TMethod<bool(int64_t)> Go{"go"};').length, 1)
   assert.deepEqual(problems(declared('go', 'void Do_Implementation();'), declared('come', 'bool Do_Implementation();')), [])
   assert.deepEqual(problems(declared('go', 'void Do_Implementation(const std::string& One);'), declared('go', 'void Do_Implementation(FSuper Super, std::string_view Other);')), [])
+})
+
+test('a model class its app does not register is named, wherever in the app the two stand', () => {
+  const declares = { file: 'apps/one/One.h', text: 'struct FFirst\n{\n\tSTRATA_MODEL_CLASS(FFirst)\n};\nstruct FSecond\n{\n\tSTRATA_MODEL_CLASS(FSecond)\n};' }
+  const registers = (names) => ({ file: 'apps/one/One.cpp', text: `\tApp.Register<${names}>();` })
+  assert.deepEqual(unregisteredModels([declares, registers('FFirst')]), ['apps/one/One.h:7 declares FSecond, which the app never registers: its fields and methods are not there'])
+  assert.deepEqual(unregisteredModels([declares, registers('FFirst,\n\t             FSecond')]), [])
+  assert.equal(unregisteredModels([declares, registers('FFirstOne, FSecond')]).length, 1)
 })
 
 test('a warning switched off in any of its spellings is refused, wherever it stands', () => {
@@ -236,6 +281,27 @@ test("gcc's strict-overflow and alloc-zero are lowered round outside code alone,
       assert.notEqual(problems(read(file).replace(`${include}\n`, `${include}\n${beside}\n`), file), 0, `${include} ${beside}`)
       assert.notEqual(problems(read(file).replace(`${include}\n`, `${beside}\n${include}\n`), file), 0, `${beside} ${include}`)
     }
+  }
+})
+
+test('no code of ours goes over a view of a list that is gone', () => {
+  for (const line of [
+    'for (const st_id Id : IsMany(Field.Type) ? IdsIn(CellValue(Field, Cell, 1)) : Detail::ListOf(&One, 1))',
+    '\t\tfor (const st_id Id : bOne ? Detail::ListOf(&One, 1) : Of(A, B)) {',
+    'for (const st_id Id : bAll ? Listed : TListView<const st_id>())',
+    'const TListView<const st_id> Ids = bOne ? Strata::Detail::ListOf(&One, 1) : IdsOf(Row);',
+  ]) {
+    assert.match(viewsOfListsGone('probe', `// one\n${line}`)[0] ?? '', /^probe:2 /u, line)
+  }
+  for (const line of [
+    'const std::vector<st_id> Ids = bMany ? IdsIn(Cell) : std::vector<st_id>{One};',
+    'for (const st_id Id : bMany ? IdsIn(Cell) : std::vector<st_id>{One})',
+    'for (const st_term& Term : Domain ? Detail::ListOf(Domain->terms, Domain->n) : std::span<const st_term>())',
+    'for (const wchar_t* const Word : Detail::ListOf(Wide.get(), Wide ? NumberAs<size_t>(Found) : 0))',
+    'for (const st_id Id : Core::IdsIn(Cell))',
+    '// for (const st_id Id : bMany ? IdsIn(Cell) : Detail::ListOf(&One, 1))',
+  ]) {
+    assert.deepEqual(viewsOfListsGone('probe', line), [], line)
   }
 })
 
@@ -426,6 +492,7 @@ test('an interface is kept at its release, and from then on only added to under 
     }
     writeFileSync(join(source, 'include/Strata/sdk/SdkText.h'), 'a header')
     writeFileSync(join(source, 'tests/fixtures/Kept.cpp'), 'an app')
+    writeFileSync(join(source, 'tests/fixtures/KeptFiles.cpp'), 'an app with files')
     abi(18, 18, ['one'])
     says() // nothing was released: no folder, and nothing to break
     abi(19, 18, ['one'])
@@ -488,4 +555,21 @@ test('JSON the server reads without counting it is found, but for the one reader
   assert.equal(uncountedReads('src/server/New.cpp', `${line} // not a body:`).length, 1)
   assert.equal(uncountedReads('src/server/New.cpp', '\t// as Core::ReadOutsideJson(Body) does').length, 0)
   assert.equal(uncountedReads('src/server/New.cpp', '\tconst auto In = Strata::ReadJson(Body);').length, 1)
+})
+
+test('the reference for app makers has what the headers offer, links from where it lies, and leaves out how they do it', () => {
+  const text = referenceText('../../')
+  for (const part of ['](../../README.md)', '## base/models/res_partner.h', '## Strata/Base.h', 'type `FResPartner` (model `res.partner`)', '  - fields: name (Char)']) {
+    assert.ok(text.includes(part), part)
+  }
+  assert.ok(!/type `Detail::|## Strata\/(?:Abi|Host|Server)\.h/u.test(text))
+})
+
+test('a reader of JSON or XML is known by any name its library goes by (575)', () => {
+  for (const line of ['auto A = nlohmann::json::parse(Text);', 'Mail::FDocument::parse(Text)', 'FQuestion::parse(Text)', 'TSorted::parse(Text, nullptr, bThrow)', 'FJson::accept(Text)', 'FJson::from_cbor(Bytes)', 'Document.load_buffer(Text.data(), Text.size());', 'ReadXml(Text, Document)']) {
+    assert.ok(readsOutsideText(line), line)
+  }
+  for (const line of ['// nlohmann::json::parse(Text)', 'Strata::ReadJson(Text)', 'bool ReadXml(pugi::xml_document& Into)', 'Parsed.dump()']) {
+    assert.ok(!readsOutsideText(line), line)
+  }
 })

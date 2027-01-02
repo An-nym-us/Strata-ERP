@@ -273,7 +273,14 @@ namespace Strata::Core::Wire
 		}
 		Text += "e" + std::to_string(4 * (Weight + 1 - Count));
 		double Value = 0;
-		ReadNumber(Text, Value);
+		if (ReadNumber(Text, Value).Error == std::errc::result_out_of_range)
+		{ // what that leaves in the value is another thing with every library: 0, or no end (610)
+			if (Weight > 0)
+			{
+				throw FError("the database holds a number here that is larger than Strata can read");
+			}
+			return 0; // so near to it
+		}
 		return Value;
 	}
 

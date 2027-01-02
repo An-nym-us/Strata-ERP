@@ -21,6 +21,7 @@
 #include "server/ServerInput.h"
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
+#include "storage/PostgresConnection.h"
 #include <base/models/ir_printer.h>
 
 #include <algorithm>
@@ -44,6 +45,7 @@ namespace Strata::Server
 		constexpr int64_t MostUnsaved = 200;                                               // files one person has added and not saved on a record
 		constexpr const char* NoSuchFile = "there is no such file, or you may not see it"; // the same for both: what is hidden is not told
 
+		// access: whoever asks for one looks first at whose it is (FileOf, MaySee), or counts their own; FileJson tells of a field's value they have read
 		FRecordset AllFiles(const FRequest& ClientRequest)
 		{
 			return Strata::FEnv(ClientRequest.Env()->Raw()).Sudo()["ir.attachment"];
@@ -87,6 +89,10 @@ namespace Strata::Server
 				const FRecordset Printed = AllFiles(ClientRequest).Env()[FIrPrinterJob::_name];
 				return ModelName != FIrPrinterJob::_name || std::ranges::all_of(Records, [&](st_id Id)
 				{ return Base::MayFetchPrinted(Printed.Browse({Id}), ClientRequest.Env()->Who.Uid); });
+			}
+			catch (const FFault&)
+			{          // untested: the database failed as it was asked, which says nothing of what the person may see
+				throw; // untested: as above
 			}
 			catch (const FError&)
 			{
@@ -230,6 +236,10 @@ namespace Strata::Server
 			}
 			catch (const FError& Problem)
 			{
+				if (Core::IsConnectionLost(Problem)) // untested (never so): a connection that breaks just as the bytes were put away
+				{
+					throw; // untested: as above. Not 503, after which nothing was done: that is not known
+				}
 				RefuseRequest(503, Problem.what());
 			}
 		}

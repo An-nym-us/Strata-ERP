@@ -1,3 +1,46 @@
+anyone  /api/mcp answers GET 405 PUT 405 DELETE 405
+anyone  /api/session answers PUT 405 DELETE 405
+anyone  /api/session/agents answers PUT 405 DELETE 405
+anyone  /api/session/agents/change answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/agents/did answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/agents/of answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/agents/stop answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/apikeys answers PUT 405 DELETE 405
+anyone  /api/session/apikeys/of answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/apikeys/revoke answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/companies answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/login answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/logins answers POST 405 PUT 405 DELETE 405
+anyone  /api/session/logins/end answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/logins/of answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/logout answers GET 405 POST 200 PUT 405 DELETE 405
+anyone  /api/session/passkeys answers PUT 405 DELETE 405
+anyone  /api/session/passkeys/begin answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/passkeys/login answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/passkeys/of answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/passkeys/question answers GET 405 POST 200 PUT 405 DELETE 405
+anyone  /api/session/passkeys/remove answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/password answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/password/address answers PUT 405 DELETE 405
+anyone  /api/session/password/choose answers GET 405 POST 410 PUT 405 DELETE 405
+anyone  /api/session/password/forgot answers GET 200 POST 200 PUT 405 DELETE 405
+anyone  /api/session/password/give answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/password/link answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/password/link/end answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/twofactor answers POST 405 PUT 405 DELETE 405
+anyone  /api/session/twofactor/begin answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/twofactor/codes answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/twofactor/confirm answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/twofactor/of answers GET 405 PUT 405 DELETE 405
+anyone  /api/session/twofactor/off answers GET 405 PUT 405 DELETE 405
+anyone  /robots.txt is a route of website
+anyone  /site is a route of website
+anyone  /site/assets/send is a route of website
+anyone  /studio is a route of studio
+anyone  /website-editor is a route of website
+login   /api/studio/sides is a route of studio
+login   /api/website/draw is a route of website
+login   /api/website/kit is a route of website
 field   fetchmail.server.edition is never sent
 field   fetchmail.server.next_number is never sent
 field   fetchmail.server.permission_id is never sent
@@ -70,10 +113,15 @@ field   mail.received.whole_ids is never sent
 field   product.category.parent_path is never sent
 field   product.category.putaway_rule_count for [stock.group_stock_user]
 field   product.category.putaway_rule_ids for [stock.group_stock_user]
+field   product.label.layout.has_lots for [stock.group_production_lot]
+field   product.label.layout.kind for [stock.group_production_lot]
+field   product.label.layout.line.is_lot for [stock.group_production_lot]
+field   product.label.layout.line.lot_name for [stock.group_production_lot]
 field   product.product.alert_time for [stock.group_production_lot]
 field   product.product.count_value for [stock.group_stock_manager]
 field   product.product.expiration_time for [stock.group_production_lot]
 field   product.product.free_qty for [stock.group_stock_user]
+field   product.product.has_lots for [stock.group_production_lot]
 field   product.product.incoming_qty for [stock.group_stock_user]
 field   product.product.message.changes is never sent
 field   product.product.message.named is never sent
@@ -90,26 +138,36 @@ field   product.product.use_expiration_date for [stock.group_production_lot]
 field   product.product.use_time for [stock.group_production_lot]
 field   product.product.virtual_available for [stock.group_stock_user]
 field   product.removal.method is never sent
+field   product.replenish.priced_product_ids for [purchase.group_purchase_user]
+field   product.replenish.supplier_id for [purchase.group_purchase_user]
 field   project.project.message.changes is never sent
 field   project.project.message.named is never sent
 field   project.task.message.changes is never sent
 field   project.task.message.named is never sent
 field   purchase.order.message.changes is never sent
 field   purchase.order.message.named is never sent
+field   purchase.requisition.message.changes is never sent
+field   purchase.requisition.message.named is never sent
 field   res.groups.session_days for [base.group_system]
 field   res.partner.buyer_id for [purchase.group_purchase_user]
 field   res.partner.company_credit_limit for [sale.group_sale_manager]
 field   res.partner.consignment_vendor for [stock.group_stock_user]
 field   res.partner.credit_limit for [sale.group_sale_manager]
 field   res.partner.credit_to_invoice for [sale.group_sale_manager]
+field   res.partner.group_on for [purchase.group_purchase_user]
+field   res.partner.group_rfq for [purchase.group_purchase_user]
 field   res.partner.message.changes is never sent
 field   res.partner.message.named is never sent
+field   res.partner.on_time_rate for [purchase.group_purchase_user]
 field   res.partner.picking_warn for [stock.group_stock_user]
 field   res.partner.picking_warn_msg for [stock.group_stock_user]
+field   res.partner.property_product_pricelist for [sale.group_sale_salesman]
 field   res.partner.property_stock_customer for [stock.group_stock_user]
 field   res.partner.property_stock_supplier for [stock.group_stock_user]
 field   res.partner.purchase_order_count for [purchase.group_purchase_user]
 field   res.partner.purchase_order_ids for [purchase.group_purchase_user]
+field   res.partner.receipt_reminder_email for [purchase.group_purchase_user]
+field   res.partner.reminder_date_before_receipt for [purchase.group_purchase_user]
 field   res.partner.revenue for [sale.group_sale_salesman]
 field   res.partner.sale_order_count for [sale.group_sale_salesman]
 field   res.partner.show_credit_limit for [sale.group_sale_manager]
@@ -119,6 +177,7 @@ field   res.users.apikeys.key is never sent
 field   res.users.company_id for [base.group_erp_manager]
 field   res.users.email_awaits_confirmation for [base.group_erp_manager]
 field   res.users.email_until_confirmed for [base.group_erp_manager]
+field   res.users.must_change_password for [base.group_erp_manager]
 field   res.users.passkey.answered.question is never sent
 field   res.users.passkey.credential_id is never sent
 field   res.users.passkey.public_key is never sent
@@ -136,15 +195,18 @@ field   sale.order.line.move_ids for [stock.group_stock_user]
 field   sale.order.message.changes is never sent
 field   sale.order.message.named is never sent
 field   sale.order.picking_ids for [stock.group_stock_user]
+field   stock.add.to.wave.wave_id for [stock.group_stock_picking_batch]
 field   stock.at.date.line.lot_id for [stock.group_production_lot]
 field   stock.backorder.confirmation.batch_id for [stock.group_stock_picking_batch]
 field   stock.backorder.confirmation.expired_ids for [stock.group_production_lot]
 field   stock.backorder.confirmation.goods.expiration_date for [stock.group_production_lot]
 field   stock.backorder.confirmation.goods.expired_of_id for [stock.group_production_lot]
 field   stock.backorder.confirmation.goods.lot_id for [stock.group_production_lot]
+field   stock.change.product.qty.has_lots for [stock.group_production_lot]
 field   stock.change.product.qty.lot_id for [stock.group_production_lot]
 field   stock.change.product.qty.lot_name for [stock.group_production_lot]
 field   stock.change.product.qty.package_id for [stock.group_tracking_lot]
+field   stock.correction.line.has_lots for [stock.group_production_lot]
 field   stock.correction.line.lot_id for [stock.group_production_lot]
 field   stock.correction.line.package_id for [stock.group_tracking_lot]
 field   stock.correction.line.result_package_id for [stock.group_tracking_lot]
@@ -152,6 +214,7 @@ field   stock.correction.message.changes is never sent
 field   stock.correction.message.named is never sent
 field   stock.count.hides_stock is never sent
 field   stock.count.line.changed_while_counted for [stock.group_stock_manager]
+field   stock.count.line.has_lots for [stock.group_production_lot]
 field   stock.count.line.hides_stock is never sent
 field   stock.count.line.lot_id for [stock.group_production_lot]
 field   stock.count.line.lot_name for [stock.group_production_lot]
@@ -166,14 +229,18 @@ field   stock.lot.message.changes is never sent
 field   stock.lot.message.named is never sent
 field   stock.lot.use_expiration_date for [stock.group_production_lot]
 field   stock.move.first_number for [stock.group_production_lot]
+field   stock.move.has_lots for [stock.group_production_lot]
 field   stock.move.line.expiration_date for [stock.group_production_lot]
+field   stock.move.line.has_lots for [stock.group_production_lot]
 field   stock.move.line.lot_id for [stock.group_production_lot]
 field   stock.move.line.lot_name for [stock.group_production_lot]
 field   stock.move.line.package_id for [stock.group_tracking_lot]
 field   stock.move.line.past_date for [stock.group_production_lot]
 field   stock.move.line.result_package_id for [stock.group_tracking_lot]
+field   stock.move.line.use_expiration_date for [stock.group_production_lot]
 field   stock.move.restrict_lot_ids for [stock.group_production_lot]
 field   stock.package.parent_path is never sent
+field   stock.package.type.route_ids for [stock.group_stock_multi_locations]
 field   stock.picking.batch.has_expired_lots for [stock.group_production_lot]
 field   stock.picking.batch.line.lot_id for [stock.group_production_lot]
 field   stock.picking.batch.line.package_id for [stock.group_tracking_lot]
@@ -201,11 +268,22 @@ field   stock.picking.type.batch_max_weight for [stock.group_stock_picking_batch
 field   stock.picking.type.says_how_to_batch for [stock.group_stock_picking_batch]
 field   stock.picking.type.use_create_lots for [stock.group_production_lot]
 field   stock.picking.type.use_existing_lots for [stock.group_production_lot]
+field   stock.picking.type.wave_category_ids for [stock.group_stock_picking_batch]
+field   stock.picking.type.wave_date_granularity for [stock.group_stock_picking_batch]
+field   stock.picking.type.wave_group_by_category for [stock.group_stock_picking_batch]
+field   stock.picking.type.wave_group_by_date for [stock.group_stock_picking_batch]
+field   stock.picking.type.wave_group_by_location for [stock.group_stock_picking_batch]
+field   stock.picking.type.wave_group_by_product for [stock.group_stock_picking_batch]
+field   stock.picking.type.wave_location_ids for [stock.group_stock_picking_batch]
 field   stock.picking.use_create_lots for [stock.group_production_lot]
+field   stock.put.in.pack.has_several_places for [stock.group_tracking_lot]
 field   stock.put.in.pack.line.lot_id for [stock.group_production_lot]
 field   stock.put.in.pack.line.lot_name for [stock.group_production_lot]
+field   stock.put.in.pack.location_dest_id for [stock.group_tracking_lot]
+field   stock.put.in.pack.package_capacity for [stock.group_tracking_lot]
 field   stock.put.in.pack.package_choice_ids for [stock.group_tracking_lot]
 field   stock.put.in.pack.package_type_id for [stock.group_tracking_lot]
+field   stock.put.in.pack.place_choice_ids for [stock.group_tracking_lot]
 field   stock.put.in.pack.result_package_id for [stock.group_tracking_lot]
 field   stock.putaway.rule.package_type_ids for [stock.group_tracking_lot]
 field   stock.quant.lot_id for [stock.group_production_lot]
@@ -215,6 +293,8 @@ field   stock.quant.relocate.partial_package_names for [stock.group_tracking_lot
 field   stock.quant.removal_date for [stock.group_production_lot]
 field   stock.return.picking.line.lot_id for [stock.group_production_lot]
 field   stock.return.picking.line.package_id for [stock.group_tracking_lot]
+field   stock.route.package_type_selectable for [stock.group_tracking_lot]
+field   stock.scrap.has_lots for [stock.group_production_lot]
 field   stock.scrap.lot_id for [stock.group_production_lot]
 field   stock.scrap.message.changes is never sent
 field   stock.scrap.message.named is never sent
@@ -222,6 +302,8 @@ field   stock.scrap.package_id for [stock.group_tracking_lot]
 field   stock.storage.category.capacity.package_type_id for [stock.group_tracking_lot]
 field   stock.warehouse.orderpoint.message.changes is never sent
 field   stock.warehouse.orderpoint.message.named is never sent
+field   stock.warehouse.orderpoint.priced_product_ids for [purchase.group_purchase_user]
+field   stock.warehouse.orderpoint.supplier_id for [purchase.group_purchase_user]
 model   helpdesk.sla.status is written by its own methods alone, whatever the rights say
 model   helpdesk.team.message is for whoever may open, or change, the record in its res_id
 model   helpdesk.team.message is written by its own methods alone, whatever the rights say
@@ -238,6 +320,7 @@ model   ir.cron has no rows of rights: Settings may do everything on it
 model   ir.cron.trigger has no rows of rights: Settings may do everything on it
 model   ir.deletion is written by its own methods alone, whatever the rights say
 model   ir.deletion.record is written by its own methods alone, whatever the rights say
+model   ir.follow is written by its own methods alone, whatever the rights say
 model   ir.job is written by its own methods alone, whatever the rights say
 model   ir.job.activity is for whoever may open, or change, the record in its res_id
 model   ir.model.data has no rows of rights: Settings may do everything on it
@@ -246,6 +329,7 @@ model   ir.notice.message is for whoever may open, or change, the record in its 
 model   ir.notice.message is written by its own methods alone, whatever the rights say
 model   ir.open.link is written by its own methods alone, whatever the rights say
 model   ir.ui.view has no rows of rights: Settings may do everything on it
+model   ir.ui.view.change is written by its own methods alone, whatever the rights say
 model   mail.mail is written by its own methods alone, whatever the rights say
 model   mail.mailbox is written by its own methods alone, whatever the rights say
 model   mail.mailbox.attempt is written by its own methods alone, whatever the rights say
@@ -263,6 +347,10 @@ model   project.task.message is written by its own methods alone, whatever the r
 model   purchase.order.activity is for whoever may open, or change, the record in its res_id
 model   purchase.order.message is for whoever may open, or change, the record in its res_id
 model   purchase.order.message is written by its own methods alone, whatever the rights say
+model   purchase.requisition.activity is for whoever may open, or change, the record in its res_id
+model   purchase.requisition.message is for whoever may open, or change, the record in its res_id
+model   purchase.requisition.message is written by its own methods alone, whatever the rights say
+model   purchase.vendor.reminder is written by its own methods alone, whatever the rights say
 model   res.partner.activity is for whoever may open, or change, the record in its res_id
 model   res.partner.message is for whoever may open, or change, the record in its res_id
 model   res.partner.message is written by its own methods alone, whatever the rights say
@@ -283,6 +371,7 @@ model   res.users.session is made and changed by the login code alone, sudo and 
 model   res.users.session is written by its own methods alone, whatever the rights say
 model   res.users.twofactor is written by its own methods alone, whatever the rights say
 model   sale.customer.credit is written by its own methods alone, whatever the rights say
+model   sale.customer.pricelist is written by its own methods alone, whatever the rights say
 model   sale.order.activity is for whoever may open, or change, the record in its res_id
 model   sale.order.message is for whoever may open, or change, the record in its res_id
 model   sale.order.message is written by its own methods alone, whatever the rights say
@@ -351,6 +440,7 @@ right   ir.sequence: base.group_system allow read write create unlink
 right   ir.sequence: base.group_user allow read
 right   ir.setting: base.group_system allow read
 right   ir.ui.menu: base.group_system allow read write create unlink
+right   ir.ui.view.change: base.group_system allow read
 right   loyalty.card: loyalty.group_loyalty_manager allow read write create unlink
 right   loyalty.card: loyalty.group_loyalty_user allow read write create
 right   mail.activity.type: base.group_system allow read write create unlink
@@ -368,11 +458,19 @@ right   product.category: purchase.group_purchase_user allow read
 right   product.category: sale.group_sale_salesman allow read
 right   product.category: stock.group_stock_manager allow read write create unlink
 right   product.category: stock.group_stock_user allow read
+right   product.label.layout.line: stock.group_stock_user allow read
+right   product.label.layout: stock.group_stock_user allow read write
+right   product.pricelist.item: sale.group_sale_manager allow read write create unlink
+right   product.pricelist.item: sale.group_sale_salesman allow read
+right   product.pricelist: sale.group_sale_manager allow read write create unlink
+right   product.pricelist: sale.group_sale_salesman allow read
 right   product.product: purchase.group_purchase_user allow read
 right   product.product: sale.group_sale_salesman allow read
 right   product.product: stock.group_stock_manager allow read write create unlink
 right   product.product: stock.group_stock_user allow read
 right   product.removal: stock.group_stock_user allow read
+right   product.replenish: purchase.group_purchase_user allow read write create
+right   product.replenish: stock.group_stock_manager allow read write create
 right   product.supplierinfo: purchase.group_purchase_user allow read write create unlink
 right   product.tag: base.group_user allow read
 right   product.tag: stock.group_stock_manager allow read write create unlink
@@ -385,6 +483,8 @@ right   project.task: project.group_project_user allow read write create unlink
 right   purchase.order.line: purchase.group_purchase_user allow read write create unlink
 right   purchase.order: purchase.group_purchase_manager allow read write create unlink
 right   purchase.order: purchase.group_purchase_user allow read write create
+right   purchase.requisition.line: purchase.group_purchase_user allow read write create unlink
+right   purchase.requisition: purchase.group_purchase_user allow read write create unlink
 right   res.company.background: base.group_system allow read write create unlink
 right   res.company.background: base.group_user allow read
 right   res.company: base.group_erp_manager allow read write create unlink
@@ -425,9 +525,11 @@ right   resource.calendar.leaves: base.group_system allow read write create unli
 right   resource.calendar.leaves: base.group_user allow read
 right   resource.calendar: base.group_system allow read write create unlink
 right   resource.calendar: base.group_user allow read
+right   sale.order.discount: sale.group_sale_salesman allow read write create
 right   sale.order.line: sale.group_sale_salesman allow read write create unlink
 right   sale.order: sale.group_sale_manager allow read write create unlink
 right   sale.order: sale.group_sale_salesman allow read write create
+right   stock.add.to.wave: stock.group_stock_user allow read write create
 right   stock.at.date.line: stock.group_stock_user allow read write create unlink
 right   stock.at.date: stock.group_stock_user allow read write create unlink
 right   stock.backorder.confirmation.goods: stock.group_stock_user allow read
@@ -455,6 +557,8 @@ right   stock.move.line: stock.group_stock_user allow read write create unlink
 right   stock.move: purchase.group_purchase_user allow read
 right   stock.move: stock.group_stock_manager allow read write create unlink
 right   stock.move: stock.group_stock_user allow read write create
+right   stock.orderpoint.snooze: purchase.group_purchase_user allow read write create
+right   stock.orderpoint.snooze: stock.group_stock_manager allow read write create
 right   stock.package.type: stock.group_stock_manager allow read write create unlink
 right   stock.package.type: stock.group_stock_user allow read
 right   stock.package: stock.group_stock_user allow read
@@ -474,6 +578,8 @@ right   stock.putaway.rule: stock.group_stock_manager allow read write create un
 right   stock.putaway.rule: stock.group_stock_user allow read
 right   stock.quant.relocate: stock.group_stock_manager allow read write create
 right   stock.quant: stock.group_stock_user allow read
+right   stock.replenishment.info: purchase.group_purchase_user allow read write create
+right   stock.replenishment.info: stock.group_stock_manager allow read write create
 right   stock.return.picking.line: stock.group_stock_user allow read write create
 right   stock.return.picking: stock.group_stock_user allow read write create
 right   stock.route: base.group_user allow read
@@ -531,6 +637,9 @@ role    project.group_project_manager includes [project.group_project_user] held
 role    project.group_project_user includes [base.group_user] held by []
 role    purchase.group_purchase_manager includes [purchase.group_purchase_user] held by [base.user_admin]
 role    purchase.group_purchase_user includes [base.group_user] held by []
+role    purchase.group_send_reminder includes [] held by []
+role    sale.group_discount_per_so_line includes [] held by []
+role    sale.group_product_pricelist includes [] held by []
 role    sale.group_sale_manager includes [sale.group_sale_salesman_all_leads] held by [base.user_admin]
 role    sale.group_sale_salesman includes [base.group_user] held by []
 role    sale.group_sale_salesman_all_leads includes [sale.group_sale_salesman] held by []
@@ -580,7 +689,12 @@ rule    mail.notification: mail.mail_notification_none_rule for [] read write cr
 rule    mail.permission: mail.mail_permission_none_rule for [] read write create unlink where [('id', '=', 0)]
 rule    mail.received: mail.mail_received_company_rule for [] read write create unlink where ['|', ('company_ids', '=', False), ('company_ids', 'in', company_ids)]
 rule    mail.received: mail.mail_received_sort_rule for [] read write create unlink where ['|', '|', ('state', '=', 'unsorted'), ('state', '=', 'aside'), ('sorter_id', '=', user.id)]
+rule    product.label.layout.line: stock.product_label_layout_line_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
+rule    product.label.layout: stock.product_label_layout_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
+rule    product.pricelist.item: sale.product_pricelist_item_comp_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
+rule    product.pricelist: sale.product_pricelist_comp_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
 rule    product.product: stock.product_comp_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
+rule    product.replenish: stock.product_replenish_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
 rule    product.supplierinfo: purchase.product_supplierinfo_comp_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
 rule    project.project: project.project_comp_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
 rule    project.project: project.project_project_manager_rule for [project.group_project_manager] read write create unlink where []
@@ -590,6 +704,9 @@ rule    project.task: project.task_comp_rule for [] read write create unlink whe
 rule    project.task: project.task_visibility_rule for [project.group_project_user] read write create unlink where ['|', '|', ('project_id.privacy_visibility', '=', 'employees'), ('project_id.member_ids', '=', user.id), ('user_ids', '=', user.id)]
 rule    purchase.order.line: purchase.purchase_order_line_comp_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
 rule    purchase.order: purchase.purchase_order_comp_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
+rule    purchase.requisition.line: purchase_requisition.purchase_requisition_line_comp_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
+rule    purchase.requisition: purchase_requisition.purchase_requisition_comp_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
+rule    purchase.vendor.reminder: purchase.purchase_vendor_reminder_comp_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
 rule    res.company.background: base.res_company_background_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
 rule    res.company: base.res_company_rule_employee for [base.group_user] read write create unlink where [('id', 'in', company_ids)]
 rule    res.company: base.res_company_rule_erp_manager for [base.group_erp_manager] read write create unlink where []
@@ -601,6 +718,8 @@ rule    resource.calendar.attendance: resource.resource_calendar_attendance_comp
 rule    resource.calendar.leaves: resource.resource_calendar_leaves_comp_rule for [] read write create unlink where ['|', ('calendar_id.company_id', '=', False), ('calendar_id.company_id', 'in', company_ids)]
 rule    resource.calendar: resource.resource_calendar_comp_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
 rule    sale.customer.credit: sale.sale_customer_credit_comp_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
+rule    sale.customer.pricelist: sale.sale_customer_pricelist_comp_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
+rule    sale.order.discount: sale.sale_order_discount_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
 rule    sale.order.line: sale.sale_order_line_comp_rule for [] read write create unlink where [('order_id.company_id', 'in', company_ids)]
 rule    sale.order.line: sale.sale_order_line_personal_rule for [sale.group_sale_salesman] read write create unlink where ['|', ('order_id.user_id', '=', user.id), ('order_id.user_id', '=', False)]
 rule    sale.order.line: sale.sale_order_line_see_all for [sale.group_sale_salesman_all_leads] read write create unlink where []
@@ -608,6 +727,7 @@ rule    sale.order: sale.sale_order_comp_rule for [] read write create unlink wh
 rule    sale.order: sale.sale_order_confirmed for [] write unlink where [('state', '=', 'sale')]
 rule    sale.order: sale.sale_order_personal_rule for [sale.group_sale_salesman] read write create unlink where ['|', ('user_id', '=', user.id), ('user_id', '=', False)]
 rule    sale.order: sale.sale_order_see_all for [sale.group_sale_salesman_all_leads] read write create unlink where []
+rule    stock.add.to.wave: stock.stock_add_to_wave_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
 rule    stock.at.date.line: stock.stock_at_date_line_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
 rule    stock.at.date: stock.stock_at_date_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
 rule    stock.backorder.confirmation.goods: stock.stock_backorder_confirmation_goods_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
@@ -629,6 +749,7 @@ rule    stock.move.line: stock.stock_move_line_comp_rule for [] read write creat
 rule    stock.move: purchase.purchase_stock_move_clerk_rule for [stock.group_stock_user] read write create unlink where []
 rule    stock.move: purchase.purchase_stock_move_rule for [purchase.group_purchase_user] read write create unlink where [('picking_id.purchase_id', '!=', False)]
 rule    stock.move: stock.stock_move_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
+rule    stock.orderpoint.snooze: stock.stock_orderpoint_snooze_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
 rule    stock.package.type: stock.stock_package_type_comp_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
 rule    stock.package: stock.stock_package_comp_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
 rule    stock.picking.batch.line.slot: stock.stock_picking_batch_line_slot_comp_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
@@ -643,6 +764,7 @@ rule    stock.put.in.pack: stock.stock_put_in_pack_own_rule for [] read write cr
 rule    stock.putaway.rule: stock.stock_putaway_rule_comp_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
 rule    stock.quant.relocate: stock.stock_quant_relocate_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
 rule    stock.quant: stock.stock_quant_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
+rule    stock.replenishment.info: stock.stock_replenishment_info_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
 rule    stock.return.picking.line: stock.stock_return_picking_line_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
 rule    stock.return.picking: stock.stock_return_picking_own_rule for [] read write create unlink where [('create_uid', '=', user.id)]
 rule    stock.route: stock.stock_route_comp_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
@@ -651,7 +773,7 @@ rule    stock.scrap: stock.stock_scrap_company_rule for [] read write create unl
 rule    stock.storage.category.capacity: stock.stock_storage_capacity_comp_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
 rule    stock.storage.category: stock.stock_storage_category_comp_rule for [] read write create unlink where ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]
 rule    stock.user.warehouse: stock.stock_user_warehouse_comp_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
-rule    stock.warehouse.orderpoint: purchase.stock_warehouse_orderpoint_company_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
+rule    stock.warehouse.orderpoint: stock.stock_warehouse_orderpoint_company_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
 rule    stock.warehouse: stock.stock_warehouse_comp_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
 rule    studio.screen: studio.studio_screen_own_drafts_rule for [base.group_system] read write create unlink where ['|', ('state', '!=', 'draft'), ('author_id', '=', user.id)]
 rule    website.page.version: website.website_page_version_own_drafts_rule for [website.group_website_editor] read write create unlink where ['|', ('state', '!=', 'draft'), ('author_id', '=', user.id)]
@@ -674,21 +796,21 @@ shown   a part of helpdesk.helpdesk_team_view_tree to [base.group_multi_company]
 shown   a part of project.edit_project to [base.group_multi_company]
 shown   a part of project.edit_project to [project.group_project_manager]
 shown   a part of project.view_project to [base.group_multi_company]
-shown   a part of purchase.view_orderpoint_form to [base.group_multi_company]
-shown   a part of purchase.view_orderpoint_form to [stock.group_uom]
-shown   a part of purchase.view_orderpoint_list to [base.group_multi_company]
-shown   a part of purchase.view_orderpoint_list to [stock.group_uom]
+shown   a part of purchase.view_orderpoint_form_purchase to [purchase.group_purchase_user]
 shown   a part of purchase.view_partner_form_purchase to [purchase.group_purchase_user]
+shown   a part of purchase.view_partner_form_purchase to [purchase.group_send_reminder]
 shown   a part of purchase.view_picking_form_purchase to [!stock.group_stock_user]
 shown   a part of purchase.view_picking_form_purchase to [purchase.group_purchase_user]
 shown   a part of purchase.view_product_form_purchase to [!stock.group_uom]
 shown   a part of purchase.view_product_form_purchase to [base.group_multi_company]
 shown   a part of purchase.view_product_form_purchase to [purchase.group_purchase_user]
 shown   a part of purchase.view_product_form_purchase to [stock.group_uom]
+shown   a part of purchase.view_product_replenish_purchase to [purchase.group_purchase_user]
 shown   a part of purchase.view_purchase_order_form to [!base.group_multi_company]
 shown   a part of purchase.view_purchase_order_form to [!stock.group_uom]
 shown   a part of purchase.view_purchase_order_form to [base.group_multi_company]
 shown   a part of purchase.view_purchase_order_form to [purchase.group_purchase_manager]
+shown   a part of purchase.view_purchase_order_form to [purchase.group_send_reminder]
 shown   a part of purchase.view_purchase_order_form to [stock.group_uom]
 shown   a part of purchase.view_purchase_order_list to [base.group_multi_company]
 shown   a part of purchase.view_supplierinfo_form to [!stock.group_uom]
@@ -696,15 +818,33 @@ shown   a part of purchase.view_supplierinfo_form to [base.group_multi_company]
 shown   a part of purchase.view_supplierinfo_form to [stock.group_uom]
 shown   a part of purchase.view_supplierinfo_list to [base.group_multi_company]
 shown   a part of purchase.view_supplierinfo_list to [stock.group_uom]
+shown   a part of purchase_requisition.view_purchase_requisition_form to [!base.group_multi_company]
+shown   a part of purchase_requisition.view_purchase_requisition_form to [!stock.group_uom]
+shown   a part of purchase_requisition.view_purchase_requisition_form to [base.group_multi_company]
+shown   a part of purchase_requisition.view_purchase_requisition_form to [stock.group_uom]
+shown   a part of purchase_requisition.view_purchase_requisition_list to [base.group_multi_company]
 shown   a part of resource.resource_calendar_form to [base.group_multi_company]
 shown   a part of resource.resource_calendar_list to [base.group_multi_company]
+shown   a part of sale.view_order_form to [!sale.group_product_pricelist]
 shown   a part of sale.view_order_form to [base.group_multi_company]
+shown   a part of sale.view_order_form to [sale.group_discount_per_so_line]
+shown   a part of sale.view_order_form to [sale.group_product_pricelist]
+shown   a part of sale.view_order_form to [sale.group_sale_manager]
+shown   a part of sale.view_order_form to [stock.group_stock_multi_locations]
 shown   a part of sale.view_order_form to [stock.group_stock_user]
+shown   a part of sale.view_order_list to [!sale.group_product_pricelist]
+shown   a part of sale.view_order_list to [sale.group_product_pricelist]
+shown   a part of sale.view_partner_form_sale to [sale.group_product_pricelist]
 shown   a part of sale.view_partner_form_sale to [sale.group_sale_salesman]
 shown   a part of sale.view_picking_form_sale to [sale.group_sale_salesman]
+shown   a part of sale.view_pricelist_form to [base.group_multi_company]
+shown   a part of sale.view_pricelist_item_list to [base.group_multi_company]
+shown   a part of sale.view_pricelist_list to [base.group_multi_company]
 shown   a part of stock.document_count_sheet to [stock.group_production_lot]
 shown   a part of stock.document_count_sheet to [stock.group_tracking_lot]
 shown   a part of stock.document_delivery to [stock.group_lot_on_delivery_slip]
+shown   a part of stock.document_lot_label to [stock.group_production_lot]
+shown   a part of stock.document_package_contents to [stock.group_production_lot]
 shown   a part of stock.document_picking_batch to [stock.group_production_lot]
 shown   a part of stock.document_picking_batch to [stock.group_tracking_lot]
 shown   a part of stock.document_return to [stock.group_production_lot]
@@ -714,6 +854,9 @@ shown   a part of stock.document_scrap to [stock.group_tracking_owner]
 shown   a part of stock.document_transfer to [stock.group_production_lot]
 shown   a part of stock.document_transfer to [stock.group_tracking_lot]
 shown   a part of stock.res_users_settings_view_form_stock to [stock.group_stock_user]
+shown   a part of stock.view_add_to_wave_form to [stock.group_production_lot]
+shown   a part of stock.view_add_to_wave_form to [stock.group_stock_multi_locations]
+shown   a part of stock.view_add_to_wave_form to [stock.group_uom]
 shown   a part of stock.view_count_form to [base.group_multi_company]
 shown   a part of stock.view_count_form to [stock.group_stock_manager]
 shown   a part of stock.view_count_form to [stock.group_stock_multi_locations]
@@ -729,6 +872,7 @@ shown   a part of stock.view_count_line_list to [stock.group_stock_manager]
 shown   a part of stock.view_count_line_list to [stock.group_tracking_lot]
 shown   a part of stock.view_count_line_list to [stock.group_tracking_owner]
 shown   a part of stock.view_count_list to [base.group_multi_company]
+shown   a part of stock.view_label_window_form to [stock.group_production_lot]
 shown   a part of stock.view_line_trace_form to [stock.group_production_lot]
 shown   a part of stock.view_location_form to [stock.group_stock_multi_locations]
 shown   a part of stock.view_location_form to [stock.group_stock_user]
@@ -745,6 +889,7 @@ shown   a part of stock.view_move_line_form_trace to [stock.group_production_lot
 shown   a part of stock.view_move_line_form_trace to [stock.group_tracking_owner]
 shown   a part of stock.view_move_line_list to [base.group_multi_company]
 shown   a part of stock.view_move_line_list to [stock.group_production_lot]
+shown   a part of stock.view_move_line_list to [stock.group_stock_picking_batch]
 shown   a part of stock.view_move_line_list to [stock.group_uom]
 shown   a part of stock.view_move_line_list_packages to [stock.group_tracking_lot]
 shown   a part of stock.view_move_line_search to [stock.group_production_lot]
@@ -752,6 +897,14 @@ shown   a part of stock.view_move_line_search to [stock.group_tracking_lot]
 shown   a part of stock.view_move_list to [base.group_multi_company]
 shown   a part of stock.view_move_list to [stock.group_stock_multi_locations]
 shown   a part of stock.view_move_list to [stock.group_uom]
+shown   a part of stock.view_orderpoint_form to [base.group_multi_company]
+shown   a part of stock.view_orderpoint_form to [stock.group_stock_manager]
+shown   a part of stock.view_orderpoint_form to [stock.group_stock_multi_locations]
+shown   a part of stock.view_orderpoint_form to [stock.group_uom]
+shown   a part of stock.view_orderpoint_list to [base.group_multi_company]
+shown   a part of stock.view_orderpoint_list to [stock.group_stock_manager]
+shown   a part of stock.view_orderpoint_list to [stock.group_stock_multi_locations]
+shown   a part of stock.view_orderpoint_list to [stock.group_uom]
 shown   a part of stock.view_package_form to [base.group_multi_company]
 shown   a part of stock.view_package_form to [stock.group_production_lot]
 shown   a part of stock.view_package_form to [stock.group_tracking_owner]
@@ -759,6 +912,7 @@ shown   a part of stock.view_package_history_list to [stock.group_production_lot
 shown   a part of stock.view_package_history_list to [stock.group_uom]
 shown   a part of stock.view_package_list to [base.group_multi_company]
 shown   a part of stock.view_package_type_form to [base.group_multi_company]
+shown   a part of stock.view_package_type_form to [stock.group_stock_multi_locations]
 shown   a part of stock.view_package_type_list to [base.group_multi_company]
 shown   a part of stock.view_partner_form_consignment to [stock.group_stock_user]
 shown   a part of stock.view_partner_form_consignment to [stock.group_tracking_owner]
@@ -769,6 +923,7 @@ shown   a part of stock.view_picking_batch_form to [base.group_multi_company]
 shown   a part of stock.view_picking_batch_form to [stock.group_production_lot]
 shown   a part of stock.view_picking_batch_form to [stock.group_tracking_lot]
 shown   a part of stock.view_picking_batch_line_form to [stock.group_production_lot]
+shown   a part of stock.view_picking_batch_line_form to [stock.group_stock_multi_locations]
 shown   a part of stock.view_picking_batch_line_form to [stock.group_tracking_lot]
 shown   a part of stock.view_picking_batch_line_kanban to [stock.group_production_lot]
 shown   a part of stock.view_picking_batch_line_kanban to [stock.group_tracking_lot]
@@ -777,6 +932,8 @@ shown   a part of stock.view_picking_batch_line_list to [stock.group_tracking_lo
 shown   a part of stock.view_picking_batch_line_search to [stock.group_production_lot]
 shown   a part of stock.view_picking_batch_line_search to [stock.group_tracking_lot]
 shown   a part of stock.view_picking_batch_list to [base.group_multi_company]
+shown   a part of stock.view_picking_batch_stop_lines to [stock.group_production_lot]
+shown   a part of stock.view_picking_batch_stop_lines to [stock.group_tracking_lot]
 shown   a part of stock.view_picking_form to [base.group_multi_company]
 shown   a part of stock.view_picking_form to [stock.group_production_lot]
 shown   a part of stock.view_picking_form to [stock.group_stock_multi_locations]
@@ -802,6 +959,7 @@ shown   a part of stock.view_picking_type_form to [base.group_multi_company]
 shown   a part of stock.view_picking_type_form to [stock.group_production_lot]
 shown   a part of stock.view_picking_type_form to [stock.group_stock_multi_locations]
 shown   a part of stock.view_picking_type_form to [stock.group_stock_user]
+shown   a part of stock.view_picking_type_form_batch to [stock.group_stock_multi_locations]
 shown   a part of stock.view_picking_type_form_batch to [stock.group_stock_picking_batch]
 shown   a part of stock.view_picking_type_list to [base.group_multi_company]
 shown   a part of stock.view_picking_type_list to [stock.group_stock_multi_locations]
@@ -814,12 +972,16 @@ shown   a part of stock.view_product_form_counts to [stock.group_stock_user]
 shown   a part of stock.view_product_form_lots to [!stock.group_production_lot]
 shown   a part of stock.view_product_form_lots to [stock.group_production_lot]
 shown   a part of stock.view_product_form_quantity to [stock.group_stock_user]
+shown   a part of stock.view_product_form_replenish to [stock.group_stock_manager]
+shown   a part of stock.view_product_form_replenish to [stock.group_stock_user]
 shown   a part of stock.view_product_form_screen to [stock.group_stock_multi_locations]
 shown   a part of stock.view_product_form_screen to [stock.group_stock_user]
 shown   a part of stock.view_product_form_stock to [stock.group_stock_user]
 shown   a part of stock.view_product_kanban_stock to [stock.group_stock_user]
 shown   a part of stock.view_product_list_stock to [stock.group_stock_user]
 shown   a part of stock.view_product_product_form to [stock.group_stock_multi_locations]
+shown   a part of stock.view_product_replenish to [stock.group_stock_multi_locations]
+shown   a part of stock.view_product_replenish to [stock.group_uom]
 shown   a part of stock.view_product_search_screen to [stock.group_production_lot]
 shown   a part of stock.view_product_search_screen to [stock.group_stock_user]
 shown   a part of stock.view_put_in_pack_form to [stock.group_production_lot]
@@ -843,8 +1005,11 @@ shown   a part of stock.view_quant_list_packages to [stock.group_tracking_lot]
 shown   a part of stock.view_quant_search to [stock.group_production_lot]
 shown   a part of stock.view_quant_search to [stock.group_tracking_lot]
 shown   a part of stock.view_quant_search to [stock.group_tracking_owner]
+shown   a part of stock.view_replenishment_info_form to [stock.group_uom]
 shown   a part of stock.view_route_form to [stock.group_stock_multi_locations]
+shown   a part of stock.view_route_form to [stock.group_tracking_lot]
 shown   a part of stock.view_route_list to [stock.group_stock_multi_locations]
+shown   a part of stock.view_route_list to [stock.group_tracking_lot]
 shown   a part of stock.view_route_search to [stock.group_stock_multi_locations]
 shown   a part of stock.view_rule_form to [stock.group_stock_multi_locations]
 shown   a part of stock.view_rule_list to [stock.group_stock_multi_locations]
@@ -897,9 +1062,6 @@ shown   a part of stock.view_warehouse_form to [stock.group_stock_multi_location
 shown   base.menu_action_country to [base.group_system]
 shown   base.menu_action_jobs to [base.group_system]
 shown   base.menu_action_notices to [base.group_system]
-shown   base.menu_action_printer_jobs to [base.group_system]
-shown   base.menu_action_printers to [base.group_system]
-shown   base.menu_action_res_company_background to [base.group_system]
 shown   base.menu_administration to [base.group_erp_manager]
 shown   base.menu_config to [base.group_system]
 shown   contacts.menu_contacts_config to [base.group_system]
@@ -911,31 +1073,30 @@ shown   project.menu_project_config to [project.group_project_manager]
 shown   purchase.menu_purchase_config to [purchase.group_purchase_manager]
 shown   purchase.menu_purchase_root to [purchase.group_purchase_user]
 shown   purchase.menu_purchase_supplierinfo to [purchase.group_purchase_manager]
-shown   purchase.menu_stock_replenish to [stock.group_stock_manager]
 shown   resource.menu_resource_calendar to [base.group_system]
+shown   sale.menu_sale_pricelist to [sale.group_product_pricelist]
+shown   sale.menu_sale_reporting to [sale.group_sale_manager]
 shown   sale.menu_sale_root to [sale.group_sale_salesman]
+shown   stock.action_server_open_orderpoints to [purchase.group_purchase_user, stock.group_stock_manager]
+shown   stock.action_server_product_labels to [stock.group_stock_user]
 shown   stock.action_server_relocate to [stock.group_stock_manager]
 shown   stock.action_server_request_count to [stock.group_stock_user]
+shown   stock.action_server_transfer_labels to [stock.group_stock_user]
+shown   stock.action_server_transfer_scrap to [stock.group_stock_user]
 shown   stock.menu_move_history to [stock.group_stock_user]
-shown   stock.menu_moves_analysis to [stock.group_stock_user]
 shown   stock.menu_package to [stock.group_tracking_lot]
 shown   stock.menu_package_type to [stock.group_tracking_lot]
-shown   stock.menu_picking_all to [stock.group_stock_user]
 shown   stock.menu_picking_deliveries to [stock.group_stock_user]
 shown   stock.menu_picking_internal to [stock.group_stock_multi_locations]
 shown   stock.menu_picking_receipts to [stock.group_stock_user]
 shown   stock.menu_product_category to [stock.group_stock_user]
 shown   stock.menu_product_product to [stock.group_stock_user]
-shown   stock.menu_product_stock to [stock.group_stock_user]
 shown   stock.menu_product_tags to [stock.group_stock_manager]
 shown   stock.menu_quants to [stock.group_stock_user]
-shown   stock.menu_stock_at_date to [stock.group_stock_user]
 shown   stock.menu_stock_configuration to [stock.group_stock_user]
 shown   stock.menu_stock_consignment to [stock.group_tracking_owner]
 shown   stock.menu_stock_count_accuracy to [stock.group_stock_user]
-shown   stock.menu_stock_count_now to [stock.group_stock_user]
 shown   stock.menu_stock_counts to [stock.group_stock_user]
-shown   stock.menu_stock_forecast to [stock.group_stock_user]
 shown   stock.menu_stock_lines_picked to [stock.group_stock_picking_batch]
 shown   stock.menu_stock_location to [stock.group_stock_multi_locations]
 shown   stock.menu_stock_lot to [stock.group_production_lot]
@@ -945,17 +1106,16 @@ shown   stock.menu_stock_picking_batch to [stock.group_stock_picking_batch]
 shown   stock.menu_stock_picking_type to [stock.group_stock_manager]
 shown   stock.menu_stock_products to [stock.group_stock_user]
 shown   stock.menu_stock_putaway to [stock.group_stock_multi_locations]
+shown   stock.menu_stock_replenish to [stock.group_stock_manager]
 shown   stock.menu_stock_reporting to [stock.group_stock_user]
 shown   stock.menu_stock_root to [stock.group_stock_user]
 shown   stock.menu_stock_route to [stock.group_stock_multi_locations]
-shown   stock.menu_stock_rule to [stock.group_stock_multi_locations]
 shown   stock.menu_stock_scrap to [stock.group_stock_user]
 shown   stock.menu_stock_scrap_reason to [stock.group_stock_manager]
 shown   stock.menu_stock_settings to [base.group_system]
 shown   stock.menu_stock_storage_category to [stock.group_stock_multi_locations]
 shown   stock.menu_stock_warehouse to [stock.group_stock_manager]
 shown   stock.menu_stock_warehouse_management to [stock.group_stock_manager]
-shown   stock.menu_uom_category to [stock.group_uom]
 shown   stock.menu_uom_uom to [stock.group_uom]
 shown   studio.menu_studio to [base.group_system]
 shown   studio.screen_edit_this to [base.group_system]

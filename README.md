@@ -74,6 +74,7 @@ Open "Write an app" below to start.
 
 - [Installers](installer/README.md) and [the monitor](monitor/README.md) (alpha testing), which watches several servers at once
 - [Trying it out](docs/TRYING.md): the newer features, click by click
+- [What stays as it is](docs/STABILITY.md) from version to version, for whoever builds on Strata
 - [Changes](CHANGES.md) and [Timeline](TIMELINE.md): what is new and what comes next
 
 ## Security
@@ -104,8 +105,8 @@ starts with [CLAUDE.md](CLAUDE.md).
 For trying what phase two added on the demo, see [docs/TRYING.md](docs/TRYING.md).
 
 `third_party/` holds what was not written here: cpp-httplib 0.70.0 and nlohmann/json 3.12.0 (the server only), pugixml 1.15 (views and
-data files), miniz 3.0.2 (the zip in a workbook, the packing in a PDF or PNG), libHaru 2.4.6 (PDF files) and the fonts Noto Sans and
-Noto Serif, which are built into the server.
+data files), miniz 3.0.2 (the zip in a workbook, the packing in a PDF or PNG), libHaru 2.4.6 (PDF files), three writers
+of ZXing-C++ 3.2.2 (barcodes) and the fonts Noto Sans and Noto Serif, which are built into the server.
 
 Click a subject to open it.
 
@@ -182,8 +183,26 @@ options that do the same on the command line.
 - Several servers of one database tell each other at once, through a Redis they share, which records changed (so screens open on the
   others show it) and that a job was saved: `redis_url = rediss://cache.example.com:6380/0` (`redis://` only to this computer itself),
   with `redis_user` and `redis_password` when Redis asks for them and `redis_ca_file` for a certificate of your own. Redis is optional
-  and never keeps the only copy of anything: without it, or while it is away, each server learns of the others' changes from the
-  database a little later, and who may do what is never asked of it.
+  and never keeps the only copy of anything, and who may do what is never asked of it. Without it, or while it is away, a screen that
+  stays open does not show what was changed at the other servers until it is loaded again; their jobs are found within seconds all the
+  same, and a change of apps within half a minute. Once Redis is back, every open screen asks the database anew by itself. What
+  the servers of one database say there is sealed, so that nobody else on that Redis is listened to.
+- Several servers of one database keep a list of themselves in it, in the order they came. The first one is the **Dom** (Directs Other
+  Machines): it alone plans the scheduled actions. Every other is a **Sub** (Serves Until Bumped). All of them answer people and carry out
+  jobs. Each says every five seconds that it is there. One that is silent for fifteen is taken off the list, the next one moves up, and one
+  that comes back joins at the end. Nothing is to be set up: a server that is alone is the Dom.
+- Update all servers of one database together: stop them all, update, and start them again. One of an older build that starts beside newer
+  ones sets the apps back to its own build, and one that knows nothing of the list plans the scheduled actions as well.
+- When a server goes away while somebody presses Save, the form sends the save of a record again by itself for about half a minute, and
+  another server of the database takes it. Every save and button of a form says which version of the record it is for: if the first try was
+  done, the second is for an older version, does nothing (`409`, `"OutOfDate"`), and the form shows the record as it is now. Where it cannot
+  tell whether the save was kept, it says so and keeps what was typed. A new record brings an id along, which makes one of it however often
+  it is sent. Buttons and imports are never sent again by themselves. A program does the same with `"stamps"` of `read`, sent along beside `"ids"`; after `503`,
+  `"busy"`, nothing was done, and after `500`, `"connection_lost"`, nobody knows.
+- `db_read_hosts` (empty): other computers where PostgreSQL itself keeps the same database, a comma between them:
+  `db_read_hosts = replica1.example.com, replica2.example.com`. What only reads, such as lists, searches and totals, is asked of one of them;
+  everything else goes to `db_host`, and so does what only reads when none of them answers, or for ten seconds after the person asking saved
+  something. Programs with an API key and AI agents are always answered by `db_host`, so that they read what they saved. Port, user, password, database and encryption are those of `db_host`. It may stay empty: then everything is asked of `db_host`.
 - `mail_inside_addresses` (empty): the mail servers inside this computer or its network that the mail settings may name, a comma between
   them: `mail_inside_addresses = mail.inside.example, 10.0.0.5:2525, [fd00::25]`. A name or an address alone is open on mail's usual
   ports (25, 465, 587, 143, 993), with `:port` on that port only. It is read from the file alone: no option, no variable and nothing in the
@@ -253,6 +272,9 @@ options that do the same on the command line.
   connection past that. Many addresses that do this together still take all its threads: keep them off with a firewall, or with a proxy in front.
 - How much a statement may write to the disk while it sorts or groups is a setting only a superuser of PostgreSQL may give, so Strata cannot:
   `ALTER ROLE <the user of Strata> SET temp_file_limit = '20GB'`. Without it, only the time above bounds it; the files go when the statement ends.
+- How many names and tables all work together may keep locked is `max_locks_per_transaction` of PostgreSQL (128, before version 19 it was 64) times its
+  connections. An import or a transfer that makes stock of many thousands of new lots at once may need more: it is refused with "The database has no room for so
+  much work at once", nothing of it is saved, and PostgreSQL's own words are in the server's log. Raise the setting, and start PostgreSQL again.
 - `proxy_from` (nothing by itself): the addresses of the proxies or tunnels in front of this server, a comma between them
   (`proxy_from = 127.0.0.1` for one on this computer). Only a request that comes from one of them is believed about who sent it:
   `X-Forwarded-For` is read from its end, and the first address there that is not one of these proxies is the visitor's; what a
@@ -312,7 +334,7 @@ everybody, the administrator included, always with the same answer (403, `"Publi
 - installing, upgrading, removing and listing apps, certificates, debug mode, API keys, agents and MCP, passwords, passkeys and two-factor login, uploads and imports, and
   every request under `/api` that is not named as open;
 - changes to users, roles, access rights, settings, scheduled actions, screens, printers and mail servers, which can still be looked at;
-- mail in and out and scheduled actions, as in a silent copy; the database manager; and nobody counts as being at the server's computer.
+- mail in and out and scheduled actions, as in a silent copy, and `mail_connections` whatever it says; the database manager; and nobody counts as being at the server's computer.
 
 A request brings 1 MB at the most, writes 4 MB at the most (a text counts once for every record it is written to), and lasts `limit_time_request` seconds, all its
 calls together. What visitors store takes `demo_disk_mb` (2048) at the most, the database and its files together; of it files made for them and,
@@ -351,12 +373,12 @@ strata.conf. It counts as a copy: what waited in the old one, letters and backgr
 
 #### The database manager
 
-With `dbfilter`, an address that opens no database shows the database manager (`/#/databases`), which Odoo has too. It is there for whoever runs the server:
+With `dbfilter`, an address that opens no database shows the database manager (`/web#/databases`), which Odoo has too. It is there for whoever runs the server:
 
 - `strata master-password` asks for its password and keeps it sealed in strata.conf (`admin_passwd`), whose owner, group and rights stay as they are; where the account that
   types it may not leave them so, nothing is changed. Without one it does nothing. The password is asked for again with every change; a wrong one makes the next guess wait longer.
 - It answers this computer alone, at the address `strata serve` writes on its console and into `database-manager.txt` in `data_dir`: the key in it is another for
-  each start, because a tunnel on this computer makes every stranger seem to be here. With `proxy_from` set nobody is taken for being here.
+  each start and is gone from the address once the page shows, because a tunnel on this computer makes every stranger seem to be here. With `proxy_from` set nobody is taken for being here.
   `db_manager_everywhere = True` lets everybody reach it, with the master password. `list_db = False` switches it off: then nothing says it was ever there.
 - **A copy can be silent**: it sends no mail, fetches none and starts no scheduled actions, and every screen says "Silent copy", until an administrator ends that
   in the Settings. Nobody can work in a database while its records are copied. The letters and background jobs that waited in the other database are
@@ -393,6 +415,8 @@ With `dbfilter`, an address that opens no database shows the database manager (`
 | --- | --- | --- |
 | `GET /api`, `/api/apps`, `/api/models` | | the server, its apps (administrators only), the models that are the user's |
 | `POST /api/apps/<app>/what_goes` | `{}` | `{"records": [{"model", "description", "count"}]}`: what uninstalling it would delete (administrators only) |
+| `POST /api/apps/<app>/kept` | `{}` | `{"kept": [{"model", "field", "description", "count"}]}`: what earlier versions of it left; `field` is `""` for a whole model (administrators only) |
+| `POST /api/apps/<app>/delete_kept` | `{"model": "...", "field": "...", "confirm": "<field, or model>"}` | `{"apps": [...]}`: deletes it for good (administrators only) |
 | `POST /api/apps/look`, `/api/apps/<app>/install`, `upgrade`, `uninstall`, `run_anyway` | `{}`; for `uninstall`, `{"confirm": "<app>"}` | `{"apps": [...]}`, every app with its state, the version that waits and why one is refused (administrators only) |
 | `GET /api/models/<model>` | | fields (type, label, choices, ...) and methods (arguments, result) |
 | `POST /api/models/<model>/search` | `{"domain": [["name", "like", "A%"]], "order": "name desc", "offset": 0, "limit": 100, "fields": ["name"]}` | `{"ids": [...], "more": false, "records": [...]}` |
@@ -456,6 +480,9 @@ user logs in and out through. "For managers" is for someone who manages users (A
 | `POST /twofactor/begin` `{"password"}`; `/confirm` `{"code"}` | makes the phone's secret and shows it once; switches it on and answers ten codes to write down |
 | `POST /twofactor/codes` `{"password"}`; `/off` `{"password", "id"?}`; `/of` `{"id"}` | ten new codes; switches it off (that of user `id` for managers); for managers: how it stands |
 | `GET /passkeys`; `POST /passkeys/begin` `{"password"}` | the user's passkeys; what the browser makes one with (`challenge`, `host`, `user`, `known`) |
+| `GET /password/forgot`; `POST /password/forgot` `{"login"}` | without being logged in: whether links to choose a password go out by mail (`offered`); has one sent to the user's own address. The answer is the same whoever it is, or nobody; at most one letter in ten minutes, and none to a user without a password who was not invited to choose one |
+| `POST /password/choose` `{"key", "new"}` | without being logged in: the new password of whom the link was sent to. A link works once, for a day |
+| `POST /password/link` `{"id", "password"}` | for managers: sends user `id` a link, or gives its key to pass on when no mail can go out |
 | `POST /passkeys` `{"name", "client_data", "authenticator_data", "public_key"}` | keeps the one it made |
 | `POST /passkeys/remove` `{"id", "password"}`; `/passkeys/of` `{"id"}` | takes one away (anyone's for managers); for managers: those of user `id` |
 | `POST /passkeys/question`; `/passkeys/login` `{"id", "client_data", "authenticator_data", "signature"}` | without being logged in: `challenge` and `host`; logs in with the answer (bytes as URL-safe base64) |
@@ -464,7 +491,7 @@ user logs in and out through. "For managers" is for someone who manages users (A
 | `POST /agents/change` `{"id", "password", "apps"}`; `/agents/stop` `{"id"}` | other ticks, from its next step on; stops one for good (anyone's for managers) |
 | `POST /agents/did` `{"id", "before"?}`; `/agents/of` `{"id"}` | what one's own agent did, 200 at a time; for managers: the agents of user `id` |
 
-**Sessions.** The cookie (`session_id`) is hidden from scripts (`HttpOnly`) and never sent for another site's page (`SameSite=Strict`). The database keeps only its SHA-256. A
+**Sessions.** The cookie (`session_id`) is hidden from scripts (`HttpOnly`) and never sent for another site's page (`SameSite=Strict`). Over HTTPS it is called `__Host-session_id`, which no other host of the same domain can set. The database keeps only its SHA-256. A
 session ends after the days without use that Settings, or the person's roles, say (7 at first), at logout, when its user is archived, and when their password changes.
 
 **The first login** is `admin` with the code `strata serve` writes on its console when it starts. The password a new database is made with (`admin`) opens nothing, from
@@ -479,7 +506,7 @@ characters or more and is not the login, `admin`, or the one before. An administ
 
 **Two-factor login** is switched on in "My account" with any authenticator app (`otpauth://`, RFC 6238). The password alone is then answered 401 `"code_required"`, and the login is sent
 again with `"code"`. Each of ten written codes works once. `"trust": true` asks this browser no code for 90 days; logging out does not end that, ending the login does.
-After five wrong codes the next waits a minute, then longer, up to an hour (429, `"code_locked"`). A lost phone: a written code, a manager, or `strata passwd ... --two-factor-off`.
+After five wrong codes the next waits a minute, then longer, up to an hour (429, `"code_locked"`); a browser the user logged in from before has five of its own first. A lost phone: a written code, a manager, or `strata passwd ... --two-factor-off`.
 The settings can require it of nobody, administrators or everyone (403, `"two_factor_required"`). API keys need no code. The phone's secret can be read by who can read the database.
 
 **Passkeys** (WebAuthn) stand beside the password, ask for no code and pass where two-factor login is required. One works only on the server name it was made for. Browsers offer
@@ -490,7 +517,7 @@ API keys or AI agents away**: whoever resets one because somebody else had it lo
 the user before has a count of its own. At most 4 attempts wait at once for known browsers and 4 for all others; one more is answered 503 with `Retry-After: 1`. A count is
 forgotten after 15 minutes. Wrong passwords count for the address they come from as well, whatever logins they were for: after 10 the next attempt from there waits, up to 30 seconds,
 and one is worked off every 30 seconds. An IPv6 site (/48) has 8 times as many beside those of each of its networks (/64). Browsers a user logged in from before are not delayed by this; people at
-new ones wait for the wrong passwords of everybody behind the same address. Each server counts for itself.
+new ones wait for the wrong passwords of everybody behind the same address. They are counted in the database, for all its servers together.
 
 **API keys** are for scripts: `Authorization: Bearer <key>`. A key works as its user until it is revoked, past its date, its user is archived or must choose a new password. It cannot change the password
 or make or revoke keys. One of somebody who manages users leads to everything they may do: such a person does best with none, or one that ends soon.
@@ -633,6 +660,8 @@ external ids an app ships change with the app only: people may change who holds 
   next request. `create_uid` and `write_uid` always name the real user.
 - A rule is `.Global()` for everyone, `.Perms(...)` for some operations, `.OnFor({...})` or `.ForbidFor({...})` for roles. It becomes a row
   `<app>.<key>`, goes with the app, and comes from C++ only: a data file that makes an `ir.rule` fails the install.
+  One that was another app's, or had another key, says so with `.Formerly("other.key")` (since 19): it stays the same rule for every role that has it.
+  A rule that no code declares any more matches nothing, so that nobody who has it sees a record; the server's log names it.
 - A refusal throws `FAccessError` (status 403). A `Secret()` field is never sent, described, written, searched, sorted or grouped by from outside,
   for an administrator either; a user's own code needs `Sudo()` to search by one.
 - A list of roles on a field or part of a screen is separated by commas; whoever holds one passes. In a view `!` keeps the thing from a role's
@@ -723,6 +752,22 @@ Screens are Odoo's XML, kept in `ir.ui.view` and shipped as data files. The kind
 <menuitem id="menu_sale_root" name="Sales" sequence="20"><menuitem id="menu_orders" action="action_orders"/></menuitem>
 ```
 
+`web_icon="sale,static/icon.svg"` is the picture of a menu at the top; `web_icon="sale,static/icon.svg,#1d7a5f"` puts that colour (`#` and six hex digits) wherever the
+drawing says `currentColor`.
+
+**An app that lets people arrange menus and windows** does not write to rows another app ships, which are written anew at each update. It overrides two methods that answer
+with JSON text, 1 MB at the most, `{}` as shipped:
+
+- `_menu_looks` of `ir.ui.menu`, asked once for all menus, by the menu's id: `{"12": {"name": "Shop", "parent": 7, "sequence": 3, "hidden": true, "groups": [4], "color": "#1d7a5f",
+  "picture": 31}}`. `parent` 0 is the top; a place in a circle or below ten levels is left out. `picture` is an `ir.attachment` that belongs to the menu: PNG, JPEG or WebP, 64 KB,
+  and 1 MB together; after that the shipped pictures are sent.
+- `_window_looks` of `ir.actions.act_window`, asked for one window: `{"added": [{"kind": "pivot", "view": 12}], "removed": ["kanban"], "first": "pivot", "filters_on": ["mine"], "filters_off": []}`.
+  The form and the search always stay, and the form comes first only where it did or `first` names it. A kind the model has no view of is left out. Its model, domain, roles and target cannot be said.
+
+It can only take away: the roles an entry and those above it were shipped with are asked first, wherever it is moved to, and `groups` and those it stands under now beside them. A folder
+that somebody was not shown because nothing in it is for them is shown, by its name and picture, once something of theirs is moved into it: give it `groups` where its name is to stay unseen. What is
+not written as it has to be is left out by itself, so that nobody is locked out; but an entry whose `hidden` or `groups` cannot be read is sent to nobody.
+
 Any app can change any other app's screen. A view with `inherit_id` holds changes, each naming a place in the other view; the lowest `priority` number goes first:
 
 ```xml
@@ -752,10 +797,21 @@ opening. It may only take away from people: it cannot change `groups`; its `and_
 for the same roles. It moves elements and no text, and none out of a `<field>` or `<label>`, nor does it change which field one is for: for whom that is, the field says and
 not the view. All changes to a view have one bound on their work; once layers have spent it, the rest of them is left out.
 
+**A screen's XML is changed on the screen itself** by whoever holds the Settings role: debug mode, the bug menu, "Change this view" or "Change the search", on every kind
+of view. What is written are changes as an app's own view with `inherit_id` holds them (`<xpath>`, or the element with a `position`), kept as one view more for the screen: the
+apps' own XML is never written to, their updates go on arriving, and "Take all back" deletes that view. The editor stands beside the screen, which is drawn with the changes for who
+writes them alone until they are saved; then everybody's open screens follow ("Live screens"). Its pages show the whole screen with which app wrote each part,
+what differs from what the apps ship, and who changed what before (`ir.ui.view.change`), each text to put back. A change is a layer as above, applied after all others.
+
+- The server decides: `POST /api/debug/view`, `/view/try` and `/view/save` are for `base.group_system` alone. That debug mode is on is the client's own word and counts for nothing.
+- What is wrong is told at its line, and nothing of it is kept. No script, handler, style or address is taken. A field whoever writes may not see is told of as one that does not exist.
+- The way back from a screen that such a change spoiled: `?changes=0` in the address (as `?debug=1`) shows this tab the screens as the apps ship them, for that role; `strata views -c strata.conf`
+  lists the changed screens and `--take-back <number>` or `--take-back all` takes their changes back.
+
 Inside the `<field>` of a link only a view of the linked model (`list`, `form`, `kanban`, ...) is drawn; anything else there is not sent to a client.
 
 `and_groups="sale.group_sale_manager;base.group_system"` on a part of a view holds more lists of roles, parted by `;`. Whoever is shown the part passes `groups` and each of
-them. Neither is ever sent to a client. An app that edits views asks `Base::WholeView(Env[Model].Sudo(), ViewId, Type)` for one with the roles written on its parts, and
+them; a list in `and_groups` with `!` before a role no installed app has hides the part from everybody. Neither is ever sent to a client. An app that edits views asks `Base::WholeView(Env[Model].Sudo(), ViewId, Type)` for one with the roles written on its parts, and
 `left_out`, a JSON list of what is left out (`view`, `name`, `change`, `at`, `why`); it is given under `Sudo()` alone.
 
 A view is checked when it is saved, for a data file at install: well-formed, every change finds its place, every `<field>` is a field of the model. A
@@ -788,7 +844,13 @@ A link whose records have a `color` says `"colored": true`.
   Two widgets draw a number there, and in lists and forms: `widget="percentpie"` a share of 0 to 100 as a ring, `widget="dashboard_graph"` a few small bars out of an `FJson` field that holds
   `[{"label": "Today", "value": 3}, {"label": "Late", "value": 2, "tone": "danger"}]` (at most 31; the tones are those of the tiles). The server works the numbers out, as the person asking.
 - **`<activity>`**: what is planned as a table: `<activity><field name="project_id"/></activity>`, and `activity` in the action's `view_mode`.
-- `create="0"`, `edit="0"`, `delete="0"` on a `<list>` or `<form>` take buttons away; they never give a right.
+- `create="0"`, `edit="0"`, `delete="0"`, `duplicate="0"` on a `<list>` or `<form>` take buttons away; they never give a right. A `<kanban can_open="0">` has cards that open nothing.
+- **What a list says of itself**: `default_order="date desc, name"` and `default_group_by="stage_id, date:month"` hold until somebody chooses otherwise. On a column `sum="Total"` or `avg="On average"` puts a
+  total of that name under it, also under the lines of a form, and `width="120"` its width in pixels.
+- **`options` of a field**: `{'no_open': True}` takes the arrow of a link away, `{'search_threshold': 3}` searches only once three letters are typed, and `{'placeholder_field': 'code'}` shows what the record says in
+  another field in grey while this one is empty. Whoever may not see that field is not told of it. `no_create`, `no_quick_create` and `no_create_edit` are taken and ask for what is so already.
+- In a Gantt chart `precision="{'day': 'hour:half', 'week': 'day'}"` says by what steps a bar is dragged.
+- What a view writes wrong in any of these is refused when it is saved, and so when its app is installed or upgraded. A view kept from before shows as it did.
 - A button with `type="action"` and `name="%(app.action)d"` opens another screen, with the record's `active_id` in its conditions and defaults.
 - **Smart buttons come by themselves**: a form has one for every other model with a stored link (`Many2one`, `Many2many`) to its own that a window action opens and whose records are not lines of yet another (a required link that is deleted with it), with how many of its records the reader may
   read. They stand in the top row beside the record's name; what a view writes into its `<div name="button_box" class="oe_button_box">` is drawn there too, and nothing of it in the sheet. No form needs
@@ -796,6 +858,9 @@ A link whose records have a `color` says `"colored": true`.
   - name and place one: `<button type="linked" name="project.task.project_id" string="Tasks" icon="tasks"/>`, the other model and its link. Those a view names come first, in its order; `groups` and
     `invisible` hold as on any button. `icon`: calendar, chart, clock, cube, file, link, list, money, moves, pencil, people, plus, return, tasks, ticket, trash, truck; without one, the picture of the app that lists the records.
   - open them with an action made for one record: `action="%(app.action)d"`. Its `domain` has to find what is counted. Without one the action for all of the model's records opens, narrowed to these.
+  - print: `<button type="print" name="%(app.document)d" string="Print"/>`, the record itself or, with `records="line_ids"`, the records it lists there. In a window it closes the window.
+  - send the record's document by email: `<button type="email" name="%(app.text)d" document="%(app.document)d" string="Send by Email"/>` in a form with a `<chatter/>`. The customer, the ready-made text
+    (`mail.template`) and the PDF are put into the chatter for the writer to read and send. Once such a letter goes out the model's `_document_sent` is called, and `_document_taken_back` when it is taken back.
   - hide one: `invisible="1"`. Replace one: any other button or list of that model's records in the form takes its place. `<form smart_buttons="0">` has only those it names.
   - Where the form's model is a tree (`parent_id`), the records of those below count too: a company's orders are also those of its people. An action of its own then asks with `child_of`.
   - A count goes to 1,000 and is "1,000+" beyond. All of a form's come with one request (`linked_counts`), and follow what others save.
@@ -815,11 +880,23 @@ A link whose records have a `color` says `"colored": true`.
   the record, and the line's onchange methods answer what is typed before anything is saved, as in the record's own form. They see the record once it is saved; what a line needs of one that is not, the
   `context` gives it. What an onchange method sets shows when the field is in the list, also with `column_invisible="1"`. Conditions in the list name the record's values as `parent`:
   `column_invisible="parent.state == 'draft'"`, `readonly="parent.state == 'done'"`. Buttons in the list's `<header>` are for the lines ticked: the line model's method, called on them once what was typed is saved.
+- **What a link offers** is what the `domain` of its `<field>` finds, or the model's own `.Domain(...)` where the view has none. `and_domain="[('active', '=', True)]"` narrows that and takes the
+  place of neither: both hold. It has plain values alone, its fields are those of the linked records, and whoever may not see one of them gets the link without it. Neither protects anything: what somebody
+  may link to is for access rights and record rules.
 - In a search view, filters next to each other are alternatives; a `<separator/>` starts a set that must hold as well. `<filter name="when" string="Order Date" date="date_order"/>` offers the
   months, quarters and years of a day or moment (`start_month="-2" end_month="0" start_year="-2" end_year="0"`, counted from now, and `default_period="month"`, are what is used without
   a word); a `<field>` is looked for by itself, by `operator`, or by `filter_domain="['|', ('name', 'ilike', self), ('ref', '=', self)]"`. In an action's `context`, `search_default_<name>` starts
   with a filter, a grouping (by the order of their numbers) or a field's value. What a search view does not say comes by itself: the list's columns are searched and grouped by, its dates filtered by.
 - `precision="minute"` (second, minute, hour, day) or `options="{'show_seconds': False}"` says how exact a time is shown; `widget="float_time"` shows and takes hours as 7:30.
+- **Days and moments** take more `options`: `min_date` and `max_date` (`'today'` or `'2026-12-31'`) say which days can be chosen, `min_precision` (`'days'`, `'months'`, `'years'`) how exactly one is,
+  `rounding` the minutes a time is chosen by, and `warn_future` marks a day still to come. `max_precision` is taken as Odoo writes it and changes nothing here: `'decades'`, its default there, asks for no more than `'years'` does.
+  `widget="daterange"` with `end_date_field` or `start_date_field` shows both ends of a stretch of time on one line, each a field of the same type; the end may not be before the start.
+- **More ways to draw a field**: `url`, `email` and `phone` open what they say, `CopyClipboardChar` and `CopyClipboardText` have a button that copies, `boolean_toggle` is a switch, `percentage` shows 0.5 as 50 %,
+  `progressbar` a bar that is full at 100, at `max_value`, or at the number in the field that names; `selection_badge` and `radio` show all choices, also of a link to few records, `many2many_checkboxes` a box for
+  each, and `size` (`[0, 90]`) says how large a picture is. `<widget name="web_ribbon" title="Archived" bg_color="text-bg-danger"/>` hangs a word over the corner of a form.
+- **A condition of a view knows `uid`, `today` and `now`** besides the record's fields: who is signed in, the day and the moment on their clock. Beside a day or a moment a text such as `'today +7d'` or `'now -2H'` is the
+  one it names, also in the `domain` of a link. An amount of money shows the sign and the decimals of its currency, and a total too where all of it is in one.
+- In `options` `true` and `false` count as well as `True` and `False`; a `domain` and a `context` take only the second.
 
 **Numbers above a view**: a board or a list can begin with a strip of them. Each counts records of an action, and a press opens those:
 
@@ -974,6 +1051,7 @@ what changed is asked again, with that person's rights.
 - Saving waits for none of it. With 5,000 open screens and ten saves a second a change showed after 1.8 s (half) to 3.9 s (95 of 100); measure with
   `node tools/journeys/crowd.mjs <build folder> --db "postgres:..."`.
 - The switch is "Live Screens" in the settings. What a window asks by itself is sent with `Asked-By-Itself: 1` and does not keep a login alive.
+- A screen whose XML was changed in the browser is drawn anew, once nothing typed in it would be lost by that.
 - Not heard: what another program, or another Strata server, writes into the database; a linked record that only a condition looks at, for totals.
 
 </details>
@@ -1053,7 +1131,8 @@ here has written to thirty an hour together.
 
 #### Pages opened from an email
 
-The **only page without a login** is the one behind a secret link in an email: `/open/<secret>/<choice>`, for one record and some days. Opening it changes
+Beside the login page and the public routes of the apps that have some (`ST_ROUTE_PUBLIC`), one page needs no login: the one behind a secret link in an email,
+`/open/<secret>/<choice>`, for one record and some days. Opening it changes
 nothing; what is pressed on it does. A wrong link, an old one and a deleted record are answered alike. A model has such a page with the mixin
 `ir.open.page` (`base/models/ir_open_page.h`): `_open_page` says what stands on it, `_open_answer` takes the answer, and `Base::OpenLinkTo(Record, Days)` makes the link.
 There is none until an administrator has logged in over an encrypted connection, or `web.base.url` was written down.
@@ -1078,7 +1157,7 @@ whoever a ticket is assigned to sees it in any case. **Working hours** are in th
 
 ### Printed documents
 
-The server makes the PDF itself. An app describes a document as a view whose outermost element is `<document>`, changed by others as screens are:
+The server makes the PDF itself. An app describes a document as a view whose outermost element is `<document>` ([all there is of the format](docs/DOCUMENTS.md)), changed by others as screens are:
 
 ```xml
 <document string="Quotation / Order" address="partner_id" lang="partner_id.lang">
@@ -1097,8 +1176,16 @@ The server makes the PDF itself. An app describes a document as a view whose out
 | `<group>` | facts side by side; with `class="totals"` sums at the right end, the last one the sum of all |
 | `<field>` with a `<list>` in it | a table, its headings repeated on every page |
 | `<field>`, `<p>` | a text under its label (`nolabel="1"`: without), and words for everybody |
+| `widget="barcode"` | a text as bars with itself below: on a field of its own, in a column, and in `<title>`, where it stands beside the title |
 
-Any of them takes a `domain`, and `groups` as on a screen (a column too): it is on the paper only when whoever prints holds the role. What is empty is left out. `address` names the link to whom it goes to, `lang` whose language it is in. Every model with such a view
+A barcode is an EAN when the text is one (8 or 13 digits, the last checking the others) and a Code 128 otherwise. A text no scanner could give back (over 80 letters,
+or one with letters beyond a plain American keyboard's) and one too long for its room are printed as words alone.
+
+`<document labels="4x12">` prints **labels** instead: four beside and twelve below each other on the company's paper, without its head and foot, each record on as many as the
+whole number named by `copies="quantity"` says (without: one). `paper="57x32"` gives the size in millimetres, for a roll. A label holds what its layout does but tables, in the middle, from the top down as
+far as there is room; `class="large"` makes a text stand out, as a price does. At most 5,000 labels go into a file.
+
+A column with `hide_empty="1"` is left out where no row has anything in it, a number other than 0 if it is one of numbers. A field may be one of a linked record: `product_id.barcode`. Any of them takes a `domain`, and `groups` as on a screen (a column too): it is on the paper only when whoever prints holds the role. What is empty is left out. `address` names the link to whom it goes to, `lang` whose language it is in. Every model with such a view
 has Print in its gear menu and on its form, and the document goes along with an email at one click. It shows only what whoever prints it may see.
 
 A company's look is on its form, under Documents: one of four looks, two colours, the letters, the paper (any size from 5 cm to 1.20 m), a tagline, a
@@ -1108,7 +1195,7 @@ A document can also go straight to a printer on another machine. A Settings admi
 of the machine beside it, which works in the printer's company; that machine keeps the Print Station screen open in Chrome or Edge in its silent printing mode (or runs `tools/print-helper`
 where no browser stays open), and prints what comes. Only that account takes the printer's documents, at most 50 wait, 25 of one sender, and a document is deleted with
 its PDF as soon as the machine says that it printed, or after a week. Its sender can take it back until then (`take_back`), and nobody else may open the PDF, a Settings administrator neither.
-A document is for the account its printer had when it was sent: once the printer has another, what waited is not printed, and its sender takes it back and sends it again.
+A document is for the account its printer had when it was sent: once the printer has another, what waited is not printed until its sender, and nobody else, lets the new one have it (Documents to Print, Print again).
 What waited in a database that is copied or restored is put aside there and prints only once its sender or an administrator says so (Documents to Print, Print again). Several stations may be open for one account: each takes one document at a time for itself (`claim_job`),
 for two minutes or until it says how it went (`end_claim`); one that did not print waits a minute.
 
@@ -1283,6 +1370,32 @@ What an app adds to a model of an app it does not need is marked `Optional()`, o
 out, with a note in `strata apps check`; it comes with the model, its fields, methods, rules and columns, and goes with it. Code asks `Env.HasModel("sale.order")` and
 `Records.HasField("weight")` before it works with either, and a view writes such a change `optional="1"`.
 
+Code that works with models it does not know asks how they are declared: `Env.DeclaredField("res.partner", "email")` gives a field's type, label, choices,
+size, whether it is required, stored, worked out or has an index, and `Env.DeclaredModel("res.partner")` what a model is and, with `May(EPerm::Read)`, what its
+user's roles let them do. Both answer for whoever the environment works for: a field or model that is hidden from them gives no value, as one that was never
+declared. `Env.Sudo()` is told everything, the roles a field is kept for too: that answer is not to be passed on to a person. (since 19)
+
+An app can let people make models and fields in a database. It keeps what they say in records of its own and declares it from there:
+
+```cpp
+App.DeclareFromRecords([](FEnv Env, FDeclaring& Made)
+{
+	for (const FRecordset&& Row : Base::Search(Env["my.field"], FDomain()))
+	{
+		Made.Extend(Row.Get("model").AsStr()).Field(Row.Get("name").AsStr(), Char().Label(Row.Get("label").AsStr()));
+	}
+});
+```
+
+- It is asked when the database is opened and when its apps change: **a record that is written takes effect then**, and until a later version on one server alone.
+- It works as the system, saves nothing and has a minute. When it throws, nothing it said counts, and what the fields hold stays.
+- Names begin with `x_`. Nothing takes a name that is there, changes a part an app ships, or shows a field to somebody it is hidden from. A part that does not fit is
+  left out alone and keeps its values: `Env.LeftOutOf("my_app")` tells an administrator which and why, and `Made.LeaveOut(model, field, why)` is how the app does it itself.
+- A record that is gone takes its field away; administrators are offered to delete what it held.
+- Code comes along as methods whose names begin with `_`: for `Compute` (stored, with `Depends`; `RuleText` says by which rule, and another one has the field worked out
+  again), `DefaultFrom`, `GroupExpand` and `Constrains`.
+- Records that declare parts of a model get a field `model` or `res_model` with its name: they are deleted when the app of that model is uninstalled. (since 19)
+
 The build writes into each library the fingerprint of its headers and what it was built against. An app built against another major version of one it needs is
 refused; one built against a newer version or other headers of the same major runs with a loud warning. A database does not open while an
 installed app's library is missing, stale, older than the version the database has, or lacks what it needs; every problem is listed:
@@ -1358,27 +1471,9 @@ App.PublicRoute("/site/contact", FPublicRoute().TakesForms(uint64_t(2) << 20).At
 
 ### What stays as it is
 
-From the release of interface 18 on an app's library is built once. These promises are for whoever builds it, and the checks keep them:
-
-| What | Promise | Kept by |
-| --- | --- | --- |
-| The interface (`Abi.h`) | It is only added to. A library built for interface 18 or later runs with every later Strata, not built again | `node tools/interface.mjs` compares it with every interface that was released |
-| The base app's models | A method or field stays, with its name and type; new ones come beside it | the tests "released: what apps ... build on is still there" |
-| What an app was doing | It does the same with a newer Strata | the tests "released: an app ... runs", with a library built from the headers of its day |
-| Compilers | Plain C lies between the two: each may be built with its own compiler and version | `node tools/check.mjs --cross` |
-| Another app it builds on | A later version of the same major one is taken as it is; a new major version is refused until the app is built for it | "App dependencies", above |
-
-What may still ask for a new build:
-
-- **An interface before 18.** A library built for one is refused when it is mounted, with the words that it has to be rebuilt.
-- **The end of an interface.** The oldest one taken, now 18, goes up only with a new major release of Strata, said a year ahead.
-- **A protection the server has and the library has not.** The administrator can let such an app run as it is
-  (`strata apps check --run-anyway`).
-- **Anything new.** A library uses only what was there when it was built.
-
-What is not promised: the source of the headers (an app that is built again may have to change a line), the host's own code
-(`Host.h`, `Server.h`, `src/`), and the wording of messages. [CHANGES.md](CHANGES.md) says what each interface added.
-The headers of [include/Strata](include/Strata) are everything an app may use.
+From interface 18 on an app's library is built once, and a request, a setting or a database of today is still good after an update:
+[what stays as it is](docs/STABILITY.md) says what is promised, what is not and how something goes, and
+[what each version changed](docs/VERSIONS.md) lists the rest. A library built for an interface before 18 has to be rebuilt.
 
 ```mermaid
 flowchart LR
@@ -1391,7 +1486,7 @@ flowchart LR
 
 A new interface: add to the end of `st_host_api`, raise `STRATA_ABI_VERSION`, give the table of the one before its end in
 `src/mounting/AppVersions.cpp` (it does not compile without), let the story of `tests/fixtures/Kept.cpp` use what is new, and write the line in
-CHANGES.md. At the release `node tools/interface.mjs --release` keeps the headers and that app of that day in `tests/released/`.
+CHANGES.md. At the release `node tools/interface.mjs --release` keeps the headers and the two apps of that day in `tests/released/`.
 
 ### Use it from a host program
 
@@ -1559,6 +1654,23 @@ void AfterState_Implementation()
 }
 ```
 
+Which models and fields are followed can also be said while the server runs, by an app that lets people choose them. A model with
+`_inherit = "ir.follower"` gives a list, and is told once for each save, last before it is kept:
+
+```cpp
+Base::Follow(Env["shop.watcher"], {{.Model = "sale.order", .Fields = {"state"}, .bMade = true, .bDeleted = true}});
+
+STRATA_METHOD("_told_of_followed", ToldOfFollowed)
+void ToldOfFollowed_Implementation(std::string_view What, FRecordset Records, bool bFromOutside) // "made", "changed" or "deleted"
+```
+
+- The list replaces the one before, on every server, from the next save on. An app that works it out from records people change
+  calls `Base::WaitToFollow(Env["shop.watcher"])` before it reads them, so that two who renew it go one after the other. `"*"` stands for every field that is set and not worked out.
+- `Records` come with every right, and the environment's user is whoever is at work. For `"changed"`, `Records.Before("state")` says what it was.
+- `bFromOutside`: a visitor's request or a letter that came in had a hand in it. Work done with `from_outside` in its context counts as such.
+- An error refuses the save. What the method changes is saved with the rest, and told to no follower. It cannot commit.
+- Lists of records and files cannot be followed, and what an app brings with it while it is set up, or takes along when it is uninstalled, is not told of.
+
 ### Rules, copies, forms and lists
 
 | Odoo | Strata |
@@ -1663,7 +1775,7 @@ The build packs everything in an app's folder into its library, so an app is one
 
 ```
 apps/sale/
-  app.json             name, version, depends, and "data": ["data/sale_data.xml"]
+  app.json             name, version, depends, and "data": ["data/sale_data.xml"], "files": ["static/img/paper.png"]
   Sale.h  Sale.cpp     models
   data/sale_data.xml   records to load, in Odoo's format
   i18n/<app>.pot       the app's texts, gathered by `strata gather`; a language is a <language>.po beside it (English only for now)
@@ -1692,14 +1804,21 @@ The XML is Odoo's. Loading a file again finds each record through its id and upd
 | `<field name="x">text</field>` | the value, read as the field's type |
 | `ref="app.id"` | another record, by its id (`id` alone: this app's) |
 | `eval="..."` | `True`, `False`, `None`, numbers, texts, `ref('id')`, lists, and the commands `(0, 0, {...})`, `(4, id)`, `(6, 0, [ids])`, `Command.link(...)` |
+| `search="[('name', '=', 'X')]"` | the record that meets these conditions, of the model the field leads to or of `model="m"`; every one that does, in a field that lists records. `use="field"` gives that field of what is found instead. None found: the field is empty. Several, where one is wanted: refused. The conditions are plain values, as in `eval` |
+| `file="app/static/x.png"` | what a file of this app holds: with `type="base64"` its bytes, for a binary field; with `type="html"` or `type="text"` its text; with `type="xml"` its root element, `%(id)d` in it read as in a view. The app names the file under `"files"` in `app.json`; it lies under `static/`, takes 1 MB at most and is packed into the library, the only place it is read from |
+| `type="base64"` | a binary field's bytes, written in the data file itself |
 | `<function model="m" name="method"/>` | calls a method of the model |
 | `<delete id="app.id"/>` | removes a record an older version made |
+| `<record id="x" formerly="other.x" ...>` | the record another app's file gave until now, or this one's under another id (also on a `<menuitem>`): it moves here as it is, with what leads to it and what a sequence counted. The app it comes from has to build on this one, so that it is loaded after it |
 | `data/res.partner.tag.csv` | a CSV file named after its model: a column per field, `id` for the record's id, `field/id` for links |
 
 In code, `Env().Ref("base.USD")` is the record with that id. A mistake in a file stops the install with the app, the file and the reason, and nothing of the
-app is left behind. There is no `noupdate`: a record from a file follows the file on every upgrade, and goes when the file no longer has it. What
-people are meant to change is made in code (an `App.OnInstall` hook), where `FIrModelData::Assign(Env, "app.id", Record)` gives it an id upgrades leave
-alone. The base app ships the common currencies (`base.USD`, `base.EUR`, ...) and a first company (`base.main_company`).
+app is left behind. A record from a file follows the file on every upgrade, and goes when the file no longer has it, until a person writes to it: then
+it is theirs. An upgrade writes only the fields to it that are new to the database, and never deletes it (`changed` in `ir.model.data` says so; the
+server's log counts them). Whether one belongs to them is not for the file to say: `noupdate="1"` is read past. What belongs to the program follows the file whoever wrote to
+it: views, menus, actions, access rights, jobs and every other model `ir.*`, and the roles; only a sequence (`ir.sequence`) is people's own. A record
+that a person deletes is made again, unless what they put in its place forbids it (a currency of the same code): what they may delete for good, samples for one, is made in code (an `App.OnInstall` hook), where
+`FIrModelData::Assign(Env, "app.id", Record)` gives it an id upgrades leave alone. The base app ships the common currencies (`base.USD`, `base.EUR`, ...) and a first company (`base.main_company`).
 
 #### Upgrades
 
@@ -1748,6 +1867,33 @@ filter, a view changed by hand, an action or an email text that names the old on
 (`Migrate`), or by hand. A database in which both columns hold values and no note says which is in use (an earlier build ran on it
 before Strata kept these notes) is not opened: the refusal names the two columns, and which one to empty is for a person to decide.
 
+**Nothing that was saved is lost when a field changes or goes.** The database notes each field that keeps values, and what kind it is
+(`strata_field_note`). An upgrade compares:
+
+- *Another type.* Before anything is touched the values are looked at. A whole number becomes a number with decimals (up to 2 to the power
+  of 53, beyond which not every one could be held) or a text; `Char`, `Text`, `Html` and `Selection` are kept alike and change into one another; a value worked out by the app is worked
+  out again. Any other change is made only where no record has a value. When one value does not fit, the upgrade is refused: it names the
+  field, how many records and the id of one of them, never a value, and the app goes on at the version it was. Then give the new field
+  another name and move the values in a step (`Migrate`), or correct them first. A number with decimals never becomes a whole one,
+  even if no record has decimals: a server that still runs the build before could write some, and they would be rounded. So a build
+  taken back to a type of before is refused as well once there are values.
+- *Fewer values.* A `Char` that takes fewer letters, a choice that is gone, fewer decimals, a link to another model, a text shown as HTML
+  from now on (which may hold no `<` or `&`): the upgrade is refused while a record holds a value the field no longer takes. This is
+  asked after the steps of the upgrade, which may have changed them: a step finds the records of a choice that is gone as those that have one
+  (`state != False`) and none of those there are (`state != "draft"`, ...). It waits while an app is switched off.
+- *No field any more.* The column, the table of links or the model's table stays as it is, and stops nobody from saving or deleting. The Apps screen
+  shows "Kept data" on the app: what is left and of how many records. Whoever holds Settings deletes it there, by typing its name; there is no way back
+  but a backup. Uninstalling the app deletes it too. A version that has the field again finds what it held: only records saved
+  meanwhile get the default, where the field is required. A table or a column that any app uses now is never deleted so, whatever it was noted
+  as before; nor is one of an app that is switched off, which has to be switched on first.
+- *A table that was a list of links and is to hold the records of a model,* or the other way round: refused. The new one needs a name of its own (`Table`, `Relation`).
+
+Changing the type of a column writes its table anew, in the one transaction of the upgrade: from that moment until the upgrade is done nobody else
+reads or writes that table, and the log says so with the number of records. With five million records (1.1 GB with four indexes) PostgreSQL took
+one to one and a half minutes for each such column on a busy desktop computer; twice the records take about twice as long. A table of which nobody can
+be kept waiting so long is better served by a new field that a job fills bit by bit.
+Changing what a field takes, or taking it away, writes no table anew.
+
 Several servers of one database take turns as they open it, and as they install, upgrade or remove an app: a lock of a transaction,
 which holds through PgBouncer in transaction mode. A server that waits tries again every fifth of a second, each time in a short
 transaction of its own, so that it keeps no connection of the database between tries; after three seconds its log says it waits and
@@ -1758,6 +1904,8 @@ seconds. A server that opens its database waits for its turn as long as it takes
 meanwhile, so installing, upgrading or removing an app on the Apps screen gives up after five seconds and says that another server is
 changing the apps.
 
+Which classes the database is worked with has a number, in the table `strata_classes`: another one, by chance and not counted, after every
+app that was installed, upgraded or removed. A server compares it with its own, so it also hears of a change that leaves the apps and their versions the same.
 A running server takes up what another did (within half a minute; at once with `redis_url`), also in its turn, and leaves the list of
 installed apps to the server that changed it. Where it cannot, as its app is another build, or it has no library of the version the
 database is at, it says so in its log once and stops: every request is answered `503`, `"busy"`, and its background jobs wait or are
@@ -1956,6 +2104,10 @@ the day the owner agreed to each and what it says:
 | [SdkChecks.h](include/Strata/sdk/SdkChecks.h), [SdkDates.h](include/Strata/sdk/SdkDates.h), [SdkNumbers.h](include/Strata/sdk/SdkNumbers.h), [ServerConnection.h](src/wire/ServerConnection.h) | clang-tidy | `readability-redundant-parentheses` |
 | [MemoryTables.cpp](src/storage/MemoryTables.cpp) | clang-tidy | `readability-suspicious-call-argument` |
 | `third_party/pugixml` and `miniz` | cl's analyzer | `6054`, `6326`, `6386`, `26051`, `26400`, `26402`, `26408`, `26429`, `26430`, `26432`, `26438`, `26440`, `26446`, `26447`, `26448`, `26451`, `26455`, `26457`, `26460`, `26461`, `26462`, `26467`, `26471`, `26472`, `26474`, `26476`, `26481`, `26482`, `26485`, `26490`, `26491`, `26492`, `26493`, `26494`, `26495`, `26496`, `26497`, `26814`, `26818`, `26819`, `26831`, `28182` |
+| `third_party/zxing` | cl | `4242`, `4365`, `4625`, `4626`, `4668`, `4800`, `5219`, `5246` |
+| the same | clang | `old-style-cast`, `unsafe-buffer-usage`, `unsafe-buffer-usage-in-libc-call`, `sign-conversion`, `missing-braces`, `double-promotion`, `shadow-uncaptured-local`, `float-conversion`, `comma`, `shorten-64-to-32`, `documentation-unknown-command`, `extra-semi-stmt`, `implicit-int-float-conversion`, `nrvo`, `implicit-int-conversion` |
+| the same | gcc | `missing-braces`, `old-style-cast`, `sign-conversion`, `effc++`, `strict-overflow`, `shadow`, `conversion`, `unused-const-variable`, `double-promotion`, `arith-conversion`, `noexcept`, `nrvo` |
+| the same | cl's analyzer | `6239`, `6323`, `26429`, `26440`, `26446`, `26451`, `26472`, `26473`, `26481`, `26482`, `26490`, `26493`, `26494`, `26496`, `26497`, `26814`, `28020` |
 | [Probe.cpp](tests/fixtures/Probe.cpp), which misuses memory on purpose | cl's analyzer | memory is given back by hand: `26409` |
 
 Why each stands there is said beside its name in the list. One check has an option: `cppcoreguidelines-pro-bounds-avoid-unchecked-container-access` passes over the types
@@ -1982,7 +2134,7 @@ What is still off, and why (gcc 15; clang has nothing off, and cl is asked for e
   `traditional`, `traditional-conversion`, `c++-compat`, `unsuffixed-float-constants`, `missing-prototypes`, `bad-function-cast`,
   `missing-variable-declarations`, `declaration-after-statement`, `write-strings`. And in all of `third_party`: `long-long`,
   `suggest-attribute=returns_nonnull`, `trailing-whitespace=any`, `vla`. In Strata's own code these are on where they are for C++.
-- For the next release too, everywhere (the owner, 2026-12-24, ROADMAP 860): `leading-whitespace=`. It takes tabs, spaces or blanks, and
+- For the release after base 1.6, everywhere (the owner, 2026-12-24 and 2027-01-01, ROADMAP 860): `leading-whitespace=`. It takes tabs, spaces or blanks, and
   none of them lets tabs with spaces behind them be, as `.clang-format` lines broken lines up: about 2,200 lines in 349 files.
 - Three of gcc's ask for a size, from which on they speak. In Strata's own code: 1 MB for one thing (`larger-than`), 64 KB for what a
   function takes of the stack (`frame-larger-than`, `stack-usage`); in `third_party` 132,000 bytes for the last two, as one function of libharu takes 128 KB.
@@ -2029,7 +2181,7 @@ build Strata and its apps with `-DSTRATA_SPECTRE=ON`. Without it, run a server o
 ### The code Strata is built on
 
 Strata keeps in `third_party/` the libraries it compiles itself: cpp-httplib (HTTP), nlohmann/json (JSON), pugixml (XML), miniz
-(compression), libHaru (PDF) and the Noto fonts. `third_party/pinned.json` holds each one's version, where it comes from and the SHA-256
+(compression), libHaru (PDF), ZXing-C++ (barcodes) and the Noto fonts. `third_party/pinned.json` holds each one's version, where it comes from and the SHA-256
 of every file; `tools/check.mjs` ("pinned") fails when a file differs, is added or is gone. The JSON library leaves its checks out of a
 finished program; `include/Strata/Json.h`, which is what `#include <json.hpp>` finds, leaves them in: a name or a place that is not there
 refuses the request. The web client's packages are exact versions,

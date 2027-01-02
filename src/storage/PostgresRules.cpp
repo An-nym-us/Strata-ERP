@@ -11,6 +11,7 @@
 #include "storage/PostgresNames.h"
 #include "storage/PostgresSearch.h"
 
+#include <algorithm>
 #include <libpq-fe.h>
 #include <map>
 #include <set>
@@ -124,13 +125,13 @@ namespace Strata::Core
 		return (Rule.bEmptyIsValue ? FSql("UNIQUE NULLS NOT DISTINCT ") : FSql("UNIQUE ")) + ColumnsOf(Rule);
 	}
 
-	// "(a, b)": the rule's columns, in order.
+	// "(a, b DESC)": the rule's columns, in order. A search sorted just so reads its first page from the index alone.
 	FSql FPostgresRules::ColumnsOf(const FStoreConstraint& Rule) const
 	{
 		FSql What;
 		for (const std::string& Column : Rule.Columns)
 		{
-			What += (What.IsEmpty() ? FSql("(") : FSql(", ")) + Connection.QuotedName(Column);
+			What += (What.IsEmpty() ? FSql("(") : FSql(", ")) + Connection.QuotedName(Column) + (std::ranges::find(Rule.Falling, Column) != Rule.Falling.end() ? FSql(" DESC") : FSql());
 		}
 		return What + ")";
 	}

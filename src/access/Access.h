@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata::Core
@@ -103,6 +104,9 @@ namespace Strata::Core
 	void DropOnTheirWayOut(FEnv* Env, const FModelClass* Model, std::vector<st_id>& Ids);
 	// The condition on a record that this link of its own points at one on its way out; none while there is no such record.
 	std::vector<FStoreTerm> LinksToOneOnItsWayOut(FEnv* Env, const FField& Link);
+	// Which apps are told of changes on the model by its name (ir.follow; src/access/FollowedNames.cpp); null: none, which a
+	// lookup in memory tells. It holds until the list is asked for again.
+	const FNamedFollowers* FollowersOf(FEnv* Env, const FModelClass* Model);
 	// The company the user works for now: the context's, which must be one of theirs (else an
 	// FAccessError), or the first of those they are working in, or their own.
 	st_id UserCompany(FEnv* Env, const FAccessPlan& Plan);
@@ -145,6 +149,9 @@ namespace Strata::Core
 	// with "!" before them; a list of "!" names only passes everyone who holds none of them. A
 	// name no installed app has is held by nobody. True under sudo.
 	bool HoldsNamed(FEnv* Env, const std::vector<std::string>& Roles);
+	// Whether such a list keeps out ("!sale.group_x") the holders of a role no installed app has: it then keeps out nobody,
+	// though whoever wrote it meant somebody. False under sudo.
+	bool KeepsOutUnknown(FEnv* Env, const std::vector<std::string>& Roles);
 	// Whether the model is there at all for the environment's user: they are allowed at least one
 	// of read, write, create and unlink on it. Whoever is allowed none is answered as for a model
 	// that does not exist. True under sudo.
@@ -156,6 +163,9 @@ namespace Strata::Core
 	// key, a token's hash: there for nobody outside), and not when it is kept for roles the user
 	// holds none of (FField::Groups). True under sudo: code reads and writes every field.
 	bool FieldShown(FEnv* Env, const FModelClass* Model, const FField& Field);
+	// The values a choice may take, each with its label in the language of the request, as whoever asks may know them: of models
+	// to choose from, those they may not read are not named.
+	[[nodiscard]] std::vector<std::pair<std::string, std::string>> ChoicesShown(FEnv* Env, const FModelClass* Model, const FField& Field);
 	// The same for whoever works through `Raw`, a record set's own environment, sudo or not: not what the last call into the
 	// host left on the environment behind it, which a user's records met inside the system's work would take (414).
 	bool FieldShownThrough(st_env* Raw, const FModelClass* Model, const FField& Field);

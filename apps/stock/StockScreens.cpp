@@ -55,6 +55,8 @@ std::map<st_id, Stock::FFigures> Stock::FiguresOf(const FRecordset& Products)
 	const FDomain Mine{{.Field = "product_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Products)}};
 	const FDomain From = InPlacesCounted(Env, "location_id");
 	const FDomain To = MeantForPlacesCounted(Env);
+	const FValue Until = Env.Context("to_date");
+	const FDomain InTime = Until.IsNull() ? OpenMoves() : OpenMoves() && FDomain{{.Field = "date", .OperatorCode = ST_LE, .Value = Until}};
 	// speed: every quant and open move of the products shown is added up on each look; the indexes by product carry it
 	for (const std::vector<FValue>& Row : Env["stock.quant"].ReadGroup(Mine && From, {"product_id"}, {"quantity:sum", "reserved_quantity:sum"}))
 	{
@@ -62,10 +64,14 @@ std::map<st_id, Stock::FFigures> Stock::FiguresOf(const FRecordset& Products)
 		One.OnHand = Row.at(1).AsFloat();
 		One.Reserved = Row.at(2).AsFloat();
 	}
+	for (const std::vector<FValue>& Row : Env["stock.quant"].ReadGroup(Mine && From && FDomain{{.Field = "location_id.chain_only", .OperatorCode = ST_EQ, .Value = true}}, {"product_id"}, {"quantity:sum", "reserved_quantity:sum"}))
+	{
+		Figures[Row.at(0).AsInt()].Kept = Row.at(1).AsFloat() - Row.at(2).AsFloat();
+	}
 	for (const bool bIn : {true, false}) // a move that starts and ends in the places counted brings and takes nothing
 	{
 		const FDomain Crossing = bIn ? To && FDomain::Not(From) : From && FDomain::Not(To);
-		for (const std::vector<FValue>& Row : Env["stock.move"].ReadGroup(Mine && OpenMoves() && Crossing, {"product_id"}, {"product_qty:sum"}))
+		for (const std::vector<FValue>& Row : Env["stock.move"].ReadGroup(Mine && InTime && Crossing, {"product_id"}, {"product_qty:sum"}))
 		{
 			FFigures& One = Figures[Row.at(0).AsInt()];
 			(bIn ? One.Incoming : One.Outgoing) = Row.at(1).AsFloat();
@@ -82,7 +88,7 @@ void FStockProductFigures::ComputeQuantities_Implementation()
 	{
 		const Stock::FFigures One = Figures[Product.Id()]; // nothing for a product never moved
 		Product.QtyAvailable = One.OnHand;
-		Product.FreeQty = RoundTo(One.OnHand - One.Reserved, QuantityStep);
+		Product.FreeQty = RoundTo(One.OnHand - One.Reserved - One.Kept, QuantityStep);
 		Product.IncomingQty = One.Incoming;
 		Product.OutgoingQty = One.Outgoing;
 		Product.VirtualAvailable = RoundTo(One.OnHand + One.Incoming - One.Outgoing, QuantityStep);

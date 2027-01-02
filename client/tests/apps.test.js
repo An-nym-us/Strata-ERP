@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-const { broughtAlong, inUse, namesApp, titleOf } = await import('../src/settings/apps.js')
+const { broughtAlong, inUse, leftName, namesApp, titleOf } = await import('../src/settings/apps.js')
 
 test('installing an app brings what it needs and is not there yet, followed through', () => {
   const apps = [
@@ -22,4 +22,9 @@ test('installing an app brings what it needs and is not there yet, followed thro
 test('apps: an app is uninstalled only when its own name was typed', () => {
   assert.ok(namesApp('equipment', 'equipment') && namesApp(' Equipment ', 'equipment'))
   assert.ok(!namesApp('', 'equipment') && !namesApp('equip', 'equipment') && !namesApp('sale', 'equipment'))
+})
+
+test('apps: what is left of a field is deleted by the name of the field, of a model by the name of the model', () => {
+  assert.equal(leftName({ model: 'sale.order', field: 'colour' }), 'colour')
+  assert.equal(leftName({ model: 'sale.order', field: '' }), 'sale.order')
 })

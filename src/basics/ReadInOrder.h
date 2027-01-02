@@ -53,6 +53,7 @@ namespace Strata::Core
 	template <typename TSorted, typename TOrdered>
 	TOrdered ReadInOrder(std::string_view Text, bool bThrow)
 	{
+		// fuzzed: Request, by way of ReadOutsideJson
 		TSorted Read = TSorted::parse(Text, nullptr, bThrow);
 		return Read.is_discarded() ? TOrdered(TOrdered::value_t::discarded) : InOrder<TSorted, TOrdered>(Read);
 	}

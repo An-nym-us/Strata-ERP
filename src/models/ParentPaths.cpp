@@ -46,7 +46,8 @@ namespace Strata::Core
 			Among.Ids = Ids;
 			std::vector<st_id> Found;
 			std::vector<std::vector<FVal>> Rows;
-			// access: the callers ask: a move only after the parent may be written, a search only where the user may read every record
+			// access: the callers ask: a move only after the parent may be written, a search only where the user may read every
+			// record or the conditions are an app's own, which answers for them (FindInTree)
 			Store.SearchRead(Model.Table, {Among}, Page, {PathColumn(Model)}, Found, Rows);
 			std::unordered_map<st_id, std::string> Paths;
 			for (size_t Index = 0; Index < Found.size(); ++Index)
@@ -420,7 +421,7 @@ namespace Strata::Core
 				}
 			}
 			// speed: one condition a record asked about that stands below no other of them
-			// access: TreeIds uses this only where the user may read every record of the model (no record rules)
+			// access: as PathsOf: a search uses this where the model has no record rules, or for an app's own conditions
 			Out = Store.Search(Model.Table, {AnyOf}, Page);
 			return Out;
 		}

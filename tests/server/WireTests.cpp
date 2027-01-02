@@ -323,9 +323,9 @@ namespace
 				return std::set<std::string>{"(no such menu)"};
 			};
 			CHECK(Names(MenusOf(Sal)) == (std::set<std::string>{"Contacts", "Sales"}));
-			CHECK(Under(MenusOf(Sal), "Contacts") == (std::set<std::string>{"Contacts"})); // Configuration is the administrators'
-			CHECK(Under(MenusOf(Sal), "Sales") == (std::set<std::string>{"Orders", "Customers"}));
-			CHECK(Names(MenusOf(Eva)) == (std::set<std::string>{"Contacts", "Settings"})); // reads contacts, manages users, sells nothing
+			CHECK(Under(MenusOf(Sal), "Contacts") == (std::set<std::string>{"Contacts"}));        // Configuration is the administrators'
+			CHECK(Under(MenusOf(Sal), "Sales") == (std::set<std::string>{"Orders", "Products"})); // Reporting is the sales administrators'
+			CHECK(Names(MenusOf(Eva)) == (std::set<std::string>{"Contacts", "Settings"}));        // reads contacts, manages users, sells nothing
 			CHECK(Under(MenusOf(Eva), "Settings") == (std::set<std::string>{"Users", "Roles", "Companies"}));
 			CHECK(MenusOf(Nia).is_array() && MenusOf(Nia).empty());
 			CHECK(Under(MenusOf(Admin), "Contacts") == (std::set<std::string>{"Contacts", "Configuration"}));
@@ -456,6 +456,24 @@ namespace
 				CHECK(Has(Hers3, "filter_domain=\"[('name', '=', None)]\""));    // without quotes it is a word, and no more told than in any condition
 				CHECK(Has(Hers3, "name=\"j\"") && Has(Hers3, "'revenue', 'x'")); // a value searched for that is a hidden field's name is only a value (F48)
 				CHECK(Has(Hers3, "name=\"d\"") && Has(Hers3, "name=\"e\"") && Has(Hers3, "name=\"f\"") && Has(Hers3, "name=\"i\""));
+			}
+			{ // A quote with a backslash before it does not end a text, as the browser reads it: names behind such a text go too (1067).
+				st_id Form = 0;
+				AsSystem([&](FEnv& Env)
+				{
+					Form = Base::Create(Env["ir.ui.view"], Env.Vals({{"name", "quotes"}, {"model", "res.partner"}, {"type", "form"}, {"priority", 99}, {"arch_db", R"x(<form readonly="'It\'s' == name and revenue" invisible="name == 'a\\' or revenue"><field name="name" domain='[("name", "=", "5\""), ("revenue", "=", 5)]' required="name != 'It\'s revenue'"/><field name="phone" context="{'default_name': 'It\'s', 'group_by': 'r\evenue'}"/><field name="email" context="{'revenue" readonly="name == ' or revenue\"/></form>)x"}})).Id();
+					Env.Commit();
+				});
+				const auto Arch = [&](const Server::FHeaders& Who)
+				{ return On(Who, "res.partner", "get_views", ParseJsonWithIds(R"({"views": [[#, "form"]]})", {Form})).Body.at("views").at("form").at("arch").get<std::string>(); };
+				const std::string HersQuoted = Arch(Eva);
+				CHECK(Has(HersQuoted, R"(readonly="'It\'s' == name and None")") && Has(HersQuoted, R"(invisible="name == 'a\\' or None")"));
+				CHECK(Has(HersQuoted, R"((&quot;name&quot;, &quot;=&quot;, &quot;5\&quot;&quot;), (&quot;&quot;, &quot;=&quot;, 5)])") || Has(HersQuoted, R"x([("name", "=", "5\""), ("", "=", 5)])x"));
+				CHECK(Has(HersQuoted, R"(required="name != 'It\'s revenue'")"));                           // inside the text it is a value
+				CHECK(Has(HersQuoted, R"(context="{'default_name': 'It\'s', 'group_by': ''}")"));          // nor does it help to write it in another way
+				CHECK(Has(HersQuoted, R"(context="{''")") && Has(HersQuoted, R"(readonly="name == ''")")); // or not to close it
+				const std::string HisQuoted = Arch(Sal);
+				CHECK(Has(HisQuoted, R"(== name and revenue")") && Has(HisQuoted, R"('group_by': 'r\evenue'}")"));
 			}
 			{ // Inside a button too, where a form shows how many there are (649).
 				st_id Smart = 0;
@@ -777,6 +795,28 @@ namespace
 			// Not to somebody of another company, nor to a company that is not one's own.
 			CHECK(Share(Sal, Plain, {{"user_ids", {World.Eva, Oto}}}).Status >= 400);
 			CHECK(Share(Sal, Plain, {{"company_id", Elsewhere}}).Status >= 400);
+			// Sal, who manages nobody, is not told who may not use it, nor the name of somebody they may not see (488).
+			const FRemote NotOto = Share(Sal, Plain, {{"user_ids", {Oto}}});
+			CHECK(NotOto.Status >= 400 && !Has(NotOto.Body.dump(), "Oto"));
+			const st_id Orders = On(Sal, "ir.filters", "create", {{"values", {{"name", "Orders"}, {"model_id", "sale.order"}, {"user_ids", {World.Nia, World.Sam}}}}}).Body.value("id", st_id{0});
+			CHECK(Orders != 0 && ReceivedFilterNames(LogIn("nia", NiaPw), false).empty()); // nia sells nothing: it is not received, and not said
+			CHECK_EQ(On(Sal, "ir.filters", "unlink", FJsonDoc{{"ids", {Orders}}}).Status, 200);
+			// Nor whether a model or a field is there that they may not use, or who may.
+			std::set<std::string> Answers;
+			for (const char* Hidden : {"ir.config_parameter", "res.users.session", "no.such.model"})
+			{
+				for (const st_id Whom : {World.Eva, World.Sam})
+				{
+					const FRemote Told = On(Sal, "ir.filters", "create", {{"values", {{"name", "Ask"}, {"model_id", Hidden}, {"user_ids", {Whom}}}}});
+					Answers.insert(std::to_string(Told.Status) + " " + Told.Error());
+				}
+			}
+			for (const char* Conditions : {R"([["t_house", "=", "x"]])", R"([["t_nothing", "=", "x"]])"})
+			{
+				const FRemote Told = On(Sal, "ir.filters", "create", {{"values", {{"name", "Ask"}, {"model_id", "res.partner"}, {"domain", Conditions}, {"user_ids", {World.Eva}}}}});
+				Answers.insert(std::to_string(Told.Status) + " " + Told.Error());
+			}
+			CHECK(Answers.size() == 1 && Answers.begin()->starts_with("422 "));
 			// A company: everyone in it who may use it receives it, at the time they ask.
 			CHECK_EQ(Share(Eva, House, {{"company_id", World.Company}}).Status, 200);
 			CHECK_EQ(Share(Sal, Plain, {{"user_ids", FJsonDoc::array()}, {"company_id", World.Company}}).Status, 200);
@@ -847,7 +887,9 @@ namespace
 			for (const auto& [Context, Sort] : LookAtHidden)
 			{
 				const FRemote Refused = Share(Make(std::string(Context) + Sort, Context, Sort));
-				CHECK(Refused.Status >= 400 && Has(Refused.Error(), "sal"));
+				// What nobody knows, or what is no order at all, is not Eva's either: who else may not use it is then not said (488).
+				const bool bNobodys = Has(Sort, "never_named") || Has(Sort, "desc, ");
+				CHECK_ERROR(bNobodys ? "a filter you may use yourself" : "sal", throw FError(std::to_string(Refused.Status) + Refused.Error()));
 			}
 			const st_id Fine = Make("Fine", R"({"group_by": ["create_date:week", "by_house", "field:country_id"], "default_t_house": "x"})", R"(["name desc", "id asc"])");
 			const st_id Odd = Make("Odd", "nonsense", R"({"t_house": 1})");
@@ -1085,11 +1127,33 @@ namespace
 			CHECK(Strata::HasPart(Make({{"name", "Mixed"}, {"model_id", Orders}, {"state", "multi"}, {"child_ids", {Note, OfPartners}}}).Error(), "all of its own model"));
 			// Eight actions under the first at the most.
 			st_id Chain = Note;
+			st_id Lowest = 0;
 			for (int Level = 1; Level <= 8; ++Level)
 			{
 				Chain = Id(Make({{"name", "Level"}, {"model_id", Orders}, {"state", "multi"}, {"child_ids", {Chain}}}));
 				CHECK(Chain != 0);
+				Lowest = Lowest == 0 ? Chain : Lowest;
 			}
+			CHECK_EQ(On(Sal, "sale.order", "run_action", {{"action", Chain}, {"ids", {World.Own}}}).Status, 200);
+			// One put in at the lower end is saved, as nothing deep is under it. The chain over it is too deep now and stops when
+			// it runs, before anything is changed (618).
+			const auto NoteOfOrder = [&World]
+			{
+				std::string Said;
+				AsSystem([&](FEnv& Env)
+				{ Said = Env["sale.order"].Browse({World.Own}).Get("note").AsStr(); });
+				return Said;
+			};
+			const st_id Between = Id(Make({{"name", "Between"}, {"model_id", Orders}, {"state", "multi"}, {"child_ids", {Note}}}));
+			CHECK_EQ(On(Admin, "ir.actions.server", "write", FJsonDoc{{"ids", {Lowest}}, {"values", {{"child_ids", {Between}}}}}).Status, 200);
+			CHECK_EQ(On(Sal, "sale.order", "write", {{"ids", {World.Own}}, {"values", {{"note", "before"}}}}).Status, 200);
+			const FRemote Deep = On(Sal, "sale.order", "run_action", {{"action", Chain}, {"ids", {World.Own}}});
+			CHECK_EQ(Deep.Status, 400);
+			CHECK(Strata::HasPart(Deep.Error(), "8 actions deep at the most"));
+			CHECK_EQ(NoteOfOrder(), "before");
+			CHECK_EQ(On(Sal, "sale.order", "run_action", {{"action", Lowest}, {"ids", {World.Own}}}).Status, 200);
+			CHECK_EQ(NoteOfOrder(), "seen");
+			CHECK_EQ(On(Admin, "ir.actions.server", "write", FJsonDoc{{"ids", {Lowest}}, {"values", {{"child_ids", {Note}}}}}).Status, 200);
 			CHECK(Strata::HasPart(Make({{"name", "Too deep"}, {"model_id", Orders}, {"state", "multi"}, {"child_ids", {Chain}}}).Error(), "eight actions deep"));
 			// A model that is no longer there, as an app taken away leaves it, is refused at the next change.
 			const st_id Lone = Id(Make({{"name", "Lone"}, {"model_id", Orders}, {"update_path", "note"}, {"value", "\"x\""}}));

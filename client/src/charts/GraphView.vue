@@ -60,7 +60,7 @@ export default {
     }
     const measured = computed(() => [chart.value.measure.name])
     const change = (part) => keep(chartText({ ...chart.value, ...part }))
-    const measureBy = (name) => change({ measure: measures.value.find((one) => one.name === name) })
+    const measureBy = (name) => change({ measure: measures.find((one) => one.name === name) })
     const groupedBy = (text, which) => {
       const said = chartText(chart.value).split(',')
       said[which] = text
@@ -98,7 +98,7 @@ export default {
 
     const picture = drawing(linked && openPart)
     watch(
-      () => [data.read, look.table, look.off, session.theme, device.phone],
+      () => [data.read, look.table, look.off, session.theme, device.phone, chart.value.measure.currency],
       async ([read], [before] = []) => {
         if (read !== before && look.off.length) {
           look.off = []

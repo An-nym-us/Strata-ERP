@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { isWatched, linuxLines, testsAt } from '../breaks.mjs'
+import { isWatched, linuxLines, marksTooWide, testsAt, withoutBreak } from '../breaks.mjs'
 import { powerShellLiteral } from '../lib.mjs'
-import { asksAgain, ceilingForBreak, ceilingOf, keptOut, limit, outcomeOf, retryLimit, retryTimeouts, stopOf, stopWhy, testFailed } from '../tests.mjs'
+import { asksAgain, ceilingForBreak, ceilingOf, failsWithBreak, keptOut, limit, outcomeOf, retryLimit, retryTimeouts, stopOf, stopWhy, testFailed } from '../tests.mjs'
 
 test('a path without an apostrophe, or with backslashes and spaces, is left as it is', () => {
   assert.equal(powerShellLiteral(''), '')
@@ -21,6 +21,15 @@ test('every apostrophe is doubled, so a path cannot end the PowerShell string', 
   assert.equal(powerShellLiteral("a'b'c"), "a''b''c")
 })
 
+test('a reason that names no break is refused where the line can be broken in several ways (542)', () => {
+  const linesOf = (...lines) => marksTooWide(['void Look()', '{', ...lines, '\t{', '\t\tRefuse();', '\t}', '}'].join('\n')).map(({ line }) => line)
+  assert.deepEqual(linesOf('\tif (A > B && C) // untested: why'), [3])
+  assert.deepEqual(linesOf('\t// untested: why', '\tif (A > B && C)'), [4])
+  assert.deepEqual(linesOf('\t// untested: why', '\tif (A > B && C) // untested (> as >=): why'), [4])
+  assert.deepEqual(linesOf('\tif (A > B && C) // untested (> as >=): why'), [])
+  assert.deepEqual(linesOf('\tKeep(A); // untested: why', '\tif (A > B && C)'), []) // the comment is about the line it stands on
+})
+
 test('the lines only Linux builds are those under the other half of a question for Windows, whichever way it is asked', () => {
   const linesOf = (...lines) => [...linuxLines(lines.join('\n'))]
   assert.deepEqual(linesOf('#ifdef _WIN32', 'windows', '#else', 'linux', '#endif', 'both'), [4])
@@ -28,6 +37,12 @@ test('the lines only Linux builds are those under the other half of a question f
   assert.deepEqual(linesOf('#if !defined(_WIN32)', 'linux', '#endif', '#if defined(_WIN32)', 'windows', '#endif'), [2])
   assert.deepEqual(linesOf('#ifndef NDEBUG', 'both', '#else', 'both', '#endif'), [])
   assert.deepEqual(linesOf('#ifndef _WIN32', '#  ifdef NDEBUG', 'linux', '#  else', 'linux', '#  endif', '#endif'), [3, 5])
+})
+
+test('the changed lines of code that hold nothing to break are counted, comments and braces are not (576)', () => {
+  const text = '// a comment\n#include <map>\nvoid F(int Given)\n{\n\tif (Given > 1)\n\t{\n\t\tSay("more");\n\t}\n}'
+  assert.deepEqual(withoutBreak(text, [{ line: 5 }], null), [3, 7])
+  assert.deepEqual(withoutBreak(text, [{ line: 5 }], new Set([1, 4, 5, 7])), [7])
 })
 
 test('the tests a change touched are found however deep they stand in their file', () => {
@@ -104,6 +119,16 @@ test('under noticed.mjs a break that only waits is stopped by a clock from the r
     assert.equal(asksAgain({ crashed: true, stopped }), false)
   }
   assert.equal(asksAgain({ crashed: false, stopped: '' }), false)
+})
+
+test('a test notices a break when it fails with it each time, and one that was stopped is not asked twice (578)', async () => {
+  const failed = { checks: 5, failed: 1, out: '' }
+  const well = { checks: 5, failed: 0, out: '' }
+  const never = () => assert.fail('asked again')
+  assert.equal(await failsWithBreak(failed, () => failed), true)
+  assert.equal(await failsWithBreak(failed, () => well), false)
+  assert.equal(await failsWithBreak(well, never), false)
+  assert.equal(await failsWithBreak({ ...failed, stopped: 'work' }, never), true)
 })
 
 test('what a test prints is kept up to 16 MB, its beginning and its end with the summary', () => {

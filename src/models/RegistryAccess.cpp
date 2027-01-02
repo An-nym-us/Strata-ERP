@@ -21,10 +21,10 @@ namespace Strata::Core
 
 	void SetupWatchedSlots(const FRegistry& Registry)
 	{
-		// The tables a user's access is worked out from; and ir.deletion, which says of which models records are on their way out
-		// and is kept in memory the same way (src/access/RecordsOnTheirWayOut.cpp). Of a user only these fields count, so that
+		// The tables a user's access is worked out from; ir.deletion, which says of which models records are on their way out (src/access/RecordsOnTheirWayOut.cpp),
+		// and ir.follow, of which models apps are told (src/access/FollowedNames.cpp), are kept in memory the same way. Of a user only these fields count, so that
 		// a login or a changed name does not make everyone's access be worked out again.
-		static constexpr auto AccessTables = FixedSet<std::string_view>({"res.users", "res.company", "res.groups", "res.groups.limit", "ir.model.access", "ir.rule", "ir.model", "ir.model.data", "ir.deletion"});
+		static constexpr auto AccessTables = FixedSet<std::string_view>({"res.users", "res.company", "res.groups", "res.groups.limit", "ir.model.access", "ir.rule", "ir.model", "ir.model.data", "ir.deletion", "ir.follow"});
 		static constexpr auto OfUsers = std::to_array<std::string_view>({"active", "partner_id", "company_id", "company_ids", "group_ids"});
 		static constexpr auto OfCompanies = std::to_array<std::string_view>({"user_ids", "parent_id", "active"}); // who works in it (the same links as a user's company_ids); whose settings a branch uses
 		for (const auto& Model : Registry.AllModels())

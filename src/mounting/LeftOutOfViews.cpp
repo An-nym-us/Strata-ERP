@@ -3,7 +3,9 @@
 #include "Strata/Base.h"
 #include "basics/Text.h"
 #include "records/Environment.h"
+#include "views/ElementSearch.h"
 #include "views/InheritedViews.h"
+#include "views/WholeXml.h"
 
 #include <Strata/BaseModels.h>
 #include <base/models/ir_notice.h>
@@ -36,16 +38,26 @@ namespace Strata::Core
 			}
 		}
 
+		// Whether a view holds a change that may be left out, however its optional = '1' is written.
+		bool HoldsOptional(const FRecordset& View)
+		{
+			pugi::xml_document Document;
+			// fuzzed: ViewInherit
+			const bool bRead = static_cast<bool>(ReadXml(Document, View.Get("arch_db").AsStr())); // what is no XML was refused when it was saved
+			return bRead && Document.find_node([](const pugi::xml_node& Change)
+			{ return IsOptional(Change); });
+		}
+
 		// The views that stand on their own and are changed by something that may be left out.
 		std::set<st_id> ViewsToTry(const Strata::FEnv& Env)
 		{
 			// access: none, as the system, for the operator
-			// One written with spaces around its = is not found here: it is left out all the same, and nobody is told.
-			const FRecordset Changing = Base::Search(Env["ir.ui.view"], FDomain{{.Field = "active", .OperatorCode = ST_EQ, .Value = true}} && (FDomain{{.Field = "layer", .OperatorCode = ST_EQ, .Value = true}} || FDomain{{.Field = "arch_db", .OperatorCode = ST_LIKE, .Value = "optional=\"1\""}} || FDomain{{.Field = "arch_db", .OperatorCode = ST_LIKE, .Value = "optional='1'"}}));
+			const FRecordset Changing = Base::Search(Env["ir.ui.view"], FDomain{{.Field = "active", .OperatorCode = ST_EQ, .Value = true}} && (FDomain{{.Field = "layer", .OperatorCode = ST_EQ, .Value = true}} || FDomain{{.Field = "arch_db", .OperatorCode = ST_LIKE, .Value = "optional"}}));
 			std::set<st_id> Found;
 			for (uint32_t Index = 0; Index < Changing.Num(); ++Index)
 			{
-				if (const std::optional<st_id> Changed = ViewChangedBy(Changing[Index]))
+				const FRecordset View = Changing[Index];
+				if (const std::optional<st_id> Changed = View.Get("layer").AsBool() || HoldsOptional(View) ? ViewChangedBy(View) : std::nullopt)
 				{
 					Found.insert(*Changed);
 				}
@@ -86,8 +98,12 @@ namespace Strata::Core
 	void NoteLeftOutOfViews(FEnv& Env)
 	{
 		const Strata::FEnv AppEnv(&Env.Abi);
-		std::map<std::string, std::string> Words = LeftOutByView(AppEnv);
-		const FRecordset Notices = Base::Search(AppEnv["ir.notice"], FDomain{{.Field = "kind", .OperatorCode = ST_EQ, .Value = NoticeKind}});
+		SettleNotices(AppEnv, NoticeKind, LeftOutByView(AppEnv));
+	}
+
+	void SettleNotices(const Strata::FEnv& Env, const std::string& Kind, std::map<std::string, std::string> Words)
+	{
+		const FRecordset Notices = Base::Search(Env["ir.notice"], FDomain{{.Field = "kind", .OperatorCode = ST_EQ, .Value = Kind}});
 		for (uint32_t Index = 0; Index < Notices.Num(); ++Index)
 		{
 			const FRecordset Notice = Notices[Index];
@@ -101,10 +117,10 @@ namespace Strata::Core
 				Words.erase(Found); // said already, whether or not somebody has seen to it
 			}
 		}
-		for (const auto& [View, Text] : Words)
+		for (const auto& [Key, Text] : Words)
 		{
 			std::cerr << "strata: " << Text << "\n";
-			Base::NoteForOperator(AppEnv, NoticeKind, View, Text);
+			Base::NoteForOperator(Env, Kind, Key, Text);
 		}
 	}
 

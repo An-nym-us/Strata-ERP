@@ -49,24 +49,22 @@ void FPackingTransfer::ComputeShowsPacking_Implementation()
 void FPackingTransfer::ComputePacking_Implementation()
 {
 	const bool bPackages = UsesPackages(Env());
-	std::map<st_id, std::vector<st_id>> All;
+	std::map<st_id, std::vector<st_id>> Others;
 	std::map<st_id, std::vector<st_id>> Left;
 	std::map<st_id, int64_t> Packed;
 	for (const FRecordset&& Line : WithGoods(LinesShown(Env(), FValue::Ids(*this))))
 	{
 		const st_id Transfer = IdIn(Line, "picking_id");
 		const bool bUnpacked = IsUnpacked(Line, bPackages);
-		All[Transfer].push_back(Line.Id());
 		Packed[Transfer] += bUnpacked ? 0 : 1;
-		if (bUnpacked && !IsFinished(Line))
-		{
-			Left[Transfer].push_back(Line.Id());
-		}
+		(bUnpacked && !IsFinished(Line) ? Left : Others)[Transfer].push_back(Line.Id());
 	}
 	for (const FPackingTransfer& Transfer : *this)
 	{
-		const auto Items = NumberAs<int64_t>(All[Transfer.Id()].size());
-		Transfer.Set("packing_line_ids", FValue::Ids(All[Transfer.Id()]));
+		std::vector<st_id> All = Left[Transfer.Id()]; // what is still to be packed stands on top
+		All.insert(All.end(), Others[Transfer.Id()].begin(), Others[Transfer.Id()].end());
+		const auto Items = NumberAs<int64_t>(All.size());
+		Transfer.Set("packing_line_ids", FValue::Ids(All));
 		Transfer.Set("left_to_pack_ids", FValue::Ids(Left[Transfer.Id()]));
 		Transfer.PackingSummary = Items == 0 ? std::string() : FLocText::Format(LOCTEXT("ItemsPacked", "{0} of {1} items packed"), std::to_string(Packed[Transfer.Id()]), std::to_string(Items));
 	}

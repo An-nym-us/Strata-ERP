@@ -7,12 +7,15 @@
 #include "models/Registry.h"
 #include "records/AfterCommit.h"
 #include "records/Cache.h"
+#include "records/ContextSwitch.h"
 #include "records/ContextValues.h"
 #include "records/FilledFields.h"
 #include "records/FollowedChanges.h"
 #include "records/GivenValues.h"
+#include "records/InputsRead.h"
 #include "records/KeptOut.h"
 #include "records/KnownAccess.h"
+#include "records/NamedChanges.h"
 #include "records/MadeTogether.h"
 #include "records/OutdatedValues.h"
 #include "records/RouteCall.h"
@@ -75,6 +78,22 @@ namespace Strata::Core
 		st_id View;
 		std::string From;
 	};
+	// The id for the next record made of a model, handed out before it (Server::DoNewId). All of a save is one transaction, so
+	// whoever finds a record with this id knows that the whole save was kept.
+	struct FSaveId
+	{
+		const FModelClass* Model = nullptr;
+		st_id Id = 0;
+		std::optional<uint32_t> UsedAfter{}; // the savepoint set last when a record got it; none: it is free
+	};
+	// The records a request is asked on, with the version of each that whoever asks had read (RowStampColumn).
+	struct FAskedOn
+	{
+		const FModelClass* Model = nullptr;
+		std::vector<st_id> Ids{};
+		std::vector<int64_t> Stamps{};
+		bool bSettles = false; // a save of nothing, which asks that an earlier try of it is done no more
+	};
 	struct FEnv
 	{
 		st_env Abi{}; // must stay first
@@ -86,9 +105,10 @@ namespace Strata::Core
 		bool bAsSystem = true; // checks are skipped for the call being answered: set by Enter, else bSystem
 		// The work of the job that removes records on their way out: it alone still finds them (src/access/RecordsOnTheirWayOut.cpp).
 		bool bRemovesInSteps = false;
-		bool bTriedMarks = false; // whether UnlinkTried came to marking them
-		bool bDraft = false;      // a form is being filled in: required fields may be empty, checking methods and the tables' rules wait
-		bool bOnlyLooks = false;  // an open screen asks again by itself (ServerLive.cpp): nothing is done that would last once this is taken back
+		bool bTriedMarks = false;   // whether UnlinkTried came to marking them
+		bool bDraft = false;        // a form is being filled in: required fields may be empty, checking methods and the tables' rules wait
+		bool bOnlyLooks = false;    // an open screen asks again by itself (ServerLive.cpp): nothing is done that would last once this is taken back
+		bool bSavesNothing = false; // it only says something out of the database (an app what it declares): it may not commit
 		FKnownAccess Access{};
 		// The records made by the batch create that is under way, whose create rules are checked once at its end; null: none is.
 		FMadeTogether* CreatedInBatch = nullptr;
@@ -100,6 +120,12 @@ namespace Strata::Core
 			st_id Id = 0;
 			bool bBefore = false;
 		} SearchStart{};
+		FSaveId SaveId{}; // of the record a request makes
+		// Each of these gets a new stamp with the first commit that keeps a change, whatever else the work wrote: asked again with
+		// the old one, the same request is out of date.
+		std::vector<FAskedOn> AskedOn{};
+		bool bSavedAsWhole = false; // no app may save half of it
+		bool bHasKept = false;      // a commit kept a change: the work cannot be done again from its start
 		// Set while apps are set up: a view that does not fit is noted here and asked about again once every app has loaded
 		// its files, as what it changes, or what changes it, may be of the version before until then.
 		std::vector<FUnfitView>* UnfitViews = nullptr;
@@ -118,9 +144,11 @@ namespace Strata::Core
 		// Null: the framework's own work, or an app's under sudo.
 		const FAskedToDelete* AskedToDelete = nullptr;
 		FTransaction Transaction; // of its own, or lent by another environment
+		FInputsRead InputsRead{}; // what stored values were worked out from in this transaction (EnvInputs.cpp)
 		FAfterCommit AfterCommit{};
 		FContextValues Context{};
-		st_id DefaultCompany = 0; // the first company there is, once looked up
+		FContextSwitches ContextSwitches{}; // one for each frame of the context
+		st_id DefaultCompany = 0;           // the first company there is, once looked up
 		// The job that goes on with the first unlink here of too many records to delete in one go (BaseUnlink); 0: there was
 		// none. The first, as an app's own unlink may delete something else once the records it was asked for are gone.
 		st_id DeletionJob = 0;
@@ -143,6 +171,7 @@ namespace Strata::Core
 		FGivenValues Given{};
 		FCarriedValue* Carried = nullptr; // the innermost one
 		FFollowedChanges Changes{};
+		FNamedChanges Named{}; // what apps that follow models by name are told of at the commit
 		// What the form's onchange methods warned, for the server to take after the onchange method key has
 		// answered: the key's signature (FVals(FVals, std::string_view)) is what apps build against and cannot
 		// carry it. FormChanged clears it as it starts and sets it only when the whole answer succeeded, so a
@@ -202,6 +231,11 @@ namespace Strata::Core
 		{
 			return Changed;
 		}
+		// Counts what another environment changed in this one's transaction.
+		void CountChangesOf(const FEnv& Borrower) noexcept
+		{
+			Changed += Borrower.Changed;
+		}
 		// Screens hear of these records once the change is committed; not of what a form being filled in does.
 		void NoteTouched(const FModelClass* Model, TListView<const st_id> Ids)
 		{
@@ -209,17 +243,25 @@ namespace Strata::Core
 			{
 				AfterCommit.NoteTouched(Model, Ids);
 			}
+			if (CreatedInBatch != nullptr)
+			{
+				CreatedInBatch->ForgetAllowed(Model);
+			}
 		}
 		void Commit();
 		void Rollback();
+		// After either, in the middle of the work: keeps the records of AskedOn to the transaction that begins. Changed meanwhile: a clash.
+		void KeepAskedOn();
 		uint32_t Savepoint();
 		// Ends the step that began at the savepoint. Kept, what still waits from it is sent, worked out and told of first, and
 		// if any of that is refused the step is taken back and the refusal thrown; not kept, everything since is taken back.
-		void SavepointEnd(uint32_t Savepoint, bool bKeep);
+		// `bGoesOn`: whoever set it goes on by themselves when it is taken back, also after a clash in it, as an app's step does.
+		void SavepointEnd(uint32_t Savepoint, bool bKeep, bool bGoesOn = false);
 		// Takes everything back since the savepoint after something went wrong. When that goes wrong too the transaction itself
 		// is lost: the log says so, and the caller learns the first reason.
 		void SavepointGiveUp(uint32_t Savepoint) noexcept;
-		void Forget();              // drops every cached value, so the next read asks storage again
+		// Drops every cached value, so the next read asks storage again. `ReadBefore`: as in FCache::ForgetValues.
+		void Forget(uint32_t ReadBefore = 0);
 		void ForgetWork() noexcept; // what waits to be worked out, stored or told of came from changes that were taken back
 		FCache* Cache(FModelClass* ModelClass)
 		{
@@ -244,13 +286,19 @@ namespace Strata::Core
 
 	private:
 		// Everything since the savepoint with this number and name is undone, in the database and in what is held of it.
-		void TakeBackTo(uint32_t Savepoint, const std::string& Name);
+		void TakeBackTo(uint32_t Savepoint, const std::string& Name, bool bGoesOn);
+		void EndStep(bool bKeep);
 		// Refuses to end the work while CreateMany makes its records.
 		void RequireNotMakingTogether() const;
+		void KeepForGood();
 
 		uint64_t Changed = 0;
-		FMemoryShare Share{};  // what it holds of the memory all have together, as it was last asked for
-		bool bClashed = false; // a clash was met: it stays when the app clears the error or meets another
+		uint64_t ChangedBefore = 0; // as the last transaction ended, kept or taken back
+		FMemoryShare Share{};       // what it holds of the memory all have together, as it was last asked for
+		bool bClashed = false;      // a clash was met: it stays when the app clears the error or meets another
+		// Something read here was found to be out of date, when the savepoint with this number was the last one set. Whoever
+		// caught that and went on worked from the old copy: only a step of theirs that is taken back ends it (TakeBackTo).
+		std::optional<uint32_t> StaleSince{};
 	};
 	// The host's environment behind an st_env, the plain one or its sudo twin. It is not an entry
 	// (see Enter): the sudo flag is not set by it. For the few places that only need the object.
@@ -368,7 +416,7 @@ namespace Strata::Core
 	void WorkAsUser(FEnv& Owner, st_id Uid, const std::function<void(FEnv&)>& Work);
 	// Runs `Work` with `Borrower` on `Owner`'s connection, inside its transaction: what both did is
 	// committed, or undone, as one. The two may see different classes (an app being removed: its
-	// own hook works with its models, what follows without them).
+	// own hook works with its models, what follows without them): then the owner only commits afterwards.
 	void WorkInTransactionOf(FEnv& Owner, FEnv& Borrower, const std::function<void()>& Work);
 	// The time zone of the work ("tz" in the context, as in Odoo), by its name: whose clock says what
 	// a day is. Empty: UTC. Throws for a name there is no time zone of.

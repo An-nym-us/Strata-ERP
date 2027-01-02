@@ -89,13 +89,10 @@ namespace Strata::Documents
 			{
 				while (!Text.empty() && !IsFull())
 				{
-					const size_t End = std::min(Text.find('\n'), Text.size());
-					std::string_view Paragraph = Text.substr(0, End);
-					Text.remove_prefix(std::min(End + 1, Text.size()));
-					if (Paragraph.ends_with('\r'))
-					{
-						Paragraph.remove_suffix(1);
-					}
+					const size_t End = std::min(Text.find_first_of("\r\n"), Text.size());
+					const std::string_view Paragraph = Text.substr(0, End);
+					Text.remove_prefix(End);
+					Text.remove_prefix(SizeOfLineEnd(Text));
 					AddParagraph(Paragraph);
 				}
 				return std::move(Out);
@@ -171,6 +168,11 @@ namespace Strata::Documents
 		};
 
 	} // namespace
+
+	size_t SizeOfLineEnd(std::string_view Text) noexcept
+	{
+		return Text.starts_with("\r\n") ? 2 : std::min<size_t>(Text.size(), 1);
+	}
 
 	IPaper::FBeginning IPaper::BeginningOf(std::string_view Text, const FTextStyle& Style, double Most)
 	{
@@ -356,7 +358,15 @@ namespace Strata::Documents
 		HPDF_Page_BeginText(Haru->Page);
 		HPDF_Page_SetFontAndSize(Haru->Page, Haru->Font(Style), FHaru::Real(Style.Size));
 		HPDF_Page_SetRGBFill(Haru->Page, Style.Color.Red, Style.Color.Green, Style.Color.Blue);
-		HPDF_Page_TextOut(Haru->Page, FHaru::Real(FromLeft), Haru->Up(FromTop), Ended.c_str());
+		if (Style.bItalic)
+		{ // there is no font of leaning letters: the upright ones are drawn leaning by 12 degrees
+			HPDF_Page_SetTextMatrix(Haru->Page, 1, 0, 0.21875F, 1, FHaru::Real(FromLeft), Haru->Up(FromTop));
+			HPDF_Page_ShowText(Haru->Page, Ended.c_str());
+		}
+		else
+		{
+			HPDF_Page_TextOut(Haru->Page, FHaru::Real(FromLeft), Haru->Up(FromTop), Ended.c_str());
+		}
 		HPDF_Page_EndText(Haru->Page);
 	}
 

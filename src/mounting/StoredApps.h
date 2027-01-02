@@ -1,6 +1,7 @@
 // What a database keeps about its apps, read and written straight in the store: it is asked before any class is built.
 #pragma once
 
+#include <cstdint>
 #include <map>
 #include <set>
 #include <string>
@@ -15,6 +16,7 @@ namespace Strata::Core
 		std::set<std::string> Installed{};             // switched-off apps included, and any whose own row says so (base among them)
 		std::map<std::string, std::string> Versions{}; // the version each app was last set up at (ir.module.module)
 		std::map<std::string, std::string> Choices{};  // the admin's choice per app: "off", or "run anyway: <what was accepted>"
+		int64_t ClassesNumber = 0;                     // which classes the database is worked with (IStore::ClassesNumber)
 		std::map<std::string, std::string> Builds{};   // the build each app was last set up with (AppBuilds.h), where one was noted
 
 		// The version the database has an installed app at; "" when it has none.

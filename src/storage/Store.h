@@ -3,14 +3,17 @@
 #pragma once
 
 #include "basics/Crypto.h"
+#include "basics/Text.h"
 #include "basics/Values.h"
 
 #include <Strata/sdk/SdkDates.h>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -38,6 +41,67 @@ namespace Strata::Core
 	{
 		std::string Table, From, To;
 		bool bOnlyOldLeft = false;
+		bool operator==(const FMovedColumn&) const = default;
+	};
+	// What sort of value a column holds, whatever the storage calls its type: columns of one sort hold the same values.
+	enum class EColumnSort : uint8_t
+	{
+		Flag,
+		Whole,
+		Decimal,
+		Text,
+		Day,
+		Moment,
+		Bytes,
+		Json,
+		Other // of a type Strata makes no column of: what it holds cannot be told
+	};
+	// The sort of column a field of this type (ST_F_...) has.
+	constexpr EColumnSort SortOfField(uint32_t Ftype) noexcept
+	{
+		switch (Ftype)
+		{
+			case ST_F_BOOL:
+				return EColumnSort::Flag;
+			case ST_F_INT:
+			case ST_F_MANY2ONE:
+				return EColumnSort::Whole;
+			case ST_F_FLOAT:
+			case ST_F_MONETARY:
+				return EColumnSort::Decimal;
+			case ST_F_DATE:
+				return EColumnSort::Day;
+			case ST_F_DATETIME:
+				return EColumnSort::Moment;
+			case ST_F_BINARY:
+				return EColumnSort::Bytes;
+			case ST_F_JSON:
+				return EColumnSort::Json;
+			default:
+				return EColumnSort::Text;
+		}
+	}
+	// A column that is to hold values of another sort (IStore::ChangeColumn), as a field of `Type` and `Digits` has them.
+	// `bEmptied`: what it holds is not carried over.
+	struct FColumnChange
+	{
+		std::string Table, Column;
+		uint32_t Type = 0;
+		int Digits = -1;
+		bool bEmptied = false;
+	};
+	// What is known of a place that keeps the values of a field: a column, or the table of the links of a list (`Column` is
+	// then ""). It outlives the field: `bGone` says that the version of the app that is set up has it no more.
+	struct FFieldNote
+	{
+		std::string Table, Column;
+		std::string App, Model, Field, Label;
+		std::string Kind, Detail; // the type the field had, and what narrows it (mounting/FieldNotes.h)
+		bool bGone = false;
+		// Of a field declared in records that is worked out and stored: what tells the rule its values were worked out by from
+		// another. "": nobody knows by which, or whether every record has its value.
+		std::string Rule{};
+		auto operator<=>(const FFieldNote&) const = default;
 	};
 	struct FStoreLink;
 	// One search condition: either a comparison on a column of the searched table
@@ -161,6 +225,24 @@ namespace Strata::Core
 		// while they come and before more is taken. What it throws ends the reading, and the transaction goes on.
 		std::function<void(size_t)> Held{};
 	};
+	// The one record a search only asks about, whether it is there; 0 when it asks for anything else.
+	inline st_id OnlyOneAsked(const std::vector<FStoreTerm>& Terms, const FStorePage& Page) noexcept
+	{
+		st_id One = 0;
+		for (const FStoreTerm& Term : Terms)
+		{
+			if (Term.Group == FStoreTerm::All && Term.Parts.empty())
+			{
+				continue; // always so
+			}
+			if (One != 0 || Term.Group != FStoreTerm::Leaf || Term.Link != nullptr || Term.Column != "id" || Term.OperatorCode != ST_IN || Term.Ids.size() != 1)
+			{
+				return 0;
+			}
+			One = Term.Ids.front();
+		}
+		return Page.From != 0 || Page.Offset != 0 || Page.bTakeFree ? 0 : One;
+	}
 	// What a line of values takes in memory.
 	inline size_t BytesOf(const std::vector<FVal>& Line) noexcept
 	{
@@ -205,6 +287,7 @@ namespace Strata::Core
 		std::vector<FStoreTerm> Among = {};
 		bool bEmptyIsValue = false; // two rows both without a value in one of `Columns` count as alike there
 		bool bIndexOnly = false;
+		std::vector<std::string> Falling{}; // those of `Columns` an index keeps from the highest down, as "priority desc" sorts them
 	};
 	using FRow = std::vector<std::pair<std::string, FVal>>;
 	// The column every table has without being given it, read like any other: a number that is another one after each change
@@ -214,7 +297,7 @@ namespace Strata::Core
 	// one that no value could cause, which is a fault of the program.
 	constexpr std::string_view RefusalWords(std::string_view SqlState) noexcept
 	{
-		constexpr std::array<std::pair<std::string_view, std::string_view>, 11> Kinds = {{
+		constexpr std::array<std::pair<std::string_view, std::string_view>, 12> Kinds = {{
 			{"23505", "That value is taken: it may be used only once"},
 			{"23503", "This points to a record that is not there, or a record still points to it"},
 			{"23502", "A value that is needed was left empty"},
@@ -223,6 +306,7 @@ namespace Strata::Core
 			{"40001", "Somebody else changed the same records at the same time: try again"},
 			{"40P01", "Somebody else changed the same records at the same time: try again"},
 			{"57014", "This took too long and was stopped"},
+			{"53200", "The database has no room for so much work at once: try again later, or with fewer records at a time"},
 			{"54", "A value is too large to be kept: make it shorter"},
 			{"55P03", "Somebody else is working on the same records: try again when they are done"},
 			{"22", "A value is not of the right kind, or is too large"},
@@ -238,15 +322,58 @@ namespace Strata::Core
 		return Words == RefusalWords("40001");
 	}
 	// Whether these are the words of a refusal that another try may not meet: somebody else was at the same records, or
-	// it took too long.
+	// it took too long, or the work of all together had no room.
 	constexpr bool MayPassNextTime(std::string_view Words) noexcept
 	{
-		return IsClash(Words) || Words == RefusalWords("55P03") || Words == RefusalWords("57014");
+		return IsClash(Words) || Words == RefusalWords("55P03") || Words == RefusalWords("57014") || Words == RefusalWords("53200");
 	}
 	// The name of the link from a column to the table it points at, as PostgreSQL keeps it (63 bytes at the most).
 	inline std::string ReferenceName(const std::string& Table, const std::string& Column)
 	{
 		return Crypto::NameForDatabase(Table + "_" + Column + "_fkey"); // two long ones stay two: cut short, they were one
+	}
+	// A number with a fraction, as a value.
+	inline FVal OfFraction(double Number) noexcept
+	{
+		FVal Out;
+		Out.Type = ST_FLOAT;
+		Out.FloatValue = Number;
+		return Out;
+	}
+	// What wrong passwords are counted under (IStore::CountWrongPasswords), and how they are worked off. Moments are seconds.
+	struct FWrongKey
+	{
+		std::string Key{};                                // a SHA-256: it does not say whose login or address it is
+		double At = 0;                                    // the moment one of them counts from, or is asked about
+		double PerSecond = 0;                             // as many are worked off in a second
+		double Most = std::numeric_limits<double>::max(); // and no more are remembered
+	};
+	// The wrong passwords kept under a key: how many there were at the moment of the last one; the attempts under way there, at all
+	// servers, each by the moment it may start; and that moment of the last attempt there was, whatever became of it.
+	struct FWrongKept
+	{
+		double Wrong = 0, At = 0;
+		std::vector<double> UnderWay{};
+		double Starts = 0;
+	};
+	// The moments a store keeps as a text, with a comma between them.
+	inline std::vector<double> MomentsIn(std::string_view Text)
+	{
+		std::vector<double> Out;
+		for (const std::string& One : Split(Text, ','))
+		{
+			Out.push_back(DecimalNumber(One));
+		}
+		return Out;
+	}
+	// Wrong passwords are forgotten so many seconds after the last one.
+	inline constexpr double WrongPasswordsLast = 15.0 * 60;
+	// How many of them are left at the key's moment. PostgreSQL works out the same where it counts one more. A little ahead they may be, as
+	// two servers save in another order than they read the clock; those far ahead are from before the clock was put back, and over.
+	inline double WrongLeft(const FWrongKey& Key, const FWrongKept& Kept) noexcept
+	{
+		const double Passed = Key.At - Kept.At;
+		return std::abs(Passed) > WrongPasswordsLast ? 0 : std::max(0.0, Kept.Wrong - (std::max(0.0, Passed) * Key.PerSecond));
 	}
 	// What a store refuses to keep, in words for whoever asked. The database's own words name tables, columns and pieces of
 	// the statement, so they go to the server's log only; the rule that was broken, if one was, is named apart.
@@ -267,6 +394,12 @@ namespace Strata::Core
 	{
 		return "the relation table '" + RelationTable.Table + "' is already there with the columns (" + Have + "), not (" + RelationTable.HolderColumn + ", " + RelationTable.LinkedColumn +
 		       "): give the many2many a table of its own with Relation()";
+	}
+	// Why a store refuses a table for the records of a model: it holds the links of a list (many2many), of an earlier version or
+	// of another app, and would no longer be read as either.
+	inline std::string TableOfLinks(const std::string& Table)
+	{
+		return "the table '" + Table + "' holds the links of a many2many: give the model a table of its own with Table()";
 	}
 	using FIdPairs = std::vector<std::pair<st_id, st_id>>;
 
@@ -304,6 +437,10 @@ namespace Strata::Core
 		std::vector<std::string> Columns;
 	};
 
+	// A number for classes that no others of the database had: by chance, not counted, for a database that is brought back
+	// from a backup would come to one it had already, with other classes.
+	int64_t AnyClassesNumber();
+
 	struct IStore
 	{
 		IStore() = default;
@@ -316,6 +453,9 @@ namespace Strata::Core
 		// its own, inside a transaction: begin, then commit or rollback.
 		virtual std::unique_ptr<IStore> Connect() = 0;
 		virtual void Begin() = 0;
+		// Begins one that is told neither ClassesNumber() nor ChangesNoted(), and holds nobody off who would change the classes
+		// under it: for whoever has the turn to change them, on a connection beside the one that does.
+		virtual void BeginBeside() = 0;
 		virtual void Commit() = 0;
 		virtual void Rollback() = 0; // never throws
 		virtual void Savepoint(const std::string& Name) = 0;
@@ -345,6 +485,19 @@ namespace Strata::Core
 		// so that a build that knows only that one finds the values. The counters beside the columns copied from go on beside
 		// the new ones; asked for again later, it moves those that a server of the other build made meanwhile.
 		virtual void NoteMovesDone(const std::vector<FMovedColumn>& Moved) = 0;
+		// The sort of each column there is, by table and column. In memory, those of which some row has a value.
+		virtual std::map<std::string, std::map<std::string, EColumnSort>> ColumnSorts() = 0;
+		// Has a column hold values of another sort, as a part of the transaction that is open. What stands on the column (its
+		// indexes, rules and links) goes, for EnsureRules to make anew. `Check` runs once nobody else can write to the table
+		// any more, and refuses by throwing.
+		// speed: PostgreSQL writes the whole table and its indexes anew, and keeps everybody from reading it until the transaction ends
+		virtual void ChangeColumn(const FColumnChange& Change, const std::function<void()>& Check) = 0;
+		// What was noted of the places that keep the fields' values, in the order of table and column; and all of it anew, with
+		// the transaction that is open.
+		virtual std::vector<FFieldNote> LoadFieldNotes() = 0;
+		virtual void KeepFieldNotes(const std::vector<FFieldNote>& Notes) = 0;
+		// How many links a relation table holds.
+		virtual int64_t CountLinks(const std::string& RelationTable) = 0;
 		// Every name that the builds of an app have for the column they call `Column`, that one among them: a renamed field's
 		// former names, and in an earlier build its later ones. Just `Column` for one that was never renamed.
 		virtual std::vector<std::string> NamesOfColumn(const std::string& Table, const std::string& Column) = 0;
@@ -358,7 +511,10 @@ namespace Strata::Core
 		{
 			bool bCertain = false;            // nothing the database checks can refuse it: it may go out later, with others
 			std::vector<std::string> Links{}; // the tables it links to: rows of theirs that wait go out before it
+			st_id Id = 0;                     // the id it gets, one that NewId gave; 0: the table's next
 		};
+		// An id of the table's own numbering, for a row that may be added later (FInsertHint::Id). It is given to nobody else.
+		virtual st_id NewId(const std::string& Table) = 0;
 		virtual st_id Insert(const std::string& Table, const FRow& Row, const FInsertHint& Hint) = 0;
 		st_id Insert(const std::string& Table, const FRow& Row)
 		{
@@ -431,6 +587,12 @@ namespace Strata::Core
 		// Ending with `bKeep` off drops the ones still held.
 		virtual void BeginBatch() = 0;
 		virtual void EndBatch(bool bKeep) = 0;
+		// Whether no row of `Table` can link to any of these rows of `Linked` in this column, as those are still held back here and
+		// so is whatever names them. False when that is not known: storage has to be asked.
+		virtual bool IsLinkedByNobody(const std::string& /*Table*/, const std::string& /*Column*/, const std::string& /*Linked*/, const std::vector<st_id>& /*Ids*/) noexcept(false)
+		{
+			return false;
+		}
 		// Makes looking records up by `Column` fast, or (the last) by any part of the text in it. Stores that scan anyway ignore it.
 		virtual void EnsureIndex(const std::string& Table, const std::string& Column, bool bAnyPart) = 0;
 		// The rules of a table, all of them: a rule that is missing is added. Breaking
@@ -457,6 +619,9 @@ namespace Strata::Core
 		virtual FIdPairs Children(const std::string& Table, const std::string& Column, const std::vector<st_id>& Parents) = 0;
 		// Keeps a row to this transaction until it ends: another that locks it too waits (in PostgreSQL, also one that changes it).
 		virtual void LockRow(const std::string& Table, st_id Id) = 0;
+		// Keeps those of the rows that are there, in the order of their ids, as LockRow does. `bShared`: others may keep them
+		// the same way at the same time, and only who changes one waits (in memory they wait for each other).
+		virtual void LockRows(const std::string& Table, const std::vector<st_id>& Ids, bool bShared) = 0;
 		// Keeps a name to this transaction until it ends, on every server of the database: another that keeps the same name
 		// waits. For what has no row yet to lock, such as "one open transfer for this group".
 		virtual void LockKey(const std::string& Key) = 0;
@@ -475,6 +640,9 @@ namespace Strata::Core
 		// held when Ids[i] was read. A row this transaction itself changed since is still that. Gives the ids of the others:
 		// changed by somebody else, or gone. The rows are taken in the order of their ids, as LockRow's callers should.
 		virtual std::vector<st_id> LockUnchanged(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<int64_t>& Stamps) = 0;
+		// Gives those of the rows that still have the stamp that was read, and so were not written in this transaction, a new
+		// one. Nothing else of them changes.
+		virtual void RenewStamps(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<int64_t>& Stamps) = 0;
 		// Keeps a row to the transaction and reads one column of it, for a number to be added to: whoever adds at the same
 		// time waits, and reads what this one left. Throws when the row is not there.
 		FVal LockAndReadOne(const std::string& Table, const std::string& Column, st_id Id)
@@ -521,10 +689,7 @@ namespace Strata::Core
 			}
 			for (size_t Index = 0; Index < Ids.size(); ++Index)
 			{
-				FVal Now;
-				Now.Type = ST_FLOAT;
-				Now.FloatValue = RoundDigits(Before.at(Index).Num() + Amounts.at(Index), Digits);
-				Update(Table, {Ids.at(Index)}, FRow{{Column, Now}});
+				Update(Table, {Ids.at(Index)}, FRow{{Column, OfFraction(RoundDigits(Before.at(Index).Num() + Amounts.at(Index), Digits))}});
 			}
 			return Before;
 		}
@@ -547,6 +712,16 @@ namespace Strata::Core
 		// What it had noted when the transaction began: another text after every change. What was read before the text
 		// changed is not to be relied on.
 		virtual std::string ChangesNoted() = 0;
+		// The same as it is now, asked of the store: work of many parts in one transaction goes on by it (602). The same text as when
+		// the transaction began: what was read since then stood together at one moment.
+		virtual std::string ChangesNotedNow() = 0;
+		// Which classes the database was worked with when the transaction began: another number after every change of its apps,
+		// or of what they declare in records, whichever server made it. Any number but 0, and no order in them.
+		virtual int64_t ClassesNumber() = 0;
+		// The same as it is now, asked of the store.
+		virtual int64_t ClassesNumberNow() = 0;
+		// Gives the classes another number, in the transaction that is open and changes them; the answer is that number.
+		virtual int64_t NewClassesNumber() = 0;
 		// What tells this database apart from every other, a copy of it too: PostgreSQL's own number for the server, the
 		// database's and the schema's; a store in memory makes one of its own.
 		virtual std::string Fingerprint() = 0;
@@ -569,7 +744,43 @@ namespace Strata::Core
 		// nobody changes it from the screens. Kept with the transaction that is open.
 		virtual std::map<std::string, std::string> LoadAppBuilds() = 0;
 		virtual void KeepAppBuild(const std::string& App, const std::string& Build) = 0; // "" takes it away
+		// The servers that work with this database, in the order they came (src/swarm), each known by its mark. Of each of these
+		// the change lasts with the transaction that is open. PostgreSQL ends one that stands still in it for ten seconds and
+		// takes its work back, so that no server that freezes keeps the others waiting.
+		// The server comes last, as a Sub unless it is alone. A Dom that plans now is waited for.
+		virtual void JoinServers(const std::string& Mark) = 0;
+		// The server lives. False when it is not among them any more.
+		virtual bool BeatAsServer(const std::string& Mark) = 0;
+		// Whether the server is the first of them, the Dom; it then stays that until this transaction ends, and nobody else is it
+		// meanwhile. To be asked before anything else in the transaction.
+		virtual bool HoldFirstPlace(const std::string& Mark) = 0;
+		// Takes out those whose last beat, by the database's clock, is longer ago than this, or further ahead. One that a
+		// transaction holds stays, and nobody waits for it.
+		virtual void RemoveSilentServers(int64_t Milliseconds) = 0;
+		// The server stops.
+		virtual void LeaveServers(const std::string& Mark) = 0;
+		// The wrong passwords of the last quarter of an hour (login/LoginSlowdown.h), for all servers of the database. PostgreSQL ends
+		// a transaction that stands still after it changed them, as it does for the list of servers.
+		// What is kept under each of the keys, in their order.
+		virtual std::vector<FWrongKept> LoadWrongPasswords(const std::vector<FWrongKey>& Keys) = 0;
+		// One more under each of the keys, which are all different. It is added to what stands there by then: whoever counts under the
+		// same key at the same moment waits for this transaction, and never for ever, as the keys are taken in an order of their own.
+		// The attempt under way there that might start at the key's moment is over with it.
+		virtual void CountWrongPasswords(const std::vector<FWrongKey>& Keys) = 0;
+		// Forgets all whose last one, and whose last attempt under way, was before a moment, but for those another transaction holds now.
+		virtual void ForgetWrongPasswords(double Before) = 0;
+		// Keeps what stands under a key to this transaction until it ends, also where nothing does yet: whoever holds or counts there waits.
+		virtual void HoldWrongPasswords(const std::string& Key) = 0;
+		// Of a key that is held: these attempts are under way there now, each by the moment it may start, and the last that came may
+		// start at `Starts`.
+		virtual void NoteAttempts(const std::string& Key, const std::vector<double>& UnderWay, double Starts) = 0;
+		// The attempt at a key that might start at this moment is over and was not wrong; a right one (`bForget`) forgets the wrong ones
+		// before it. Of those under way it takes off that one alone, and none where it is not among them any more. A key with neither
+		// goes.
+		virtual void EndAttempt(const std::string& Key, double Started, bool bForget) = 0;
 	};
+	// For tests: how long PostgreSQL lets a server stand still in a transaction on the list of servers, in place of ten seconds.
+	void EndServersIdleAfter(int Milliseconds) noexcept;
 	// Name "": a store of its own. A name: the store kept under it for the life of the process.
 	std::unique_ptr<IStore> MakeMemoryStore(const std::string& Name = "");
 	// For tests, which wait for one transaction to wait for another, as PostgreSQL's pg_stat_activity tells of its own: how
@@ -577,6 +788,11 @@ namespace Strata::Core
 	int64_t TransactionsWaitingInMemory() noexcept;
 	// Connects with libpq. `Schema` may be empty; both throw Strata::FError on failure.
 	std::unique_ptr<IStore> MakePostgresStore(const std::string& Conninfo, const std::string& Schema);
+	// The same for a database that PostgreSQL keeps the same as the main one and that is only read from, at one of the addresses
+	// `Conninfo` has as its host (name=value pairs). Nothing is made there, and its transactions refuse every change.
+	std::unique_ptr<IStore> MakePostgresReader(const std::string& Conninfo, const std::string& Schema);
+	// For tests: how long an answer of such a one is waited for, in place of thirty seconds. Its connection is done with then.
+	void GiveUpReadingAfter(int Milliseconds) noexcept;
 
 	// "memory", "memory:<name>" (kept for the life of the process, for tests of a restart) or "postgres...".
 	std::unique_ptr<IStore> MakeStore(const std::string& Storage);

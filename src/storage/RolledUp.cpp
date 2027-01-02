@@ -45,7 +45,7 @@ namespace Strata::Core
 			}
 			if (Into.Type == ST_INT && Value.Type == ST_INT)
 			{
-				Into.IntValue += Value.IntValue;
+				Into.IntValue = AddedWithin(Into.IntValue, Value.IntValue);
 				return;
 			}
 			Into = Number(Into.Num() + Value.Num());

@@ -43,8 +43,12 @@ namespace Strata::Databases
 		FDatabaseManager(FDatabaseManager&&) = delete;
 		FDatabaseManager& operator=(FDatabaseManager&&) = delete;
 
-		// The word in the address that opens the manager on this computer ("/#/databases?key="), another for each start.
-		[[nodiscard]] const std::string& Key() const noexcept;
+		// The path and query that open the manager on this computer: with the key in it, another for each start, unless the
+		// settings let everybody.
+		[[nodiscard]] std::string Address() const;
+		// Who opens that address on this computer is given the key as a cookie, until their browser is closed, and led on to the
+		// manager's page without it. Nothing for anybody else, and for any other address.
+		[[nodiscard]] std::optional<Server::FReply> LetIn(const std::string& Path, const Server::FHeaders& In) const;
 		// Whether this request may know that there is a manager: from this computer and with the key, unless the settings let others.
 		[[nodiscard]] bool IsFor(const Server::FHeaders& In) const;
 		// Whether it comes from somebody who gave the master password a while ago.

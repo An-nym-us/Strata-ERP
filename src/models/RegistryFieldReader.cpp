@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -45,11 +46,16 @@ namespace Strata::Core
 			return Out;
 		}
 
+		// "order_line" as "Order Line", and without the end that says a link: "partner_id" as "Partner", "tag_ids" as "Tag".
 		std::string TitleFromName(std::string Text)
 		{
-			if (Text.size() > 3 && Text.ends_with("_id")) // untested (> as >=): a field called "_id" and nothing more is none an app has
+			for (const std::string_view End : {"_ids", "_id"})
 			{
-				Text.resize(Text.size() - 3);
+				if (Text.size() > End.size() && Text.ends_with(End)) // untested (> as >=): a field called "_id" and nothing more is none an app has
+				{
+					Text.resize(Text.size() - End.size());
+					break; // untested: none ends in both, "_id_ids"
+				}
 			}
 			bool bUp = true;
 			for (char& Character : Text)
@@ -95,6 +101,7 @@ namespace Strata::Core
 				}
 				Field.Type = Type;
 				Field.Column = NameToText(Field.Name);
+				Field.bFromRecords = RequirePointed(Pieces.front().Definition).bFromRecords;
 				ReadFlags();
 				ReadSettings();
 				ReadLinks();
@@ -312,6 +319,7 @@ namespace Strata::Core
 				Field.Domain = Text(AttributeNames().Domain);
 				Field.DefaultMethod = Text(AttributeNames().DefaultMethod);
 				Field.GroupExpand = Text(AttributeNames().GroupExpand);
+				Field.RuleText = Text(AttributeNames().RuleText);
 				Field.SearchMethod = Text(AttributeNames().SearchMethod);
 				Field.Formerly = Split(Text(AttributeNames().RenamedFrom), ',');
 				if (Type == ST_F_MONETARY)

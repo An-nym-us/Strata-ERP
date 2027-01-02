@@ -1,15 +1,21 @@
 <script>
 // The debug view of one view's XML: its elements as a tree that folds, with a search box that
 // jumps to matching tags, attribute names and values and text, and a button on each element that
-// copies the XPath an app would write to change it. It asks the server nothing and changes nothing.
+// copies the XPath an app would write to change it. With `views` each element says which app's view wrote it, and is chosen
+// with a press (`pick`, its path). It asks the server nothing and changes nothing.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { t } from '../shared/texts.js'
+import WriterMark from './WriterMark.vue'
+import { writersOf } from './view-marks.js'
 import { allFoldPaths, findRows, initiallyOpen, pathsAbove, readViewTree, treeRows, xpathOf } from './view-tree.js'
 
 export default {
   name: 'ViewTree',
-  props: { arch: { type: String, required: true } },
+  components: { WriterMark },
+  // views: { id: { name, app } }, those that had to do with the screen; picked: the path of the element that is chosen
+  props: { arch: { type: String, required: true }, views: { type: Object, default: null }, picked: { type: String, default: '' } },
+  emits: ['pick'],
 
   setup(props, { expose }) {
     expose({})
@@ -139,6 +145,7 @@ export default {
       copyXPath,
       copyLabel,
       foldLabel,
+      writersOf,
     }
   },
 }
@@ -172,7 +179,7 @@ export default {
           v-for="row in rows"
           :key="row.path"
           class="view-tree-row"
-          :class="{'view-tree-found': row.found, 'view-tree-current': row.path === currentPath, 'view-tree-text-row': !row.tag}"
+          :class="{'view-tree-found': row.found, 'view-tree-current': row.path === currentPath, 'view-tree-text-row': !row.tag, 'view-tree-picked': views && row.path === picked}"
           :style="{'--depth': row.depth, '--hue': `var(--series-${row.depth % 6 + 1})`}"
         >
           <button
@@ -194,8 +201,12 @@ export default {
             </template>
             <span v-else class="view-tree-text">{{ row.text }}</span>
           </span>
+          <template v-if="views && row.marks">
+            <WriterMark v-for="writer in writersOf(row.marks, views)" :key="writer.view" :writer="writer" />
+          </template>
+          <button v-if="views && row.tag" class="view-tree-copy" type="button" :aria-pressed="row.path === picked" @click="$emit('pick', row.path)">{{ t('Change') }}</button>
           <button
-            v-if="row.tag"
+            v-if="row.tag && !views"
             class="view-tree-copy"
             type="button"
             :class="{done: copied && copied.path === row.path && copied.ok, failed: copied && copied.path === row.path && !copied.ok}"

@@ -18,10 +18,11 @@ export function markOf(value) {
 // The colours a view may name for a part of a bar (Odoo's: success, warning, danger, info, muted).
 export const toneOf = (name) => ({ success: 'success', 'success-light': 'ready', warning: 'warning', danger: 'danger', info: 'info' })[name] || 'plain'
 
-// The tone of a value drawn as a pill: what the view says of it (decoration-success="state == 'sent'", as Odoo writes it),
-// else what the value's own words say.
+// The tone a view gives a value (decoration-success="state == 'sent'", as Odoo writes it), or none.
 const DECORATIONS = ['danger', 'warning', 'success', 'info']
+export const saidTone = (attrs, record) => DECORATIONS.find((tone) => attrs[`decoration-${tone}`] && holds(attrs[`decoration-${tone}`], record || {}))
+
+// The tone of a value drawn as a pill: what the view says of it, else what the value's own words say.
 export function pillTone(attrs, value, record) {
-  const said = DECORATIONS.find((tone) => attrs[`decoration-${tone}`] && holds(attrs[`decoration-${tone}`], record || {}))
-  return said || (attrs['decoration-muted'] && holds(attrs['decoration-muted'], record || {}) ? 'plain' : markOf(value && typeof value === 'object' ? value.name : value).tone)
+  return saidTone(attrs, record) || (attrs['decoration-muted'] && holds(attrs['decoration-muted'], record || {}) ? 'plain' : markOf(value && typeof value === 'object' ? value.name : value).tone)
 }

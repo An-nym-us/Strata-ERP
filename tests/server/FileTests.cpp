@@ -5,6 +5,7 @@
 #include "Strata/Host.h"
 #include "Strata/Model.h"
 #include "Strata/Server.h"
+#include "access/AgentLimits.h"
 #include "base/models/ir_attachment.h"
 #include "basics/Crypto.h"
 #include "basics/OpenFile.h"
@@ -36,12 +37,14 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
 
 using namespace Strata;
+using std::string_view_literals::operator""sv;
 
 // Papers everybody inside may see and salespeople may change, with files of each kind: a picture, one file, several,
 // and one only a sales manager sees.
@@ -56,6 +59,7 @@ struct FPaper : TModel<FPaper>
 	FMany2many Papers = Files("papers");
 	FMany2many Drafts = Files("drafts");
 	FMany2one Hidden = File("hidden").Groups("sale.group_sale_manager");
+	FMany2one Once = File("once").Copy(false);
 };
 
 STRATA_STATIC_APP(AppTpaper, "tpaper", "1.0", "sale")
@@ -225,6 +229,16 @@ namespace
 				CHECK_ERROR("keeps no files", Base::AddFile(Env, "a", "b"));
 				CHECK_ERROR("keeps no files", Base::BytesOf(Made, 0, 1));
 				Core::SetFileStore(Core::OpenFolderStore(World.Folder.string()));
+			});
+		});
+		Run("files: a picture for people who are not logged in comes without its notes, whole or not at all (1072)", []
+		{
+			const FPaperWorld World;
+			AsSystem([](FEnv& Env)
+			{
+				const FRecordset Made = Base::AddFile(Env, "a.gif", "GIF89a\1\0\1\0\0\0\0!\xfe\4home\0;"sv);
+				CHECK_EQ(Base::PictureToShow(Made, 22), "GIF89a\1\0\1\0\0\0\0;"sv);
+				CHECK_ERROR("too large to be shown", Base::PictureToShow(Made, 21));
 			});
 		});
 		Run("files: a store that cannot keep or find a file says so, and an app reads one file at a time", []
@@ -1211,6 +1225,56 @@ namespace
 			Later.join();
 			CHECK(Has(SecondSaid, "belongs to another record"));
 			CHECK_EQ(World.Held("contract")["id"], FJsonDoc(File));
+		});
+		Run("files: a copied record has files of its own with the same bytes, which stay when the first is deleted (1068)", []
+		{
+			const FPaperWorld World;
+			const auto New = [&](const char* Bytes)
+			{ return Add(World.AsSal, Bytes, std::string(Bytes) + ".txt"); };
+			const st_id Photo = Add(World.AsSal, std::string(PngStart), "p.png");
+			const st_id One = New("1");
+			const st_id Two = New("2");
+			const st_id Kept = New("4");
+			CHECK_EQ(World.Change(World.AsSal, {{"photo", Photo}, {"contract", New("3")}, {"once", New("5")}, {"papers", {Command(4, One), Command(4, Two)}}}).Error(), std::string());
+			const st_id Hidden = Add(World.AsAdmin, "secret", "h.txt");
+			CHECK_EQ(World.Change(World.AsAdmin, {{"hidden", Hidden}}).Error(), std::string());
+			const int Before = World.Kept();
+			Core::SetRoomForFiles(PngStart.size() * 2, 0); // the photo has room once more, the others then have none
+			const FRemote Full = On(World.AsSal, "tpaper.paper", "copy", {{"ids", {World.Paper}}, {"values", FJsonDoc::object()}});
+			CHECK_EQ(Full.Status, 422);
+			CHECK_EQ(Full.Error(), std::string(Core::FStoreFull().what()));
+			Core::SetRoomForFiles(0, 0);
+			const FRemote Copied = On(World.AsSal, "tpaper.paper", "copy", {{"ids", {World.Paper}}, {"values", {{"contract", Kept}}}});
+			CHECK_EQ(Copied.Error(), std::string());
+			CHECK_EQ(World.Kept(), Before);                                                                                          // no bytes are stored twice
+			CHECK_EQ(On(World.AsNia, "tpaper.paper", "copy", {{"ids", {World.Paper}}, {"values", FJsonDoc::object()}}).Status, 404); // not there, for somebody who may not read it
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset All = Base::Search(Env["tpaper.paper"], FDomain().OrderBy("id"));
+				CHECK_EQ(All.Num(), 2U);
+				const FRecordset First = All[0];
+				const FRecordset Copy = All[1];
+				CHECK(Copy.Related("photo").Id() != Photo && Base::BytesOf(Copy.Related("photo"), 0, 100) == PngStart);
+				CHECK_EQ(Copy.Related("photo").Get("res_id").AsInt(), Copy.Id());
+				CHECK_EQ(First.Related("photo").Id(), Photo);
+				CHECK_EQ(Copy.Related("contract").Id(), Kept); // what the copy is given goes before
+				CHECK_EQ(Copy.Related("papers").Num(), 2U);
+				CHECK_EQ((Copy.Related("papers") - First.Related("papers")).Num(), 2U);
+				CHECK(Copy.Related("once").IsEmpty() && Copy.Related("hidden").IsEmpty()); // whoever copied does not see the second
+				CHECK_EQ(Base::Copy(First, Env.Vals()).Related("hidden").Get("name").AsStr(), std::string_view("h.txt"));
+				const auto Limits = std::make_shared<Core::FAgentLimits>();
+				Limits->Apps["tpaper"] = ST_PERM_ALL;
+				Core::Owner(Env.Raw())->Who.Agent = Limits;
+				const FRecordset OfAgent = Base::Copy(First, Env.Vals()); // an AI agent hands on no files
+				CHECK(OfAgent.Related("photo").IsEmpty() && OfAgent.Related("papers").IsEmpty());
+				Core::Owner(Env.Raw())->Who.Agent = nullptr;
+			});
+			CHECK_EQ(On(World.AsSal, "tpaper.paper", "unlink", {{"ids", {World.Paper}}}).Status, 200);
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Copy = Base::Search(Env["tpaper.paper"], FDomain());
+				CHECK_EQ(Base::BytesOf(Copy.Related("photo"), 0, 100), PngStart);
+			});
 		});
 		Run("files: a field with several adds to them and takes away one by one; two fields keep theirs apart", []
 		{

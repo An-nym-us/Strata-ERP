@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <set>
 #include <string>
 #include <thread>
@@ -32,6 +33,7 @@ STRATA_DATA_APP(AppTnewrole, "tnewrole", "1.0", "")
     <record id="role_share" model="res.groups"><field name="name">Sharing</field><field name="share" eval="True"/></record>
     <record id="role_blind" model="res.groups"><field name="name">Blind</field><field name="forbid_rule_ids" eval="[Command.link(ref('base.res_partner_rule'))]"/></record>
     <record id="role_less" model="res.groups"><field name="name">Less</field><field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/><field name="remove_rule_ids" eval="[Command.link(ref('base.res_company_rule_employee'))]"/></record>
+    <record id="role_given" model="res.groups"><field name="name">Given</field><field name="user_ids" eval="[Command.link(ref('base.user_admin'))]"/></record>
     <record id="no_new_contacts" model="ir.model.access"><field name="name">no new contacts</field><field name="model_id" ref="base.model_res_partner"/><field name="group_id" ref="role_no"/><field name="perm_create" eval="True"/><field name="mode">forbid</field></record>
 </odoo>)");
 }
@@ -116,7 +118,7 @@ namespace
 			CHECK_EQ(Env.Ref("base.group_erp_manager").Related("implied_ids").Ids(), (std::vector<st_id>{Env.Ref("base.group_user").Id(), Env.Ref("base.group_partner_manager").Id()}));
 			CHECK_EQ(Env.Ref("base.group_user").Related("implied_by_ids").Ids(), (std::vector<st_id>{Env.Ref("base.group_partner_manager").Id(), Env.Ref("base.group_erp_manager").Id()}));
 			const FRecordset Rows = Base::Search(Env["ir.model.access"], FDomain{});
-			CHECK_EQ(Rows.Num(), 52U);
+			CHECK_EQ(Rows.Num(), 53U);
 			CHECK_EQ(Base::Search(Env["ir.model.access"], FDomain{{"mode", ST_NE, "allow"}}).Num(), 0U);
 			const FRecordset Managers = Env.Ref("base.access_res_users_group_erp_manager");
 			CHECK(Managers.Get("perm_unlink").AsBool() && Managers.Get("group_id").AsInt() == Env.Ref("base.group_erp_manager").Id());
@@ -207,10 +209,11 @@ namespace
 			std::string ErrorText;
 			CHECK(Host::Upgrade({"tnewrole"}, ErrorText));
 			CHECK_EQ(Held(), FStrings{}); // roles that were there before the upgrade are not news
-			{                             // as if the version before had none of them
+			const auto Forget = [&]       // as if the version before had none of them
+			{
 				auto Handle = Host::NewEnv();
 				const FEnv Env(Handle.get());
-				std::vector<st_id> Theirs;
+				std::vector<st_id> Theirs{Env.Ref("tnewrole.role_given").Id()};
 				for (const std::string& Role : Roles)
 				{
 					Theirs.push_back(Env.Ref("tnewrole." + Role).Id());
@@ -219,11 +222,42 @@ namespace
 				Base::Unlink(Base::Search(Env["ir.model.access"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = "no new contacts"}}));
 				Base::Unlink(Env["res.groups"].Browse(Theirs));
 				Env.Commit();
-			}
+			};
+			Forget();
 			CHECK(Host::Upgrade({"tnewrole"}, ErrorText));
 			CHECK_EQ(Held(), FStrings{"role_plain"});
 			CHECK(Host::Upgrade({"tnewrole"}, ErrorText));
 			CHECK_EQ(Held(), FStrings{"role_plain"}); // and the others are not news the next time
+			// Who holds a role is for people to say (549): one a file gives the first login is not given again once it was taken away,
+			// and a first login that is no administrator any more gets none, new or not.
+			const auto IsGiven = []
+			{
+				auto Handle = Host::NewEnv();
+				const FEnv Env(Handle.get());
+				return Env.Ref("base.user_admin").Related("group_ids").Contains(Env.Ref("tnewrole.role_given").Id());
+			};
+			// The first login's roles from now on, once `Before` is done.
+			const auto HoldOnly = [](std::initializer_list<const char*> Names, const std::function<void(const FEnv&)>& Before)
+			{
+				auto Handle = Host::NewEnv();
+				const FEnv Env(Handle.get());
+				Before(Env);
+				std::vector<st_id> Ids;
+				std::ranges::transform(Names, std::back_inserter(Ids), [&](const char* Name)
+				{ return Env.Ref(Name).Id(); });
+				Base::Write(Env.Ref("base.user_admin"), Env.Vals({{"group_ids", FValue::Ids(Ids)}}));
+				Env.Commit();
+			};
+			CHECK(IsGiven());
+			HoldOnly({"base.group_user", "base.group_system"}, [](const FEnv& /*unused*/) {});
+			CHECK(Host::Upgrade({"tnewrole"}, ErrorText));
+			CHECK(!IsGiven());
+			HoldOnly({"base.group_user"}, [](const FEnv& Env)
+			{ Base::Create(Env["res.users"], Env.Vals({{"name", "Bea"}, {"login", "bea"}, {"group_ids", FValue::Ids({Env.Ref("base.group_system").Id()})}})); });
+			Forget();
+			CHECK(Host::Upgrade({"tnewrole"}, ErrorText));
+			CHECK_EQ(Held(), FStrings{});
+			CHECK(!IsGiven());
 		});
 
 		Run("nobody locks everyone out: the last active user with the Settings role keeps it, stays active and stays", [&]
@@ -365,6 +399,60 @@ namespace
 			auto Handle = Host::NewEnv();
 			const FEnv Env(Handle.get());
 			CHECK(Env["res.users"].Browse({Admin}).Get("active").AsBool());
+		});
+
+		Run("roles: two who each build one of two roles on the other at once make no circle, whatever they had read before (503)", [&]
+		{
+			if (!OnPostgres())
+			{
+				Skip("the memory storage has one transaction at a time");
+				return;
+			}
+			const std::string Where = Storage("tworoles");
+			CHECK(Start(Where));
+			constexpr st_id Admin = 2;
+			st_id Left = 0;
+			st_id Right = 0;
+			{
+				auto Handle = Host::NewEnv();
+				const FEnv Env(Handle.get());
+				Left = Base::Create(Env["res.groups"], Env.Vals({{"name", "Left"}})).Id();
+				Right = Base::Create(Env["res.groups"], Env.Vals({{"name", "Right"}})).Id();
+				Env.Commit();
+			}
+			const auto BuildOn = [](const FEnv& Env, st_id Role, st_id Base)
+			{ Base::Write(Env["res.groups"].Browse({Role}), Env.Vals({{"implied_ids", FValue::Ids(&Base, 1, ST_IDS_ADD)}})); };
+			auto First = Host::NewEnvAs(Admin);
+			const FEnv FirstEnv(First.get());
+			BuildOn(FirstEnv, Left, Right); // and has not said done yet
+			std::string Second;
+			std::thread Other([&]
+			{
+				auto Handle = Host::NewEnvAs(Admin);
+				const FEnv Env(Handle.get());
+				try
+				{
+					// what it read of both before it waits is not what it decides from
+					const FRecordset Both = Env.Sudo()["res.groups"].Browse({Left, Right});
+					Second = Both[0].Related("implied_ids").IsEmpty() && Both[1].Related("implied_by_ids").IsEmpty() ? "" : "seen too early";
+					BuildOn(Env, Right, Left);
+					Env.Commit();
+				}
+				catch (const FError& Error)
+				{
+					Second += Error.what();
+					Env.Rollback();
+				}
+			});
+			CHECK(Becomes([&]
+			{ return SomeoneWaitsForALock(Where); }));
+			FirstEnv.Commit();
+			Other.join();
+			CHECK_EQ(Second, std::string("role 'Right' cannot be built on itself: 'Right' <- 'Left' <- 'Right'"));
+			auto Handle = Host::NewEnv();
+			const FEnv Env(Handle.get());
+			const FRecordset Both = Env["res.groups"].Browse({Left, Right});
+			CHECK(Both[0].Related("implied_ids").Ids() == std::vector<st_id>{Right} && Both[1].Related("implied_ids").IsEmpty());
 		});
 
 		Run("create_uid and write_uid name the user who did the work; what a caller gives for them is ignored", [&]

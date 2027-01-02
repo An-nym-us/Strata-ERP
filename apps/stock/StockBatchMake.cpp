@@ -2,18 +2,18 @@
 // that batch by themselves as they become ready, and for the buttons.
 #include "StockBatch.h"
 #include "StockEngineParts.h"
+#include "StockPackageParts.h"
 #include "Strata/Base.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <iterator>
 #include <map>
 #include <optional>
-#include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -86,6 +86,10 @@ namespace
 	// chosen by hand, do not share what the operation type groups by.
 	std::optional<FOpenBatch> AsOpenBatch(const FRecordset& Batch)
 	{
+		if (Batch.Get("is_wave").AsBool())
+		{
+			return std::nullopt;
+		}
 		FOpenBatch Open{.Id = Batch.Id()};
 		const FRecordset Type = Batch.Related("picking_type_id");
 		for (const FRecordset&& Transfer : Unfinished(TransfersOf(Batch)))
@@ -116,64 +120,50 @@ namespace
 		}
 	}
 
-	// The batches of these operation types that have not started, kept by id together with those of `Follow`.
-	std::vector<FOpenBatch> KeepOpenBatches(const FRecordset& Types, const FRecordset& Follow)
+	// The batches of these operation types that have not started, kept by id together with those of `Follow`; the oldest first,
+	// which is filled first.
+	FRecordset KeepOpenBatches(const FRecordset& Types, const FRecordset& Follow)
 	{
 		const FRecordset Found = Base::Search(Types.Env()["stock.picking.batch"], FDomain{{.Field = "picking_type_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Types)}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "draft"}});
 		(Found | Follow).LockForChange();
-		std::map<st_id, FOpenBatch> ById; // the oldest is filled first
-		for (const FRecordset&& Batch : Found.Exists())
+		// As they are once kept: one started or called off meanwhile takes nobody.
+		const std::set<st_id> Open = IdSet(Found.Exists().Filtered([](const FRecordset& Batch)
+		{ return StateOf(Batch) == "draft"; }));
+		return Found.Browse(std::vector<st_id>(Open.begin(), Open.end()));
+	}
+	// The transfers join the batch, each in a slot of its own.
+	void PutIn(const FRecordset& Transfers, st_id Batch, FBatching& Out)
+	{
+		if (!Transfers.IsEmpty())
 		{
-			// As it is once kept: one started or called off meanwhile takes nobody.
-			const std::optional<FOpenBatch> One = StateOf(Batch) == "draft" ? AsOpenBatch(Batch) : std::nullopt;
-			if (One)
-			{
-				ById.emplace(One->Id, *One);
-			}
+			const FEnv Env = Transfers.Env();
+			WriteForBatches(Transfers, Env.Vals({{"batch_id", FValue::Ref(Batch)}, {"batch_slot", FValue()}}));
+			GiveSlots(Env["stock.picking.batch"].Browse({Batch}));
+			Out.Batches.insert(Batch);
 		}
-		std::vector<FOpenBatch> Open;
-		std::ranges::copy(ById | std::views::values, std::back_inserter(Open));
-		return Open;
 	}
 	st_id NewBatchFor(const FRecordset& Transfer)
 	{
 		return Base::Create(Transfer.Env()["stock.picking.batch"], Transfer.Env().Vals({{"picking_type_id", Transfer.Get("picking_type_id")}})).Id();
 	}
-	// Refuses transfers that cannot be one batch together.
-	void RequireOneRound(const FRecordset& Transfers)
+	// Puts the transfers, by their importance and day, whole in the batches that fit, or in new ones.
+	void FillBatches(const FRecordset& Transfers, const FRecordset& NotStarted, FBatching& Out)
 	{
-		const std::vector<st_id> Types = Transfers.Mapped("picking_type_id").Ids();
-		const std::vector<st_id> Companies = Transfers.Mapped("company_id").Ids();
-		if (Types.size() != 1 || Companies.size() != 1 || Unfinished(Transfers).Ids().size() != Transfers.Ids().size() || !Transfers.Mapped("batch_id").IsEmpty())
+		std::vector<FOpenBatch> Open;
+		for (const FRecordset&& Batch : NotStarted)
 		{
-			throw FError(LOCTEXT("NotOneBatch", "Choose open transfers of one operation type that are in no batch yet."));
+			if (const std::optional<FOpenBatch> One = AsOpenBatch(Batch); One)
+			{
+				Open.push_back(*One);
+			}
 		}
-	}
-} // namespace
-
-namespace StockEngine
-{
-	bool SaysHowToBatch(const FRecordset& OperationType)
-	{
-		return OperationType.Get("batch_max_lines").AsInt() > 0 || OperationType.Get("batch_max_pickings").AsInt() > 0 || OperationType.Get("batch_max_weight").AsFloat() > 0 || OperationType.Get("batch_group_by_partner").AsBool() || OperationType.Get("batch_group_by_destination").AsBool() || OperationType.Get("batch_group_by_src_loc").AsBool() || OperationType.Get("batch_group_by_dest_loc").AsBool();
-	}
-
-	FBatching PutInBatches(const FRecordset& Transfers, const FRecordset& Follow)
-	{
-		// access: the engine's own, for transfers a user's step made ready or a button asked for (RequireSeen, CheckAccess)
-		const FRecordset System = Transfers.Sudo();
-		std::set<st_id> Batches;
-		std::vector<st_id> TooLarge;
-		const FRecordset Types = System.Mapped("picking_type_id").Filtered(&SaysHowToBatch);
-		KeepTypeNames(Types);
-		std::vector<FOpenBatch> Open = KeepOpenBatches(Types, Follow.Sudo());
-		for (const FRecordset&& Transfer : Base::Search(System, FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(System)}, {.Field = "picking_type_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Types)}}.OrderBy("priority desc, scheduled_date, id")))
+		for (const FRecordset&& Transfer : Transfers)
 		{
 			const FRecordset Type = Transfer.Related("picking_type_id");
 			const FLoad Load = LoadOf(Transfer);
 			if (!IsWithinLimits(Load, Type))
 			{
-				TooLarge.push_back(Transfer.Id());
+				Out.TooLarge.push_back(Transfer.Id());
 				continue;
 			}
 			const std::string Group = GroupOf(Transfer, Type);
@@ -193,14 +183,212 @@ namespace StockEngine
 		}
 		for (const FOpenBatch& Batch : Open)
 		{
-			if (!Batch.Joining.empty())
+			PutIn(Transfers.Browse(Batch.Joining), Batch.Id, Out);
+		}
+	}
+
+	// ---- waves made by themselves ----
+
+	bool MakesWaves(const FRecordset& Type)
+	{
+		return std::ranges::any_of(std::to_array<std::string_view>({"wave_group_by_product", "wave_group_by_category", "wave_group_by_location", "wave_group_by_date"}), [&](std::string_view Switch)
+		{ return Type.Get(Switch).AsBool(); });
+	}
+	// The place the line's goods are picked with: the nearest one chosen for waves, at or above where they lie; none when there
+	// is no such place.
+	FRecordset WavePlaceOf(const FRecordset& Line, const FRecordset& Type)
+	{
+		const FRecordset Chosen = Type.Related("wave_location_ids");
+		FRecordset Place = Line.Related("location_id");
+		while (!Place.IsEmpty() && !Chosen.Contains(Place.Id()))
+		{
+			Place = Place.Related("location_id");
+		}
+		return Place;
+	}
+	// What lines of one operation type must share to be on one wave, and how it is called; none for a line that is on none.
+	struct FWaveGroup
+	{
+		std::string Key{}, Words{};
+	};
+	std::optional<FWaveGroup> WaveGroupOf(const FRecordset& Line, const FRecordset& Type)
+	{
+		const FRecordset Transfer = Line.Related("picking_id");
+		const FRecordset Product = Line.Related("product_id");
+		FWaveGroup Group{.Key = GroupOf(Transfer, Type)};
+		const auto Add = [&](std::string_view Shared, std::string_view Words)
+		{
+			Group.Key.append(" / ").append(Shared);
+			Group.Words.append(Group.Words.empty() ? "" : ", ").append(Words);
+		};
+		if (Type.Get("wave_group_by_product").AsBool())
+		{
+			Add(std::to_string(Product.Id()), Product.Get("name").AsStr());
+		}
+		if (Type.Get("wave_group_by_category").AsBool())
+		{
+			const FRecordset Category = Product.Related("categ_id");
+			if (!Type.Related("wave_category_ids").Contains(Category.Id()))
 			{
-				WriteForBatches(System.Browse(Batch.Joining), System.Env().Vals({{"batch_id", FValue::Ref(Batch.Id)}, {"batch_slot", FValue()}}));
-				GiveSlots(System.Env()["stock.picking.batch"].Browse({Batch.Id}));
-				Batches.insert(Batch.Id);
+				return std::nullopt;
+			}
+			Add(std::to_string(Category.Id()), Category.Get("complete_name").AsStr());
+		}
+		if (Type.Get("wave_group_by_location").AsBool())
+		{
+			const FRecordset Place = WavePlaceOf(Line, Type);
+			if (Place.IsEmpty())
+			{
+				return std::nullopt;
+			}
+			Add(std::to_string(Place.Id()), Place.Get("complete_name").AsStr());
+		}
+		if (Type.Get("wave_group_by_date").AsBool())
+		{
+			const FDateValue Day = Transfer.Get("scheduled_date").AsDatetime().Date();
+			const int64_t SinceMonday = (((Day - FDateValue::Of(1970, 1, 5)) % 7) + 7) % 7;
+			const bool bWeek = Type.Get("wave_date_granularity").AsStr() == "week";
+			const std::string Said = (bWeek ? Day + -SinceMonday : Day).ToString();
+			Add(Said, bWeek ? FLocText::Format(LOCTEXT("WaveWeek", "week of {0}"), Said) : Said);
+		}
+		return Group;
+	}
+
+	// A wave lines may still join. A move or transfer on it already is not counted again when another line of it comes.
+	struct FOpenWave
+	{
+		st_id Id = 0;
+		std::string Group{};
+		std::set<st_id> Moves{}, Transfers{};
+		double Weight = 0;
+		std::map<st_id, std::vector<st_id>> Joining{}; // lines, by their transfer
+
+		void Take(const FRecordset& Line)
+		{
+			Moves.insert(IdIn(Line, "move_id"));
+			Transfers.insert(IdIn(Line, "picking_id"));
+			Weight += WeightOf(Line);
+		}
+		[[nodiscard]] bool HasRoomFor(const FRecordset& Line, const FRecordset& Type) const
+		{
+			const FLoad Together{.Lines = NumberAs<int64_t>(Moves.size()) + (Moves.contains(IdIn(Line, "move_id")) ? 0 : 1), .Transfers = NumberAs<int64_t>(Transfers.size()) + (Transfers.contains(IdIn(Line, "picking_id")) ? 0 : 1), .Weight = Weight + WeightOf(Line)};
+			return IsWithinLimits(Together, Type);
+		}
+		static double WeightOf(const FRecordset& Line)
+		{
+			return Line.Get("quantity_product_uom").AsFloat() * Line.Related("product_id").Get("weight").AsFloat();
+		}
+	};
+	// The wave as one that others may join; none when it is empty or its lines, chosen by hand, do not share what the
+	// operation type groups by.
+	std::optional<FOpenWave> AsOpenWave(const FRecordset& Wave)
+	{
+		if (!Wave.Get("is_wave").AsBool())
+		{
+			return std::nullopt;
+		}
+		FOpenWave Open{.Id = Wave.Id()};
+		const FRecordset Type = Wave.Related("picking_type_id");
+		for (const FRecordset&& Line : WithGoods(Unfinished(TransfersOf(Wave)).Mapped("move_line_ids")))
+		{
+			const std::optional<FWaveGroup> Group = WaveGroupOf(Line, Type);
+			if (!Group || (!Open.Group.empty() && Open.Group != Group->Key))
+			{
+				return std::nullopt;
+			}
+			Open.Group = Group->Key;
+			Open.Take(Line);
+		}
+		return Open.Group.empty() ? std::nullopt : std::make_optional(Open);
+	}
+	// Puts the lines of the transfers on the waves that fit, or on new ones. A transfer whose lines go apart is parted.
+	// review: moves of a ready transfer that this step did not touch are kept only here, after the names and rows of batches:
+	// against the order at the top of StockBatch.cpp; PostgreSQL ends a circle by refusing one of the two, who is run again
+	void FillWaves(const FRecordset& Transfers, const FRecordset& NotStarted, FBatching& Out)
+	{
+		if (Transfers.IsEmpty())
+		{
+			return;
+		}
+		std::vector<FOpenWave> Open;
+		for (const FRecordset&& Wave : NotStarted)
+		{
+			if (const std::optional<FOpenWave> One = AsOpenWave(Wave); One)
+			{
+				Open.push_back(*One);
 			}
 		}
-		return {.Batches = std::move(Batches), .TooLarge = std::move(TooLarge)};
+		const FEnv Env = Transfers.Env();
+		for (const FRecordset&& Transfer : Transfers)
+		{
+			const FRecordset Type = Transfer.Related("picking_type_id");
+			for (const FRecordset&& Line : WithGoods(Transfer.Related("move_line_ids")))
+			{
+				const std::optional<FWaveGroup> Group = WaveGroupOf(Line, Type);
+				if (!Group)
+				{
+					continue;
+				}
+				if (!FOpenWave{}.HasRoomFor(Line, Type)) // untested (never so): no test of waves has a line beyond the limits even alone
+				{
+					Out.TooLarge.push_back(Transfer.Id());
+					continue;
+				}
+				auto Found = std::ranges::find_if(Open, [&](const FOpenWave& Wave)
+				{ return Wave.Group == Group->Key && Wave.HasRoomFor(Line, Type); });
+				if (Found == Open.end())
+				{
+					const FRecordset Made = Base::Create(Env["stock.picking.batch"], Env.Vals({{"picking_type_id", FValue::Ref(Type.Id())}, {"is_wave", true}, {"note", Env.Hold(std::string_view(Group->Words))}}));
+					Open.push_back({.Id = Made.Id(), .Group = Group->Key});
+					Found = std::prev(Open.end());
+				}
+				Found->Take(Line);
+				Found->Joining[Transfer.Id()].push_back(Line.Id());
+			}
+		}
+		for (const FOpenWave& Wave : Open)
+		{
+			FRecordset Going = Transfers.Browse(std::vector<st_id>{});
+			for (const auto& [Transfer, Lines] : Wave.Joining)
+			{
+				Going = Going | GoingFor(Transfers.Browse({Transfer}), Env["stock.move.line"].Browse(Lines));
+			}
+			PutIn(Going, Wave.Id, Out);
+		}
+	}
+	// Refuses transfers that cannot be one batch together.
+	void RequireOneRound(const FRecordset& Transfers)
+	{
+		const std::vector<st_id> Types = Transfers.Mapped("picking_type_id").Ids();
+		const std::vector<st_id> Companies = Transfers.Mapped("company_id").Ids();
+		if (Types.size() != 1 || Companies.size() != 1 || Unfinished(Transfers).Ids().size() != Transfers.Ids().size() || !Transfers.Mapped("batch_id").IsEmpty())
+		{
+			throw FError(LOCTEXT("NotOneBatch", "Choose open transfers of one operation type that are in no batch yet."));
+		}
+	}
+} // namespace
+
+namespace StockEngine
+{
+	bool SaysHowToBatch(const FRecordset& OperationType)
+	{
+		return OperationType.Get("batch_max_lines").AsInt() > 0 || OperationType.Get("batch_max_pickings").AsInt() > 0 || OperationType.Get("batch_max_weight").AsFloat() > 0 || MakesWaves(OperationType) || OperationType.Get("batch_group_by_partner").AsBool() || OperationType.Get("batch_group_by_destination").AsBool() || OperationType.Get("batch_group_by_src_loc").AsBool() || OperationType.Get("batch_group_by_dest_loc").AsBool();
+	}
+
+	FBatching PutInBatches(const FRecordset& Transfers, const FRecordset& Follow)
+	{
+		// access: the engine's own, for transfers a user's step made ready or a button asked for (RequireSeen, CheckAccess)
+		const FRecordset System = Transfers.Sudo();
+		FBatching Out;
+		const FRecordset Types = System.Mapped("picking_type_id").Filtered(&SaysHowToBatch);
+		KeepTypeNames(Types);
+		const FRecordset NotStarted = KeepOpenBatches(Types, Follow.Sudo());
+		const FRecordset InOrder = Base::Search(System, FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(System)}, {.Field = "picking_type_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Types)}}.OrderBy("priority desc, scheduled_date, id"));
+		const FRecordset InWaves = InOrder.Filtered([](const FRecordset& Transfer)
+		{ return MakesWaves(Transfer.Related("picking_type_id")); });
+		FillBatches(InOrder - InWaves, NotStarted, Out);
+		FillWaves(InWaves, NotStarted, Out);
+		return Out;
 	}
 } // namespace StockEngine
 
@@ -219,6 +407,14 @@ void FStockPickingTypeOfBatches::CheckAutoBatch_Implementation()
 		if (Type.Get("auto_batch").AsBool() && !StockEngine::SaysHowToBatch(Type))
 		{
 			throw FError(LOCTEXT("AutoBatchHow", "Automatic batches need a limit or a grouping: without either, every transfer would go in one batch."));
+		}
+		if (Type.Get("wave_group_by_category").AsBool() && Type.Related("wave_category_ids").IsEmpty())
+		{
+			throw FError(LOCTEXT("WaveCategories", "Choose the product categories that are picked in waves."));
+		}
+		if (Type.Get("wave_group_by_location").AsBool() && Type.Related("wave_location_ids").IsEmpty())
+		{
+			throw FError(LOCTEXT("WavePlaces", "Choose the locations that are picked in waves."));
 		}
 	}
 }
@@ -241,6 +437,7 @@ std::string FStockPickingTypeOfBatches::ActionMakeBatches_Implementation()
 		const FDomain Waiting = FDomain{{.Field = "picking_type_id", .OperatorCode = ST_IN, .Value = FValue::Ids(*this)}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "assigned"}, {.Field = "batch_id", .OperatorCode = ST_EQ, .Value = FValue()}};
 		const FRecordset Found = Base::Search(Env()["stock.picking"], Waiting); // as the user: those they see
 		Found.CheckAccess(EPerm::Write);
+		LockTransfersThenMoves(WithWhatTheyRead(Found.Sudo().Mapped("move_ids"))); // a wave parts them
 		Found.Sudo().LockForChange();
 		// Of two who press at once, the second leaves alone what the first batched.
 		const FRecordset Ready = Base::Search(Env().Sudo()["stock.picking"], FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Found)}} && Waiting);

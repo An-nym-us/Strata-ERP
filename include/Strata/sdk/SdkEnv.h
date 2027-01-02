@@ -3,12 +3,15 @@
 // Values to write, domains, and the environment (part of Strata/Sdk.h).
 #pragma once
 
+#include "SdkDeclared.h"
 #include "SdkLetters.h"
 #include "SdkRecords.h"
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata
@@ -424,7 +427,7 @@ namespace Strata
 		{
 			return Make(ST_CMD_CLEAR, 0, nullptr);
 		}
-		static FCommand Set(std::initializer_list<st_id> Ids)
+		static FCommand Set(std::initializer_list<st_id> Ids STRATA_NOT_COPIED)
 		{
 			FCommand Command = Make(ST_CMD_SET, 0, nullptr);
 			Command.Raw.ids = Ids.begin();
@@ -432,7 +435,7 @@ namespace Strata
 			return Command;
 		}
 		// The value to write to the field. The list is not copied here: pass it on (into vals) in the same statement.
-		static FValue List(std::initializer_list<FCommand> Commands)
+		static FValue List(std::initializer_list<FCommand> Commands STRATA_NOT_COPIED)
 		{
 			static_assert(sizeof(FCommand) == sizeof(st_command));
 			return {Detail::PointerValue<ST_COMMANDS>(Commands.begin(), NumberAs<uint32_t>(Commands.size()))};
@@ -516,6 +519,47 @@ namespace Strata
 				GApi->clear_error(Ptr);
 			}
 			return bHas;
+		}
+		// How a field is declared, as whoever this environment works for may know it: no value for one that is not there for them,
+		// the same whether it is hidden or was never declared. Sudo() is told of every field, which is not to be passed on.
+		// Ask once for each piece of work, not once for each record: the texts stay in memory as long as the environment.
+		[[nodiscard]] std::optional<FDeclaredField> DeclaredField(const std::string_view& Model, const std::string_view& Field) const // since 19
+		{
+			st_declared_field Said{};
+			int There = 0;
+			if (GApi->declared_field(Ptr, Model.data(), Model.size(), Field.data(), Field.size(), &Said, &There) == 0) // untested (never so): only after a failure of the database
+			{
+				Detail::Raise(Ptr); // untested: as above
+			}
+			return There != 0 ? std::optional(Detail::FieldFrom(Said)) : std::nullopt;
+		}
+		// The same of a model, with what they may do to its records by their roles.
+		[[nodiscard]] std::optional<FDeclaredModel> DeclaredModel(const std::string_view& Model) const // since 19
+		{
+			st_declared_model Said{};
+			int There = 0;
+			if (GApi->declared_model(Ptr, Model.data(), Model.size(), &Said, &There) == 0) // untested (never so): only after a failure of the database
+			{
+				Detail::Raise(Ptr); // untested: as above
+			}
+			return There != 0 ? std::optional(Detail::ModelFrom(Said)) : std::nullopt;
+		}
+		// What this app declared out of records and is not there now, each with the reason. Only the system and administrators may
+		// ask: anybody else gets an FAccessError.
+		[[nodiscard]] std::vector<FPartLeftOut> LeftOutOf(const std::string_view& App) const // since 19
+		{
+			const st_left_out* Parts = nullptr;
+			uint32_t Count = 0;
+			if (GApi->left_out(Ptr, App.data(), App.size(), &Parts, &Count) == 0)
+			{
+				Detail::Raise(Ptr);
+			}
+			std::vector<FPartLeftOut> Out;
+			for (const st_left_out& One : Detail::ListOf(Parts, Count))
+			{
+				Out.push_back({.Model = Detail::OwnText(One.model), .Field = Detail::OwnText(One.field), .Why = Detail::OwnText(One.why)});
+			}
+			return Out;
 		}
 		[[nodiscard]] FVals Vals(std::initializer_list<std::pair<std::string_view, FValue>> Items = {}) const
 		{
@@ -669,6 +713,14 @@ namespace Strata
 		void LockKey(const std::string_view& Key) const
 		{
 			if (GApi->lock_key(Ptr, Key.data(), Key.size()) == 0)
+			{
+				Detail::Raise(Ptr);
+			}
+		}
+		// Works out every stored value that waits for it, now rather than when the work is saved.
+		void WorkOutStored() const // since 19
+		{
+			if (GApi->flush(Ptr) == 0)
 			{
 				Detail::Raise(Ptr);
 			}

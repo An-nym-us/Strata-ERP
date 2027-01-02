@@ -107,6 +107,11 @@
   overflow: hidden;
 }
 
+.receivers-none {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
 .receivers-from {
   margin: 4px 0 0;
   font-size: 12px;

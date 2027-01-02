@@ -631,3 +631,123 @@ mark.hit {
   padding: 0;
   text-decoration: underline;
 }
+
+/* How email stands: what goes out and what comes in side by side, and the letters somebody has to look at below. */
+.setting:has(.email-state) {
+  grid-column: 1 / -1;
+}
+
+.setting:has(.email-state) .setting-right,
+.setting:has(.email-state) .setting-fields {
+  flex: 1;
+  max-width: none;
+}
+
+.email-state {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 14px;
+}
+
+.email-state-silent,
+.email-state-counts {
+  grid-column: 1 / -1;
+}
+
+.email-state-silent {
+  margin: 0;
+  color: var(--danger);
+}
+
+.email-state-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--ground);
+  animation: rise var(--dur-base) var(--ease-out);
+}
+
+.email-state-card h4 {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.email-state-card .setting-now {
+  flex-wrap: nowrap;
+  align-items: start;
+}
+
+.email-state-card .setting-now-mark {
+  flex: none;
+}
+
+.setting-now.open .setting-now-mark {
+  background: var(--line-strong);
+  color: var(--ink);
+}
+
+.email-state-words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.email-state-why {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--danger);
+  background: var(--paper);
+  font-size: 13px;
+  white-space: pre-line;
+  animation: rise var(--dur-base) var(--ease-out);
+}
+
+.email-state-acts,
+.email-state-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.email-state-count {
+  min-height: 34px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 13px;
+  transition: border-color var(--dur-fast), background-color var(--dur-fast);
+}
+
+button.email-state-count {
+  cursor: pointer;
+}
+
+button.email-state-count:hover {
+  background: var(--hover);
+}
+
+.email-state-count b {
+  color: var(--ink);
+}
+
+.email-state-count.awaits {
+  border-color: var(--accent);
+}
+
+.email-state-count.bad {
+  border-color: var(--danger);
+}
+
+.email-state-count.bad b {
+  color: var(--danger);
+}

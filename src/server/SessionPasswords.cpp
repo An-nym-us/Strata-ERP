@@ -5,11 +5,15 @@
 #include "login/Auth.h"
 #include "login/Passwords.h"
 #include "login/Sessions.h"
+#include "basics/Text.h"
 #include "records/Connections.h"
+#include "server/HttpEdge.h"
+#include "server/SenderCounts.h"
 #include "server/SessionParts.h"
 
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace Strata::Server::Session
 {
@@ -139,10 +143,16 @@ namespace Strata::Server::Session
 		{
 			return Answer(FJson{{"offered", Auth::OffersForgotLinks()}});
 		}
+		// How many may be asked for from one place: a single one would else fill the list of those that wait (MostForgotten, 543).
+		constexpr FSenderCounts::FLimit MostForgottenFrom{.Most = 20, .Seconds = 600};
 		// POST /api/session/password/forgot, open to anyone: a moment later the active user of {"login"} is mailed a link to
 		// choose a password, if the database offers such links; the answer is the same, and as quick, whoever is named.
 		FReply SendForgotLink(const FAsked& Asked)
 		{
+			if (std::optional<FReply> Refused = RefusedForMany("/api/session/password/forgot", Asked.Headers.Of(Core::Lower(RemoteAddress).c_str()), MostForgottenFrom))
+			{
+				return std::move(*Refused);
+			}
 			Auth::NoteForgotten(TextOf(Asked.Given, "login")); // nothing here may look at whose login it is: the time would tell
 			return Answer(FJson::object());
 		}

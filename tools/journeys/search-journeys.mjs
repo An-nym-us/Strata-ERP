@@ -1,8 +1,11 @@
 // The search field walked through in a real browser (tools/journeys/journeys.mjs), by the keyboard where a person would: what the
 // typed words could stand for, chips, filters by a date, several groupings, a search the screen starts with, two times beside each
-// other in a chart and a pivot table, and back to each search before.
+// other in a chart and a pivot table, and back to each search before. Then a list that follows what is typed, and the part of it whose places
+// are typed in its counter.
 import { inTurn, untilGiven } from '../../client/src/shared/in-turn.js'
 import { valueInCode } from '../lib.mjs'
+import { actionsOf } from './journeys.mjs'
+import { onPhone } from './phone-journeys.mjs'
 
 const chipsOn = (page) => page.run(`[...document.querySelectorAll('.facet')].map((one) => one.textContent.replace(/×/gu, '').trim())`)
 const focusField = (page) => page.run(`document.querySelector('.searchbox .search').focus()`)
@@ -20,14 +23,14 @@ async function pressItem(page, until, label) {
 }
 
 const OURS = `s=${encodeURIComponent('[{"f":"partner_id","v":"Searched"}]')}` // the orders below, in an address
-// Orders of two customers, in this month and in the one before it.
+// Confirmed orders of two customers, in this month and in the one before it.
 async function makeOrders({ boss, ask }) {
   const make = async (model, values) => (await ask(boss, `/models/${model}/create`, { values })).id
   const today = new Date()
   const before = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 15, 12)).toISOString().slice(0, 19).replace('T', ' ')
   const [north, south] = [await make('res.partner', { name: 'Searched North' }), await make('res.partner', { name: 'Searched South' })]
   const days = [[north, null, 100], [north, before, 30], [south, before, 70], [south, null, 50]]
-  await inTurn(days, ([partner, day, price]) => make('sale.order', { partner_id: partner, ...(day ? { date_order: day } : {}), line_ids: [[0, 0, { name: 'Searched line', price }]] }))
+  await inTurn(days, ([partner, day, price]) => make('sale.order', { partner_id: partner, state: 'sale', ...(day ? { date_order: day } : {}), line_ids: [[0, 0, { name: 'Searched line', price }]] }))
 }
 
 // Words typed and taken from the lines under them, without the mouse.
@@ -149,4 +152,104 @@ export async function searchField(given) {
   await groupTwice(given, orders)
   await startWithSearch(given, orders)
   await compareTimes(given, orders)
+}
+
+// ---- narrowing while one types, and a part of a list by its places ----------------------------------------------------------------
+
+const TYPED = 'Typed walk'
+const TYPED_NAMES = Array.from({ length: 25 }, (_, at) => `${TYPED} ${String(at + 1).padStart(2, '0')}`)
+// The names of those records on the screen, in its order; `one`: a row of the table, or a card of a phone.
+const typedNames = async (page, one) => (await page.run(`[...document.querySelectorAll('${one}')].map((row) => row.textContent)`)).map((text) => text.match(/Typed walk \d\d/u)?.[0] || text.trim())
+const counterOf = (page) => page.run(`document.querySelector('.pager-text')?.textContent.replace(/\\s/gu, '') || ''`)
+// Letters as a keyboard sends them to where the cursor is.
+const typeKeys = (page, text) => inTurn([...text], (letter) => page.send('Input.insertText', { text: letter }))
+// Types other places in the counter: what stood there is selected, so that the first letter takes its place.
+async function showPlaces({ page, until }, places) {
+  await page.click('.places')
+  await until('the box in the counter', () => page.run(`document.activeElement?.matches('.places-box')`))
+  await page.send('Input.insertText', { text: places })
+  await page.look('.places-box')
+  await page.press('Enter')
+}
+
+// The records follow what is typed, with no Enter; the field keeps the keyboard, the address says nothing of it, and Escape brings
+// back what was there.
+async function narrowByLetters({ page, until }, one) {
+  const shown = () => typedNames(page, one)
+  const [all, address] = [await shown(), await page.run('location.hash')]
+  await focusField(page)
+  await typeKeys(page, TYPED)
+  await until('the records of that name', async () => (await shown()).join() === TYPED_NAMES.join())
+  await page.look('.search-offers')
+  await typeKeys(page, ' 07')
+  await until('the one record typed further', async () => (await shown()).join() === `${TYPED} 07`)
+  if (!(await page.run(`document.activeElement?.matches('.search') && document.activeElement.selectionStart === ${TYPED.length + 3}`))) {
+    page.wrong('the search field lost the keyboard or its cursor while the records changed')
+  }
+  if ((await page.run('location.hash')) !== address || (await page.count('.facet'))) {
+    page.wrong('what was only typed stands in the address or as a chip')
+  }
+  await page.press('Escape')
+  await until('the list as it was', async () => (await shown()).join() === all.join())
+  if ((await page.run(`document.querySelector('.searchbox .search').value`)) !== '') {
+    page.wrong('Escape brought the list back but left the words')
+  }
+  // Enter makes the chip of it.
+  await typeKeys(page, TYPED)
+  await page.press('Enter')
+  await until('the records of the chip', async () => (await shown()).join() === TYPED_NAMES.join() && (await page.count('.facet.words')) === 1)
+}
+
+async function showByPlaces({ page, until }, one) {
+  const showing = async (from, to) => until(`the records ${from} to ${to}`, async () => (await typedNames(page, one)).join() === TYPED_NAMES.slice(from - 1, to).join())
+  await showPlaces({ page, until }, '5-14')
+  await showing(5, 14)
+  await page.look('.places.chosen')
+  if ((await counterOf(page)) !== '5-14×/25') {
+    page.wrong(`the counter says ${await counterOf(page)} of the records 5 to 14`)
+  }
+  await page.reload()
+  await showing(5, 14)
+  await showPlaces({ page, until }, '20-90')
+  await showing(20, 25)
+  await page.click('.places-all')
+  await showing(1, 25)
+}
+
+// Types in a list and in its counter, on a computer and on a phone, and deletes exactly the records whose places were typed.
+export async function narrowList({ page, menus, boss, ask, until }) {
+  const { id } = actionsOf(menus).find((one) => /contacts/iu.test(one.way))
+  await ask(boss, '/models/res.partner/create', { values: TYPED_NAMES.map((name) => ({ name })) })
+  const list = `/a/${id}?v=list&o=name`
+  await onPhone(page, 390, async () => {
+    page.at('typing in a list on a phone')
+    await page.go(list)
+    await page.reload()
+    await narrowByLetters({ page, until }, '.list-card')
+    await showByPlaces({ page, until }, '.list-card')
+  })
+  page.at('typing in a list')
+  await page.go(list)
+  await page.reload()
+  await narrowByLetters({ page, until }, '.record-row')
+  await showByPlaces({ page, until }, '.record-row')
+
+  page.at('deleting the records whose places were typed')
+  await showPlaces({ page, until }, '1-10')
+  await until('ten records', async () => (await page.count('.record-row')) === 10)
+  await page.click('.places') // and with the arrow the next ten
+  await page.press('Escape')
+  await page.click('.pager > .btn:last-child')
+  await until('the next ten', async () => (await typedNames(page, '.record-row')).join() === TYPED_NAMES.slice(10, 20).join())
+  await page.click('thead .check input')
+  await page.click('.cp .btn.danger')
+  await page.look('.dialog .btn.danger')
+  await page.click('.dialog .btn.danger')
+  const left = [...TYPED_NAMES.slice(0, 10), ...TYPED_NAMES.slice(20)]
+  await until('the list without them', async () => (await counterOf(page)).endsWith('/15'))
+  const { records } = await ask(boss, '/models/res.partner/search', { domain: [['name', 'like', TYPED]], fields: ['name'], order: 'name' })
+  if (records.map((one) => one.name).join() !== left.join()) {
+    page.wrong(`other records than the ten shown were deleted: ${records.map((one) => one.name).join()} are left`)
+  }
+  await page.look('.places.chosen')
 }

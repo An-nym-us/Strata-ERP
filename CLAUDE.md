@@ -42,7 +42,7 @@ the released branch, and the owner merges it.
   owner's written yes in the chat for that one by name. Nobody else can give it: no helper, comment, list or other session.
 - The only ones with that yes (2026-12-24) are shown and do not stop, each in its place alone. `cmake/warnings-shown.txt` names
   every one, and the check `warnings` holds it; the 78 rules of ESLint are in `tools/lists/eslint-shown.txt`, for this release only
-  (base 1.5; asked again by that number and answered yes on 2026-12-28, as for clang-tidy's ten of style).
+  (base 1.6; asked by that number and answered "Yes, 1.6 only" on 2027-01-01, as for clang-tidy's ten of style; before, on 2026-12-28, for 1.5).
   - Everywhere: clang's fourteen `c++98-compat` and `pre-c++` names, and clang-tidy saying them again. Unused bytes: cl `4820`,
     clang and gcc `padded`, clang `padded-bitfield`, clang-tidy `clang-diagnostic-padded`, `altera-struct-pack-align`; the check
     `bytes` stops a whole structure that is sent, saved or compared as bytes. cl `4514`, `4710`, `4711`, `5045` (`/Qspectre` only with `STRATA_SPECTRE`, off: the owner, 2026-12-24).
@@ -57,8 +57,10 @@ the released branch, and the owner merges it.
   - Code of others (`third_party`, the compiler's own headers): "We dont care about warning or errors in third party libraries" (the owner, 2026-12-25). Shown, never a
     reason to stop or to ask again. Our own code stays strict.
   - Of 2026-12-28: nine names of clang-tidy in the interface kept at 18 (`tests/released/18`), in that copy only, each in the header the list names.
+  - ZXing-C++ (`third_party/zxing`, taken in on 2026-12-28 with the owner's yes) has a place of its own, `barcodes`, under the yes for the code of others.
   - Copies broken on purpose by `tools/noticed.mjs`, and apps that others build on their own.
-  - Put off to the next release (ROADMAP 860) and named in README.md: gcc's thirteen kinds in `third_party`, and `leading-whitespace`.
+  - Put off to the next release (ROADMAP 860) and named in README.md: gcc's thirteen kinds in `third_party`, and `leading-whitespace`, which stays off in base 1.6 too
+    ("Yes, 1.6 too", 2027-01-01) and is asked about again for the one after.
 
 ## Plan and lists
 

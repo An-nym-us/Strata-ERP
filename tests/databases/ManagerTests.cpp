@@ -131,6 +131,13 @@ namespace
 		std::string Said{};
 		std::thread Thread{};
 	};
+
+	// The key in the address the manager says it is at.
+	std::string KeyTo(const Databases::FDatabaseManager& Manager)
+	{
+		const std::string Address = Manager.Address();
+		return Address.substr(Address.find('=') + 1); // all of it where none is asked for
+	}
 } // namespace
 
 FOwnUser::FOwnUser(bool bSuperuser) noexcept(false)
@@ -235,7 +242,7 @@ FManagedWorld::FManagedWorld(bool bSuperuser) noexcept(false)
 	Door.AnswerWith(Databases::AnswersOfDatabases(Work.Options.DatabaseFilter, Servers, Manager));
 	std::string ErrorText;
 	CHECK(Door.Start("127.0.0.1", 0, ErrorText));
-	Key = {{"Cookie", "strata_manager=" + Manager->Key()}};
+	Key = {{"Cookie", "strata_manager=" + KeyTo(*Manager)}};
 	EnterManager();
 }
 
@@ -390,7 +397,7 @@ namespace
 		// Another of these is another server. `WaitOut`: in place of waiting before a guess is looked at.
 		std::unique_ptr<Databases::FDatabaseManager> Manager(const std::function<void(std::chrono::milliseconds)>& WaitOut = {}) const
 		{
-			Databases::FWorkSetup Setup{.Options = Options, .Program = {}, .Words = {}};
+			Databases::FWorkSetup Setup{.Options = Options, .Program = {}, .Words = {}, .Share = 0}; // a test's few bytes come in on a nearly full disk too
 			if (WaitOut)
 			{
 				Setup.WaitOut = WaitOut;
@@ -465,7 +472,7 @@ namespace
 			const auto From = [&](const char* Address, const char* Name, const char* Passed = "", bool bKey = true)
 			{
 				const auto Manager = Gate.Manager();
-				return Manager->IsFor({{Server::RemoteAddress, Address}, {Server::HostName, Name}, {Server::PassedOn, Passed}, {"Cookie", bKey ? "strata_manager=" + Manager->Key() : ""}});
+				return Manager->IsFor({{Server::RemoteAddress, Address}, {Server::HostName, Name}, {Server::PassedOn, Passed}, {"Cookie", bKey ? "strata_manager=" + KeyTo(*Manager) : ""}});
 			};
 			for (const char* Address : {"127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"})
 			{
@@ -480,12 +487,35 @@ namespace
 			CHECK(!From("127.0.0.1", "localhost", "", false));
 			const auto One = Gate.Manager();
 			const auto Next = Gate.Manager();
-			CHECK(One->Key().size() == 32 && One->Key() != Next->Key()); // another for each start
-			CHECK(!One->IsFor({{Server::RemoteAddress, "127.0.0.1"}, {Server::HostName, "localhost"}, {"Cookie", "strata_manager=" + Next->Key()}}));
+			CHECK(KeyTo(*One).size() == 32 && KeyTo(*One) != KeyTo(*Next)); // another for each start
+			CHECK(!One->IsFor({{Server::RemoteAddress, "127.0.0.1"}, {Server::HostName, "localhost"}, {"Cookie", "strata_manager=" + KeyTo(*Next)}}));
 			Gate.Options.bManagerEverywhere = true;
 			CHECK(From("10.0.0.7", "erp.example.com", "1", false) && !From("", "erp.example.com"));
 			Gate.Options.bDatabaseManager = false;
 			CHECK(!From("10.0.0.7", "erp.example.com") && !From("127.0.0.1", "localhost"));
+		});
+		Run("database manager: whoever opens its address on this computer is given its key where no script reads it, and led on without it (1052)", []
+		{
+			FGate Gate;
+			const auto Manager = Gate.Manager();
+			const auto Open = [&](const std::string& Path, const std::string& Query, const char* Name = "localhost", const char* Encrypted = "")
+			{ return Manager->LetIn(Path, {{Server::RemoteAddress, "127.0.0.1"}, {Server::HostName, Name}, {Server::QueryString, Query}, {Server::EncryptedConnection, Encrypted}}); };
+			const std::string Key = KeyTo(*Manager);
+			const Server::FReply Opened = MustBeThere(Open("/databases", "key=" + Key));
+			CHECK(Opened.Status == 303 && Opened.Body.empty());
+			CHECK_EQ(Opened.Header("Location"), "/web#/databases");
+			CHECK_EQ(Opened.Header("Set-Cookie"), "strata_manager=" + Key + "; Path=/; HttpOnly; SameSite=Strict");
+			CHECK_EQ(Opened.Header("Cache-Control"), "no-store");
+			CHECK_EQ(MustBeThere(Open("/databases", "key=" + Key, "localhost", "1")).Header("Set-Cookie"), "__Host-strata_manager=" + Key + "; Path=/; HttpOnly; SameSite=Strict; Secure");
+			for (const std::string& Wrong : FStrings{"", Key, "key=", "key=" + Key.substr(1), "key=" + Key + "&x=1", "Key=" + Key, "x=1&key=" + Key})
+			{
+				CHECK(!Open("/databases", Wrong));
+			}
+			CHECK(!Open("/", "key=" + Key) && !Open("/databases/", "key=" + Key) && !Open("/databases", "key=" + Key, "erp.example.com"));
+			Gate.Options.bManagerEverywhere = true;
+			const auto Everybodys = Gate.Manager();
+			CHECK_EQ(Everybodys->Address(), "/web#/databases");
+			CHECK(!Everybodys->LetIn("/databases", {{Server::RemoteAddress, "10.0.0.7"}, {Server::HostName, "erp.example.com"}, {Server::QueryString, "key=guessed"}}));
 		});
 		Run("database manager: a public demo has none, for nobody and on no path, whatever else the settings say", []
 		{
@@ -504,7 +534,7 @@ namespace
 				const std::shared_ptr<Databases::FDatabaseManager> Manager = Gate.Manager();
 				const auto Door = Databases::AnswersOfDatabases("%d", Gate.Servers, Manager);
 				Server::FHeaders Holder = PassOf(*Manager);
-				Holder.emplace_back("Cookie", "strata_manager=" + Manager->Key());
+				Holder.emplace_back("Cookie", "strata_manager=" + KeyTo(*Manager));
 				int Answered = 0;
 				for (const std::string& Path : Paths)
 				{
@@ -870,6 +900,33 @@ namespace
 			CHECK(Has(Post(*Other, "/upload/" + Empty + "/0", "0").Body, "not being sent any more"));
 			CHECK_EQ(Gate.Kept(), 0);
 			CHECK_EQ(PQntuples(Databases::FManagerState(Gate.Options).Connect()->RunPrepared("SELECT 1 FROM strata_manager.upload", Core::FParams(), "counting the uploads").get()), 0);
+		});
+		Run("database manager: a file kept here whose note another server took away goes after a week, and one that is noted stays (453)", []
+		{
+			if (!KeepsInPostgres())
+			{
+				return;
+			}
+			const FGate Gate;
+			const auto Manager = Gate.Manager();
+			const auto Send = [&]
+			{
+				const std::string Id = JsonOf(Manager->Answer("POST", Place + "/upload", R"({"size": 10})", PassOf(*Manager))).at("id");
+				CHECK_EQ(Manager->Answer("POST", Place + "/upload/" + Id + "/0", "012", PassOf(*Manager)).Status, 200);
+			};
+			const auto Note = [&](Core::FSqlView Statement)
+			{ std::ignore = Databases::FManagerState(Gate.Options).Connect()->RunPrepared(Statement, Core::FParams(), "changing the notes as another server does"); };
+			Send();
+			Send();
+			CHECK_EQ(Gate.Kept(), 2);
+			Note("DELETE FROM strata_manager.upload WHERE file = (SELECT file FROM strata_manager.upload LIMIT 1)");
+			Note("UPDATE strata_manager.upload SET until = until + interval '30 days'");
+			Manager->MoveClockForTests(std::chrono::hours((24 * 7) - 1));
+			CHECK_EQ(Manager->Answer("GET", Place, "", PassOf(*Manager)).Status, 200);
+			CHECK_EQ(Gate.Kept(), 2);
+			Manager->MoveClockForTests(std::chrono::hours(2));
+			CHECK_EQ(Manager->Answer("GET", Place, "", PassOf(*Manager)).Status, 200);
+			CHECK_EQ(Gate.Kept(), 1);
 		});
 		Run("database manager: no more than sixteen backups are sent at once", []
 		{
@@ -1672,7 +1729,7 @@ namespace
 		{
 			std::erase_if(Who, [](const auto& One)
 			{ return One.first == "Cookie"; });
-			Who.emplace_back("Cookie", "strata_manager=" + Manager->Key());
+			Who.emplace_back("Cookie", "strata_manager=" + KeyTo(*Manager));
 			Who.emplace_back("Host", "localhost:" + std::to_string(Door.Port()));
 			return Server::Request("127.0.0.1", Door.Port(), Method, Path, Body, Who, Kind);
 		}
@@ -1776,10 +1833,10 @@ namespace
 		return ServerKey == Written.substr(0, NumberAs<size_t>(Letters));
 	}
 
-	// A backup again, its contents made as small as a zip makes them, as whoever sends one may.
-	void PackAgain(const FileSystem::path& From, const FileSystem::path& To)
+	// The manifest and the records of a backup, each under its name.
+	std::vector<std::pair<std::string, std::string>> PartsOf(const FileSystem::path& Backup)
 	{
-		const std::string Bytes = TextOf(From);
+		const std::string Bytes = TextOf(Backup);
 		mz_zip_archive Zip{};
 		CHECK(mz_zip_reader_init_mem(&Zip, Bytes.data(), Bytes.size(), 0) == MZ_TRUE);
 		std::vector<std::pair<std::string, std::string>> Files;
@@ -1792,7 +1849,12 @@ namespace
 			mz_free(Data);
 		}
 		mz_zip_reader_end(&Zip);
-		WriteZip(To, Files);
+		return Files;
+	}
+	// A backup again, its contents made as small as a zip makes them, as whoever sends one may.
+	void PackAgain(const FileSystem::path& From, const FileSystem::path& To)
+	{
+		WriteZip(To, PartsOf(From));
 	}
 
 	// The one value a question of the database is answered with.
@@ -3053,7 +3115,7 @@ namespace
 				// one connected nor another gets in, and PostgreSQL's other users do not either.
 				CHECK_ERROR("could still change", Core::TakeRestored(As, Owner.Restoring));
 				Core::EndRestore(Owner.AsUser(), {Name}, Owner.Restoring, "");
-				CHECK_ERROR("staying", Stranger.RunStatement("SELECT 1", "staying"));
+				CHECK_ERROR("the connection to the database was lost", Stranger.RunStatement("SELECT 1", "staying"));
 				CHECK_ERROR("could not connect", std::ignore = Core::FPostgresConnection(Owner.AsUser(Owner.Restoring) + " dbname=" + Name));
 				Core::RefuseWhileUsed(Owner.AsUser(), Name);
 				std::string Said;
@@ -3169,6 +3231,36 @@ namespace
 			CHECK_EQ(Ended["problem"], "it did not go well: the server's log says why");
 			CHECK(World.AllOfUser().empty());
 		});
+		Run("database manager: a backup holds neither the servers that work with the database nor which transactions changed something nor wrong passwords, but all else", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("backups are PostgreSQL's");
+				return;
+			}
+			const FOwnUser Owner;
+			const FOwnFolder Own("no_servers");
+			Databases::FWorkSetup Setup;
+			Owner.Into(Setup.Options);
+			Setup.Options.DataFolder = Core::Utf8Of(Own.Path);
+			const std::string Source = Owner.Before + "source";
+			Databases::FDatabaseServers Servers({.Program = StrataProgram(), .Words = [](const std::string&)
+			{ return FStrings{"serves nothing"}; }},
+			                                    []() noexcept
+			{ return FStrings(); });
+			Databases::FManagerState State(Setup.Options);
+			Databases::FDatabasesTurn Turn(State, "backup", Source, std::chrono::hours(1));
+			Core::MakeDatabase(Owner.AsUser(), Source);
+			Core::FPostgresConnection(Owner.AsUser() + " dbname=" + Source, "", true).RunStatement("INSERT INTO strata_server VALUES (1, 'one', clock_timestamp()); INSERT INTO strata_wrong_password VALUES ('one', 1, 1); INSERT INTO strata_app VALUES ('base')", "making what is backed up");
+			std::string Records;
+			Databases::FDatabaseWork(Setup, Servers, Turn).Backup(Source, false, [&](const FileSystem::path& Made)
+			{ Records = PartsOf(Made).at(1).second; });
+			// pg_dump writes at the front of a table's rows, in words, how they are to be brought back.
+			CHECK(Has(Records, "COPY public.strata_app ") && Has(Records, "CREATE TABLE public.strata_server "));
+			CHECK(!Has(Records, "COPY public.strata_server ") && !Has(Records, "COPY public.strata_change "));
+			CHECK(!Has(Records, "strata_wrong_password")); // neither its rows nor the table, which opening the database makes
+			Core::RemoveDatabase(Owner.AsUser(), Source, std::nullopt, std::chrono::minutes(10));
+		});
 		Run("database manager: a made-up backup with a function in it, or with far more in it than its size, is refused whole and nothing of it is left (513)", []
 		{
 			if (!OnPostgres())
@@ -3181,6 +3273,7 @@ namespace
 			Databases::FWorkSetup Setup;
 			Owner.Into(Setup.Options);
 			Setup.Options.DataFolder = Core::Utf8Of(Own.Path);
+			Setup.Share = 0;
 			Setup.Options.DatabaseFilter = Owner.Before + "%d"; // else no name is one an address opens, and each is refused before it is begun
 			Setup.RemovalPatience = std::chrono::minutes(10);
 			Setup.Options.RestorePassword = "it's a \\ good one: \u00E9";

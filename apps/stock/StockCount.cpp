@@ -323,7 +323,11 @@ namespace
 			Count.Env().Atomic([&]
 			{ Said = Post(Count, false); });
 		}
-		// review: a clash the server would run again is caught here too, and then waits for an administrator needlessly
+		catch (const FFault&)
+		{
+			throw; // a fault of the server is no reason to wait for an administrator, who would only meet it again
+		}
+		// review: a clash is caught here too; the server sees that there was one, and does the whole request again
 		catch (const FError&)
 		{
 			if (MayKnowStock(Count))

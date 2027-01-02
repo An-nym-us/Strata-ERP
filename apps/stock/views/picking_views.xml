@@ -152,6 +152,7 @@
                     <button name="action_validate" string="Validate" type="object" class="btn-primary" invisible="state in ('draft', 'done', 'cancel') or must_ask_approval or approval_state == 'to_approve'" help="The stock is where it goes from now on. When less is ready than was asked for, or goods are past their expiration date, you are asked first."/>
                     <button name="action_assign" string="Check Availability" type="object" invisible="state not in ('confirmed', 'waiting', 'assigned') or availability == 'full'" help="Hold back the stock that is free now for this transfer."/>
                     <button name="do_unreserve" string="Unreserve" type="object" invisible="state not in ('confirmed', 'waiting', 'assigned') or availability == 'none'" help="Let go of the stock held back for this transfer. What is picked stays."/>
+                    <button name="action_split_transfer" string="Split" type="object" invisible="state not in ('confirmed', 'waiting', 'assigned') or availability != 'partial'" help="What is ready stays on this transfer. The rest goes to a new one, and waits there."/>
                     <button name="action_cancel" string="Cancel" type="object" invisible="state in ('done', 'cancel')" confirm="Cancel this transfer? The stock held back for it is let go of."/>
                     <field name="state" widget="statusbar"/>
                     <field name="has_expired_lots" groups="stock.group_production_lot" invisible="1"/>
@@ -162,7 +163,7 @@
                     <p groups="stock.group_production_lot" invisible="not has_expired_lots">Goods past their expiration date would go with this transfer. Detailed Operations shows which: take another lot there, or validate it all the same.</p>
                     <div name="button_box" class="oe_button_box">
                         <button type="linked" name="stock.move.picking_id" string="Moves" icon="moves" action="%(action_transfer_moves)d" invisible="state == 'draft'"/>
-                        <button type="linked" name="stock.picking.backorder_id" string="Backorders" icon="clock" action="%(action_transfer_backorders)d" invisible="state != 'done'"/>
+                        <button type="linked" hide_empty="1" name="stock.picking.backorder_id" string="Backorders" icon="clock" action="%(action_transfer_backorders)d" invisible="state != 'done'"/>
                     </div>
                     <h1>
                         <field name="priority" widget="priority"/>
@@ -262,17 +263,9 @@
         <field name="search_view_id" ref="view_picking_search"/>
         <field name="help" type="html"><p>Nothing to move inside.</p><p>An internal transfer brings goods from one of your places to another: from a shelf to the packing zone, or to another warehouse.</p></field>
     </record>
-    <record id="action_picking_all" model="ir.actions.act_window">
-        <field name="name">Transfers</field>
-        <field name="res_model">stock.picking</field>
-        <field name="view_mode">list,kanban,calendar,graph,pivot,activity,form</field>
-        <field name="search_view_id" ref="view_picking_search"/>
-        <field name="help" type="html"><p>No transfers yet.</p><p>Everything received, delivered or moved inside is a transfer.</p></field>
-    </record>
 
     <menuitem id="menu_stock_operations" name="Operations" parent="menu_stock_root" sequence="8" groups="stock.group_stock_user"/>
     <menuitem id="menu_picking_receipts" name="Receipts" parent="menu_stock_operations" action="action_picking_receipts" sequence="10" groups="stock.group_stock_user"/>
     <menuitem id="menu_picking_deliveries" name="Deliveries" parent="menu_stock_operations" action="action_picking_deliveries" sequence="20" groups="stock.group_stock_user"/>
     <menuitem id="menu_picking_internal" name="Internal Transfers" parent="menu_stock_operations" action="action_picking_internal" sequence="30" groups="stock.group_stock_multi_locations"/>
-    <menuitem id="menu_picking_all" name="All Transfers" parent="menu_stock_operations" action="action_picking_all" sequence="40" groups="stock.group_stock_user"/>
 </odoo>

@@ -5,13 +5,16 @@
 #include "Strata/Server.h"
 #include "access/Access.h"
 #include "basics/Values.h"
+#include "basics/Version.h"
 #include "models/Definitions.h"
 #include "models/Field.h"
 #include "models/ModelClass.h"
 #include "models/Registry.h"
+#include "server/ServerLive.h"
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
 #include "storage/Store.h"
+#include "views/ViewForUser.h"
 
 #include <algorithm>
 #include <array>
@@ -116,8 +119,7 @@ namespace Strata::Server
 					Json["open"] = true;
 				}
 				static const st_name PictureField = MakePermanentName("image_1920");
-				// untested (>= as >): no model has its picture as its first field (res.partner's, which res.users has too, comes after the name)
-				if ((Field.LinkedModel != nullptr) && Field.LinkedModel->Find(PictureField) >= 0)
+				if ((Field.LinkedModel != nullptr) && (Field.LinkedModel->FieldNamed(PictureField) != nullptr))
 				{ // people, mostly: they are shown with their face
 					Json["pictured"] = true;
 				}
@@ -128,8 +130,9 @@ namespace Strata::Server
 					Json["colored"] = true;
 				}
 			}
-			if (Field.Inverse != 0U)
-			{
+			const Core::FField* const Back = (Field.LinkedModel != nullptr) ? Field.LinkedModel->FieldNamed(Field.Inverse) : nullptr;
+			if ((Back != nullptr) && IsVisibleToUser(Field.LinkedModel, *Back))
+			{ // one that is not there for the person asking is not named either (653)
 				Json["inverse"] = NameToText(Field.Inverse);
 			}
 			if (Field.Type == ST_F_MANY2ONE)
@@ -142,44 +145,14 @@ namespace Strata::Server
 		FJson ChoicesJson(const FModelClass* Model, const Core::FField& Field)
 		{
 			FJson Choices = FJson::array();
-			for (const auto& [Value, Label] : Field.Selection)
+			for (const auto& [Value, Label] : Core::ChoicesShown(FRequest::AskingEnv(), Model, Field))
 			{
-				const bool bModels = (Field.ModelsWith != 0U) || Field.Type == ST_F_REFERENCE;
-				const FModelClass* const Target = bModels ? FRequest::AskingEnv()->ModelRegistry->Get(Core::FindPermanentName(Value)) : nullptr;
-				if (bModels)
-				{ // the models the person asking may link to: the others are not named
-					if ((Target == nullptr) || !Core::IsOperationAllowed(FRequest::AskingEnv(), Target, ST_PERM_READ))
-					{
-						continue;
-					}
-				}
 				FJson Choice = FJson::object();
 				Choice["value"] = Value;
-				Choice["label"] = (Field.ModelsWith != 0U) && (Target != nullptr) ? DeclaredText(Target, "model", Target->Description) : DeclaredText(Model, "selection." + NameToText(Field.Name) + "." + Value, Label);
+				Choice["label"] = Label;
 				Choices.push_back(std::move(Choice));
 			}
 			return Choices;
-		}
-
-		// What a value of the field has to be.
-		void DescribeLimits(FJson& Json, const Core::FField& Field)
-		{
-			if (Field.Digits >= 0)
-			{
-				Json["digits"] = Field.Digits;
-			}
-			if (Field.Size != 0U)
-			{
-				Json["size"] = Field.Size;
-			}
-			if (!Field.CurrencyField.empty())
-			{
-				Json["currency_field"] = Field.CurrencyField;
-			}
-			if (!Field.Domain.empty())
-			{
-				Json["domain"] = Field.Domain;
-			}
 		}
 
 		// Whether every field a path like "order_id.name" goes through is there for the user: one that is not is not named.
@@ -197,6 +170,28 @@ namespace Strata::Server
 				Path = DotAt == std::string_view::npos ? std::string_view() : Path.substr(DotAt + 1);
 			}
 			return true;
+		}
+
+		// What a value of the field has to be. Fields that are not there for the user are named neither as an amount's
+		// currency nor in the domain of a link (1133).
+		void DescribeLimits(FJson& Json, const FModelClass* Model, const Core::FField& Field)
+		{
+			if (Field.Digits >= 0)
+			{
+				Json["digits"] = Field.Digits;
+			}
+			if (Field.Size != 0U)
+			{
+				Json["size"] = Field.Size;
+			}
+			if (!Field.CurrencyField.empty() && IsPathShown(Model, Field.CurrencyField))
+			{
+				Json["currency_field"] = Field.CurrencyField;
+			}
+			if (!Field.Domain.empty())
+			{
+				Json["domain"] = Core::ConditionFor(FRequest::AskingEnv(), Model, Field.Domain, Field.LinkedModel);
+			}
 		}
 
 		// What a computed field is worked out from: what the user is told of it, as a field kept from them is not named (595).
@@ -218,6 +213,15 @@ namespace Strata::Server
 			}
 		}
 
+		// What to use in place of a field or method that a later version no longer has.
+		void SayDeprecated(FJson& Json, std::string_view Kind, const std::string& Name)
+		{
+			if (std::string Text = Core::DeprecationOf(Kind, Name); !Text.empty())
+			{
+				Json["deprecated"] = std::move(Text);
+			}
+		}
+
 		FJson FieldJson(const FModelClass* Model, const Core::FField& Field)
 		{
 			FJson Json = FJson::object();
@@ -230,7 +234,7 @@ namespace Strata::Server
 				Json["help"] = DeclaredText(Model, "help." + Name, Field.Help);
 			}
 			Json["required"] = Field.Required();
-			Json["readonly"] = HasFlag(Field.Flags, ST_FF_READONLY);
+			Json["readonly"] = Field.IsReadOnly();
 			Core::FStorePath Through;
 			const Core::FField& Kept = Core::KeptField(Model, Field, Through);
 			Json["sortable"] = (!Kept.Computed() || Kept.Stored()) && Field.Type != ST_F_REFERENCE; // and grouped by: the database has it, and what it has is what is shown
@@ -250,7 +254,7 @@ namespace Strata::Server
 				Json["level"] = Levels.at(static_cast<size_t>(Setting->Level));
 				Json["secret"] = Setting->bSecret;
 			}
-			DescribeLimits(Json, Field);
+			DescribeLimits(Json, Model, Field);
 			if (Field.Computed())
 			{
 				DescribeComputed(Json, Model, Field);
@@ -259,6 +263,7 @@ namespace Strata::Server
 			{
 				Json["kept_on"] = NameToText(Field.ParentModel);
 			}
+			SayDeprecated(Json, "field", Model->NameText + "." + Name);
 			if (IsAdministrator())
 			{
 				Json["apps"] = Field.Apps;
@@ -276,6 +281,7 @@ namespace Strata::Server
 			Json["order"] = Order.empty() ? "id" : Order;
 			Json["abstract"] = Model->bAbstract;
 			Json["transient"] = Model->bTransient;
+			SayDeprecated(Json, "model", Model->NameText);
 			return Json;
 		}
 
@@ -301,6 +307,7 @@ namespace Strata::Server
 				Method["args"] = std::move(Args);
 				Method["returns"] = SigName(MethodSignature & 15U);
 				Method["remote"] = IsCallableFromOutside(Model, Id, Name, MethodSignature);
+				SayDeprecated(Method, "method", Model->NameText + "." + Name);
 				if (IsAdministrator())
 				{
 					Method["apps"] = Model->Chains.AppsOf(Id); // newest override first
@@ -369,6 +376,7 @@ namespace Strata::Server
 	{
 		FJson Json = FJson::object();
 		Json["name"] = "strata";
+		Json["version"] = Core::StrataVersion;
 		Json["interface"] = STRATA_ABI_VERSION;
 		if (IsAdministrator())
 		{
@@ -382,6 +390,7 @@ namespace Strata::Server
 		Json["default_limit"] = DefaultLimit;
 		const FModelClass* const Inbox = ClientRequest.Env()->ModelRegistry->Get(FindPermanentName("mail.notification"));
 		Json["inbox"] = (Inbox != nullptr) && IsOperationAllowed(ClientRequest.Env(), Inbox, ST_PERM_READ); // whether the top bar's bell and clock have something to show this person
+		Json["screens"] = MarkOfScreens(ClientRequest.Env());                                               // to ask with whether any screen's XML was changed since (POST /api/live)
 		Json["languages"] = Host::Languages();                                                              // those the apps have texts for, besides the one they are written in
 		return Json;
 	}

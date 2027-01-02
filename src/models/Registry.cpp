@@ -10,8 +10,10 @@
 
 #include "basics/KeptToTheEnd.h"
 #include "basics/Text.h"
+#include "basics/Version.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -57,6 +59,7 @@ namespace Strata::Core
 		ModelClass->Name = Definition.Name;
 		ModelClass->NameText = NameToText(Definition.Name);
 		ModelClass->OriginApp = App;
+		ModelClass->bFromRecords = Definition.bFromRecords;
 		ModelClass->Abi.index = NumberAs<uint32_t>(Models.size());
 		const FVal* Abs = Definition.Attr(AttributeNames().Abstract);
 		ModelClass->bAbstract = (Abs != nullptr) && IsTrue(*Abs);
@@ -170,10 +173,24 @@ namespace Strata::Core
 		}
 	}
 
+	uint64_t FRegistry::NextSerialNumber() noexcept
+	{
+		static constinit std::atomic<uint64_t> Last{0};
+		return ++Last;
+	}
+
 	void FRegistry::AddApp(const FAppDef& App)
 	{
 		Apps.push_back(&App);
 		for (const FModelDef& Definition : App.Models)
+		{
+			Add(Definition);
+		}
+	}
+
+	void FRegistry::AddDeclared(std::shared_ptr<const FAppDef> Parts)
+	{
+		for (const FModelDef& Definition : RequirePointed(FromRecords.emplace_back(std::move(Parts)).get()).Models)
 		{
 			Add(Definition);
 		}
@@ -323,9 +340,50 @@ namespace Strata::Core
 		SetupWatchedSlots(*this);
 		SetupRecordRules(*this);
 		SetupSettings();
+		WarnOfDeprecated();
 		for (const auto& Model : Models)
 		{
 			ShowToApps(*Model);
+		}
+	}
+
+	// Says which apps build on something a later Strata no longer has: they override it, or work a field out from it. What an
+	// app only reads or calls inside its code is not seen here.
+	void FRegistry::WarnOfDeprecated()
+	{
+		for (const FDeprecated& One : Deprecations())
+		{
+			const size_t Space = One.What.find(' ');
+			const size_t DotAt = One.What.rfind('.');
+			const std::string Kind = One.What.substr(0, Space);
+			const FModelClass* const Model = Kind == "field" || Kind == "method" ? Get(FindPermanentName(One.What.substr(Space + 1, DotAt - Space - 1))) : nullptr;
+			if (Model == nullptr)
+			{
+				continue;
+			}
+			const st_name Name = FindPermanentName(One.What.substr(DotAt + 1));
+			std::set<std::string> Users;
+			std::string Origin;
+			if (const FField* const Field = Kind == "field" ? Model->FieldNamed(Name) : nullptr)
+			{
+				Origin = Field->Apps.front();
+				Users.insert(Field->Apps.begin(), Field->Apps.end());
+				for (const FField::FTrigger& After : Field->Triggers)
+				{
+					Users.insert(After.Target->Fields.at(After.Slot).Apps.back());
+				}
+			}
+			else if (const uint32_t Id = Kind == "method" ? MethodFind(Name) : 0; Model->Chains.Has(Id))
+			{
+				const std::vector<std::string>& Versions = Model->Chains.AppsOf(Id); // the newest first
+				Origin = Versions.back();
+				Users.insert(Versions.begin(), Versions.end());
+			}
+			Users.erase(Origin);
+			for (const std::string& App : Users)
+			{
+				Notes.push_back({.App = App, .Text = "app '" + App + "' builds on " + DeprecationOf(Kind, One.What.substr(Space + 1)) + ". Ask whoever made it for a version that does so", .bGoes = true});
+			}
 		}
 	}
 

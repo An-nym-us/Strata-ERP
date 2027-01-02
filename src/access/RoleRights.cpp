@@ -166,6 +166,12 @@ namespace Strata::Core
 		return Made;
 	}
 
+	bool IsFirstLoginAdministrator(const Strata::FEnv& SystemEnv)
+	{
+		const FRecordset First = SystemEnv.Ref("base.user_admin", false);
+		return !First.IsEmpty() && First.Get("active").AsBool() && WithBases(SystemEnv, First.Related("group_ids").Ids()).contains(SystemEnv.Ref("base.group_system").Id());
+	}
+
 	bool RoleOnlyAdds(const Strata::FEnv& SystemEnv, st_id Role)
 	{
 		std::vector<st_id> All = BasesOf(SystemEnv, Role);

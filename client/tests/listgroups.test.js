@@ -24,7 +24,7 @@ function groupsOf(table = rows, by = ['stage', 'who']) {
   }
   const search = { fields, groupings: { value: by.map((field) => ({ field, by: '' })) }, view: { order: 'id' } }
   const data = { parts: [] }
-  return { asked, data, search, groups: useListGroups({ search, ask, data, model: 'x', names: ['who'], summed: [{ name: 'hours' }] }) }
+  return { asked, data, search, groups: useListGroups({ search, ask, data, model: 'x', names: ['who'], summed: [{ name: 'hours', field: fields.hours, sum: 'Total' }], orderNow: () => search.view.order }) }
 }
 const shown = (data) => data.parts.map((part) => (part.rest ? '...' : `${'  '.repeat(part.group.depth)}${part.group.label} ${part.group.count} ${part.group.sums.hours}${part.stretch ? ` [${part.stretch.records?.length ?? part.stretch.total}]` : ''}`))
 
@@ -36,8 +36,9 @@ test('grouped list: a group opens on the groups in it, the innermost on its reco
   await groups.open(data.parts[0]) // open already
   assert.deepEqual(shown(data), ['New 3 7', '  ada 2 5', '  bob 1 2', 'Done 2 24'])
   assert.equal(asked.length, 2)
+  assert.deepEqual(asked[0].aggregates, ['__count', 'hours:sum'])
   await groups.open(data.parts[1])
-  assert.equal(asked.at(-1).action, 'search')
+  assert.deepEqual([asked.at(-1).action, asked.at(-1).order], ['search', 'id'])
   assert.deepEqual(asked.at(-1).domain.filter(Array.isArray), [['stage', '=', 'a'], ['who', '=', 'ada']])
   assert.equal(data.parts[1].stretch.total, 2)
   await groups.open(data.parts[3])
@@ -76,6 +77,19 @@ test('grouped list: a group opens by the groupings it was made by, whatever is c
   search.groupings.value = []
   await groups.open(second)
   assert.deepEqual(data.parts.slice(-2).map((part) => part.group.path), [['b', 'bob'], ['b', null]])
+})
+
+test('grouped list: a sum of amounts says the one currency of its group, and none where there are two', async () => {
+  const asked = []
+  const ask = async (_model, _action, body) => {
+    asked.push(body.aggregates)
+    return { groups: [['ada', 2, 30, 1, 1, 2], ['bob', 2, 5, 1, 2, 2]] }
+  }
+  const price = { name: 'price', type: 'monetary', currency_field: 'coin' }
+  const search = { fields: { ...fields, price, coin: { name: 'coin', type: 'many2one', model: 'res.currency', sortable: true } }, groupings: { value: [{ field: 'who', by: '' }] } }
+  const { parts } = await useListGroups({ search, ask, data: { parts: [] }, model: 'x', names: [], summed: [{ name: 'price', field: price, sum: 'Total' }], orderNow: () => '' }).read([])
+  assert.deepEqual(asked, [['__count', 'price:sum', 'coin:min', 'coin:max', 'coin:count']])
+  assert.deepEqual(parts.map((part) => [part.group.sums.price, part.group.currencies.price]), [[30, 1], [5, 0]])
 })
 
 test('grouped list: of very many groups the first are read, the next on asking, and the last page offers no more', async () => {

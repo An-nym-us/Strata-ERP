@@ -733,7 +733,16 @@ namespace
 			CHECK_EQ(FDatetimeValue{0}.AddSeconds(-9.2e12).Micros, INT64_MIN);
 			CHECK_EQ(FDatetimeValue{INT64_MAX - 5}.AddSeconds(60).Micros, INT64_MAX);
 			CHECK_EQ(FDatetimeValue{0}.AddSeconds(1e300).Micros, INT64_MAX);
-			// The furthest are kept as they are, and read back so, also as totals the database writes out: in PostgreSQL they are its
+			// Also those are written as they are, and the last moment before 1970 is of the day before (936).
+			CHECK_EQ(FDatetimeValue{INT64_MIN}.Date().Days, LeastDays - 1);
+			CHECK_EQ(FDatetimeValue{INT64_MAX}.Date().Days, MostDays);
+			CHECK_EQ(FDatetimeValue{INT64_MIN}.ToString(), "-290308-12-21 19:59:05.224192");
+			CHECK_EQ(FDatetimeValue{INT64_MAX}.ToString(), "294247-01-10 04:00:54.775807");
+			CHECK_EQ(FDatetimeValue{-1}.ToString(), "1969-12-31 23:59:59.999999");
+			CHECK(FDatetimeValue{-Detail::MicrosPerDay}.Date().Days == -1 && FDatetimeValue{0}.Date().Days == 0);
+			CHECK(FDateValue::Of(9999, 12, 31).ToString() == "9999-12-31" && FDateValue::Of(10000, 1, 1).ToString() == "10000-01-01");
+			// No field keeps the furthest (936), but a table another program wrote may hold them. A record reads them as the first and
+			// the last day there is, as it would keep them; the totals are as the database writes them out. In PostgreSQL they are its
 			// infinities (419). The furthest days are those of the furthest moments.
 			Begin({"tedge"});
 			std::vector<st_id> Ends;
@@ -744,13 +753,21 @@ namespace
 					Ends.push_back(Base::Create(Env["t.edge"], Env.Vals({{"at", FDatetimeValue{End}}, {"day", FDateValue{Day}}})).Id());
 				}
 				Env.Commit();
+				CHECK_EQ(Env["t.edge"].Browse({Ends.at(0)}).Get("at").AsDatetime().ToString(), "0001-01-01 00:00:00");
+				CHECK_EQ(Env["t.edge"].Browse({Ends.at(1)}).Get("day").AsDate().ToString(), "9999-12-31");
 			});
+			PutRaw("t_edge", Ends.at(0), "at", FDatetimeValue{INT64_MIN});
+			PutRaw("t_edge", Ends.at(0), "day", FDateValue{LeastDays});
+			PutRaw("t_edge", Ends.at(1), "at", FDatetimeValue{INT64_MAX});
+			PutRaw("t_edge", Ends.at(1), "day", FDateValue{MostDays});
 			AsSystem([&](FEnv& Env)
 			{
 				const auto Kept = [&](size_t Which, const char* Field)
 				{ return Env["t.edge"].Browse({Ends.at(Which)}).Get(Field); };
-				CHECK(Kept(0, "at").AsDatetime().Micros == INT64_MIN && Kept(1, "at").AsDatetime().Micros == INT64_MAX);
-				CHECK(Kept(0, "day").AsDate().Days == LeastDays && Kept(1, "day").AsDate().Days == MostDays);
+				CHECK_EQ(Kept(0, "at").AsDatetime().ToString(), "0001-01-01 00:00:00");
+				CHECK_EQ(Kept(1, "at").AsDatetime().ToString(), "9999-12-31 23:59:59.999999");
+				CHECK_EQ(Kept(0, "day").AsDate().ToString(), "0001-01-01");
+				CHECK_EQ(Kept(1, "day").AsDate().ToString(), "9999-12-31");
 				const std::vector<FValue> Totals = Env["t.edge"].ReadGroup(FDomain(), {}, {"at:min", "at:max", "day:min", "day:max"}).at(0);
 				CHECK(Totals.at(0).AsDatetime().Micros == INT64_MIN && Totals.at(1).AsDatetime().Micros == INT64_MAX);
 				CHECK(Totals.at(2).AsDate().Days == LeastDays && Totals.at(3).AsDate().Days == MostDays);

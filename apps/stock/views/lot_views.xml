@@ -130,10 +130,11 @@
                         </group>
                         <group name="dates" string="Dates" invisible="not use_expiration_date and not expiration_date">
                             <field name="use_expiration_date" invisible="1"/>
-                            <field name="expiration_date"/>
-                            <field name="use_date"/>
-                            <field name="removal_date"/>
-                            <field name="alert_date"/>
+                            <!-- Dates kept from when its product had them still count, and are only shown. -->
+                            <field name="expiration_date" readonly="not use_expiration_date"/>
+                            <field name="use_date" readonly="not use_expiration_date"/>
+                            <field name="removal_date" readonly="not use_expiration_date"/>
+                            <field name="alert_date" readonly="not use_expiration_date"/>
                         </group>
                     </group>
                     <notebook>
@@ -185,7 +186,7 @@
             <xpath expr="//div[@name='button_box']" position="inside">
                 <button type="linked" name="stock.lot.product_id" icon="list" action="%(action_product_lots)d" invisible="type != 'consu' or store_by not in ('lot', 'serial')" groups="stock.group_production_lot"/>
             </xpath>
-            <xpath expr="//group[@name='sales_purchase']" position="after">
+            <xpath expr="//group[@name='logistics']" position="after">
                 <group name="storage" string="Storage" invisible="type != 'consu'">
                     <field name="is_storable" groups="!stock.group_production_lot"/>
                     <field name="store_by" groups="stock.group_production_lot"/>
@@ -319,6 +320,5 @@
     </record>
 
     <menuitem id="menu_stock_lot" name="Lots/Serial Numbers" parent="menu_stock_products" action="action_stock_lot" sequence="20" groups="stock.group_production_lot"/>
-    <menuitem id="menu_stock_at_date" name="Stock at a Date" parent="menu_stock_reporting" action="action_stock_at_date" sequence="40" groups="stock.group_stock_user"/>
     <menuitem id="menu_stock_consignment" name="Consignment Used" parent="menu_stock_reporting" action="action_consignment_report" sequence="50" groups="stock.group_tracking_owner"/>
 </odoo>

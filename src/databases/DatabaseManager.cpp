@@ -43,6 +43,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -59,6 +60,9 @@ namespace Strata::Databases
 	{
 		namespace FileSystem = std::filesystem;
 		using Server::FJson;
+
+		constexpr const char* OpeningPath = "/databases"; // what FDatabaseManager::LetIn answers
+		constexpr std::string_view OpeningWord = "key=";
 
 		std::string ValueOf(const Server::FHeaders& In, const std::string& Name)
 		{
@@ -242,6 +246,8 @@ namespace Strata::Databases
 		FImpl& operator=(FImpl&&) = delete;
 		~FImpl() = default;
 
+		// Whether who sent this may know of the manager, with the key they showed.
+		[[nodiscard]] bool IsOpenTo(const Server::Session::FSentHeaders& Sent, const std::string& Shown) const;
 		const std::string OpeningKey = Core::Crypto::Hex(Core::Crypto::RandomBytes(16)); // of its address on this computer
 		FWorkSetup Setup{};
 		std::shared_ptr<FDatabaseServers> Servers{};
@@ -734,19 +740,52 @@ namespace Strata::Databases
 		Impl->Worker = {};
 	}
 
-	const std::string& FDatabaseManager::Key() const noexcept
+	namespace
 	{
-		return Impl->OpeningKey;
+		// Of the web client, whatever answers "/".
+		std::string ManagerPage()
+		{
+			return std::string(ClientPage) + "#/databases";
+		}
+	} // namespace
+
+	std::string FDatabaseManager::Address() const
+	{
+		return Impl->Setup.Options.bManagerEverywhere ? ManagerPage() : std::string(OpeningPath) + "?" + std::string(OpeningWord) + Impl->OpeningKey;
+	}
+
+	// review: the key comes in an address, so it stands in this computer's history of pages; it is over with the next start.
+	// review: the cookie goes to whatever else answers at this name on this computer, on any port, as cookies do: it then
+	// still takes the master password
+	std::optional<Server::FReply> FDatabaseManager::LetIn(const std::string& Path, const Server::FHeaders& In) const
+	{
+		const Server::Session::FSentHeaders Sent(In);
+		const std::string Query = Sent.Of(Core::Lower(Server::QueryString).c_str());
+		if (Impl->Setup.Options.bManagerEverywhere || Path != OpeningPath || !Query.starts_with(OpeningWord) || // where everybody is let in, no key is asked for, and none given out
+		    !Impl->IsOpenTo(Sent, Query.substr(OpeningWord.size())))
+		{
+			return std::nullopt;
+		}
+		Server::FReply Reply{.Status = 303};
+		Reply.Headers.emplace_back("Location", ManagerPage());
+		Reply.Headers.emplace_back("Set-Cookie", Sent.ManagerKeyCookie(Impl->OpeningKey));
+		Reply.Headers.emplace_back("Cache-Control", "no-store");
+		return Reply;
 	}
 
 	// review: that a request seems to come from this computer is not believed (462): it also brings the word this start wrote on
 	// its console and in a file of its account's alone.
 	bool FDatabaseManager::IsFor(const Server::FHeaders& In) const
 	{
-		// A request that says nothing of where it came from came from no connection, and is not for the manager.
 		const Server::Session::FSentHeaders Sent(In);
-		const Server::FServerSettings& Options = Impl->Setup.Options;
-		return Options.bDatabaseManager && !Options.bPublicDemo && !Sent.Of("remote-address").empty() && (Options.bManagerEverywhere || (Sent.IsFromHere() && Core::Crypto::SameSecret(Sent.ManagerKey(), Impl->OpeningKey)));
+		return Impl->IsOpenTo(Sent, Sent.ManagerKey());
+	}
+
+	bool FDatabaseManager::FImpl::IsOpenTo(const Server::Session::FSentHeaders& Sent, const std::string& Shown) const
+	{
+		// A request that says nothing of where it came from came from no connection, and is not for the manager.
+		const Server::FServerSettings& Options = Setup.Options;
+		return Options.bDatabaseManager && !Options.bPublicDemo && !Sent.Of("remote-address").empty() && (Options.bManagerEverywhere || (Sent.IsFromHere() && Core::Crypto::SameSecret(Shown, OpeningKey)));
 	}
 
 	void FDatabaseManager::MoveClockForTests(std::chrono::minutes By) noexcept

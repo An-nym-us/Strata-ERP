@@ -9,6 +9,7 @@
 #include "mail/Mail.h"
 #include "mail/MailPermission.h"
 #include "mail/MailServer.h"
+#include "mail/MailWords.h"
 #include "mail/wire/Connection.h"
 #include "mail/wire/Mime.h"
 #include "mail/wire/Smtp.h"
@@ -140,7 +141,7 @@ namespace
 				return Through("mailbox " + std::to_string(Mailbox.Id()), [&]
 				{ return Mail::FRoute(Mailbox.Related("server_id"), {.User = Mailbox.Get("login").AsStr(), .Sealed = Mailbox.Get("sealed").AsStr(), .Permission = Mailbox.Related("permission_id")}); });
 			}
-			const FRecordset Server = Mail::ServerFor(Mail.Env(), Mail.Get("email_from").AsStr());
+			const FRecordset Server = Mail.Related("server_id"); // NoteWay
 			if (Server.IsEmpty())
 			{
 				throw Wire::FWireError(Wire::ETrouble::ForGood, FLocText::Format(LOCTEXT("NoServer", "No mail server is set up that sends for {0}."), Mail.Get("email_from").AsStr()));
@@ -230,7 +231,7 @@ namespace
 		const bool bLink = HoldsPasswordLink(Mail);
 		const int64_t Before = Mail.Get("tries").AsInt();
 		const int64_t Tries = Before + 1;
-		Base::Write(Mailbox, Env.Vals({{"problem", Problem && Problem->Trouble() == Wire::ETrouble::Login ? FValue(Env.Hold(Problem->what())) : FValue()}}));
+		Base::Write(Mailbox, Env.Vals({{"problem", Problem && Problem->Trouble() == Wire::ETrouble::Login ? FValue(Env.Hold(Mail::ToldOf(*Problem))) : FValue()}}));
 		if (!Problem)
 		{ // what it said is in the message: it is not kept twice
 			Base::Write(Mail, Env.Vals({{"state", "sent"}, {"failure_reason", FValue()}, {"tries", Tries}, {"taken_at", FValue()}, {"body", FValue()}, {"page", FValue()}}));
@@ -242,13 +243,13 @@ namespace
 		else if (Problem->Trouble() == Wire::ETrouble::Later && std::cmp_less(Before, Waits.size()))
 		{
 			const FDatetimeValue Next = Now().AddSeconds(static_cast<double>(Waits.at(NumberAs<size_t>(Before))));
-			Base::Write(Mail, Env.Vals({{"state", "outgoing"}, {"takes", 0}, {"taken_at", FValue()}, {"tries", Tries}, {"send_at", Next}, {"failure_reason", Env.Hold(Problem->what())}, {"body", std::string_view(Said.Body)}, {"page", std::string_view(Said.Page)}}));
+			Base::Write(Mail, Env.Vals({{"state", "outgoing"}, {"takes", 0}, {"taken_at", FValue()}, {"tries", Tries}, {"send_at", Next}, {"failure_reason", Env.Hold(Mail::ToldOf(*Problem))}, {"body", std::string_view(Said.Body)}, {"page", std::string_view(Said.Page)}}));
 			Cast<FMailMail>(Mail).WakeAt(Next);
 		}
 		else
 		{
 			const bool bUnsure = Problem->Trouble() == Wire::ETrouble::Unsure;
-			const std::string Why = bUnsure ? FLocText::Format(LOCTEXT("Unsure", "It may have arrived, nobody knows: {0}"), std::string_view(Problem->what())) : Problem->what();
+			const std::string Why = bUnsure ? FLocText::Format(LOCTEXT("Unsure", "It may have arrived, nobody knows: {0}"), std::string_view(Mail::ToldOf(*Problem))) : Mail::ToldOf(*Problem);
 			// One that surely did not go out is free to be tried again (takes 0); one that may have arrived stays taken, as
 			// one a server stopped sending does, and "Try again" leaves it (F64).
 			FVals Outcome = Env.Vals({{"state", "exception"}, {"taken_at", FValue()}, {"tries", Tries}, {"failure_reason", Env.Hold(Why)}});
@@ -284,7 +285,7 @@ namespace
 	constexpr double LongestSending = 2.0 * 3600;
 
 	// Those a server took and never said what came of them, as it stopped meanwhile: whoever has to know is told, once (723).
-	// They stay as they were noted before they went, and are not sent again.
+	// They stay noted as gone, and are not sent again.
 	void SettleStopped(const FRecordset& Letters)
 	{
 		const FRecordset Stopped = Base::Search(Letters, FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "exception"}, {.Field = "taken_at", .OperatorCode = ST_LT, .Value = Now().AddSeconds(-LongestSending)}});
@@ -292,7 +293,7 @@ namespace
 		{
 			TellItFailed(Mail);
 		}
-		Base::Write(Stopped, Letters.Env().Vals({{"taken_at", FValue()}}));
+		Base::Write(Stopped, Letters.Env().Vals({{"taken_at", FValue()}, {"failure_reason", Letters.Env().Hold(LOCTEXT("Stopped", "It may have arrived, nobody knows: the server stopped while it was being sent.").ToString())}}));
 		Letters.Env().Commit();
 	}
 
@@ -302,7 +303,7 @@ namespace
 	void NoteAsGone(const FRecordset& Mail)
 	{
 		const FEnv Env = Mail.Env();
-		FVals Noted = Env.Vals({{"state", "exception"}, {"taken_at", Now()}, {"failure_reason", Env.Hold(LOCTEXT("Stopped", "It may have arrived, nobody knows: the server stopped while it was being sent.").ToString())}});
+		FVals Noted = Env.Vals({{"state", "exception"}, {"taken_at", Now()}, {"failure_reason", Env.Hold(LOCTEXT("BeingSent", "It is being sent. If this still stands here two hours later, the server stopped meanwhile and nobody knows whether it arrived.").ToString())}});
 		if (HoldsPasswordLink(Mail))
 		{
 			Noted.Set("body", FValue());
@@ -317,6 +318,19 @@ namespace
 			}
 		}
 		Base::Write(Mail, Noted);
+	}
+
+	// Notes which server a letter goes through: its mailbox's, else the first that sends for its address. Whoever looks after
+	// the servers sees by it how each of them does.
+	void NoteWay(const FRecordset& Mail)
+	{
+		const FRecordset Mailbox = Mail.Related("mailbox_id");
+		FRecordset Server = Mailbox.Related("server_id");
+		if (Mailbox.IsEmpty() && !Mail.Get("own").AsBool())
+		{ // one whose own mailbox is gone goes through none
+			Server = Mail::ServerFor(Mail.Env(), Mail.Get("email_from").AsStr());
+		}
+		Base::Write(Mail, Mail.Env().Vals({{"server_id", Server.IsEmpty() ? FValue() : FValue::Ref(Server.Id())}}));
 	}
 
 } // namespace
@@ -356,6 +370,7 @@ void FMailMail::SendDue_Implementation()
 		}
 		const FSaid Said(Next);
 		NoteAsGone(Next);
+		NoteWay(Next);
 		// untested: in memory every connection sees what is not saved yet; on PostgreSQL "email out: while a letter goes out it is noted as gone" fails without it
 		Env().Commit();
 		SaveOutcome(Next, Carrier.Send(Next, Said), Said);

@@ -5,13 +5,13 @@
 #include <chrono>
 #include <cstdint>
 #include <mutex>
-#include <thread>
+#include <string>
 #include <vector>
 
 namespace Strata::Live
 {
 
-	bool FPresence::Renew(const FOpened& Record, int64_t Person, FMoment At)
+	bool FPresence::Renew(const FOpened& Record, int64_t Person, const std::string& Rights, FMoment At)
 	{
 		const std::scoped_lock<std::mutex> Lock(Mutex);
 		const auto People = Open.find(Record);
@@ -21,7 +21,7 @@ namespace Strata::Live
 		}
 		const auto Found = People->second.find(Person);
 		// untested (without "Found == People->second.end()"): the end of a map is nobody, and reading it is undefined, not wrong in a way a test tells
-		if (Found == People->second.end() || Found->second.Until < At || At - Found->second.Checked > Trusted)
+		if (Found == People->second.end() || Found->second.Until < At || At - Found->second.Checked > Trusted || Found->second.Rights != Rights)
 		{
 			return false;
 		}
@@ -29,7 +29,7 @@ namespace Strata::Live
 		return true;
 	}
 
-	void FPresence::Add(const FOpened& Record, int64_t Person, FMoment At)
+	void FPresence::Add(const FOpened& Record, int64_t Person, const std::string& Rights, FMoment At)
 	{
 		const std::scoped_lock<std::mutex> Lock(Mutex);
 		// Those who are gone are cleared away now and then.
@@ -44,7 +44,7 @@ namespace Strata::Live
 			std::erase_if(Open, [](const auto& One) noexcept
 			{ return One.second.empty(); });
 		}
-		Open[Record][Person] = {.Until = At + Lasts, .Checked = At};
+		Open[Record][Person] = {.Until = At + Lasts, .Checked = At, .Rights = Rights};
 	}
 
 	std::vector<int64_t> FPresence::Others(const FOpened& Record, int64_t Person, FMoment At) const
@@ -65,7 +65,7 @@ namespace Strata::Live
 		return Out;
 	}
 
-	int FPace::Next(FMoment At)
+	int FPace::Next(FMoment At, int64_t Looker)
 	{
 		const std::scoped_lock<std::mutex> Lock(Mutex);
 		const double Seconds = std::chrono::duration<double>(At - Began).count();
@@ -76,15 +76,15 @@ namespace Strata::Live
 			Wait = std::clamp(Screens / MostASecond * 1000, double{Soonest}, double{Latest});
 			Began = At;
 			Asked = 0;
+			AskedBy.clear();
 		}
-		++Asked;
+		int& Theirs = AskedBy[Looker];
+		if (Theirs < MostOfOne)
+		{
+			++Theirs;
+			++Asked;
+		}
 		return static_cast<int>(Wait);
-	}
-
-	FTurns& Looks() noexcept
-	{
-		static FTurns Turns(std::max(4, static_cast<int>(std::thread::hardware_concurrency()))); // untested (always so): the computer's
-		return Turns;
 	}
 
 } // namespace Strata::Live

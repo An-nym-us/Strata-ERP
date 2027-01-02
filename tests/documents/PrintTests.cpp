@@ -77,21 +77,21 @@ namespace
 	// A document as one text: the title, whom it is to, and its parts.
 	std::string Told(const FDocument& Document)
 	{
-		std::string Out = Document.Title + " to";
+		std::string Out = Document.Title + (Document.Barcode.empty() ? "" : " |" + Document.Barcode + "|") + " to";
 		for (const std::string& Line : Document.Addressee)
 		{
 			Out += " / " + Line;
 		}
 		for (const FPart& Part : Document.Parts)
 		{
-			Out += std::string(" # ") + std::string_view("FTSW").at(static_cast<size_t>(Part.Kind)) + " " + Part.Heading + (Part.Heading.empty() ? "" : ": ") + Part.Text;
+			Out += std::string(" # ") + std::string_view("FTSWB").at(static_cast<size_t>(Part.Kind)) + " " + Part.Heading + (Part.Heading.empty() ? "" : ": ") + Part.Text;
 			for (const Documents::FFact& Fact : Part.Facts)
 			{
 				Out += Fact.Label + "=" + Fact.Value + ";";
 			}
 			for (const Documents::FColumn& Column : Part.Columns)
 			{
-				Out += Column.Label + (Column.bRight ? ">" : "") + "|";
+				Out += Column.Label + (Column.bRight ? ">" : "") + (Column.bBarcode ? "*" : "") + "|";
 			}
 			for (const std::vector<std::string>& Row : Part.Rows)
 			{
@@ -258,6 +258,15 @@ namespace
 				CHECK_EQ(Filled("<field name=\"name\"/><field name=\"name\" nolabel=\"1\"/><p>Thank you.</p><p></p><field name=\"words\"/><something/><!-- said by nobody -->"), std::string("Paper to # W Name: S1 # W S1 # W Thank you."));
 				CHECK_EQ(Filled("<p>Words<list><field name=\"name\"/></list></p>"), std::string("Paper to # W Words")); // only a field holds a table
 				CHECK_EQ(Filled("<field name=\"line_ids\"><list><field name=\"name\"/><field name=\"weight\"/><field name=\"count\" string=\"Pieces\"/></list></field>"), std::string("Paper to # T What|Weight>|Pieces>| [first|1.50|2|] [kept back|1.50|2|] [last|1.50|2|]"));
+				// A column that is left out where nothing stands in it is there with its first number, and the rows without one stay blank
+				const auto Sparing = [&]
+				{ return Filled(R"(<field name="line_ids"><list><field name="count" hide_empty="1"/><field name="name" hide_empty="1"/><field name="weight" hide_empty="1"/></list></field>)"); };
+				const FRecordset Lines = Slip.Related("line_ids");
+				Base::Write(Lines, Env.Vals({{"count", int64_t{0}}, {"weight", 0.0}}));
+				CHECK_EQ(Sparing(), std::string("Paper to # T What| [first|] [kept back|] [last|]"));
+				Base::Write(Lines[1], Env.Vals({{"weight", 2.5}}));
+				CHECK_EQ(Sparing(), std::string("Paper to # T What|Weight>| [first||] [kept back|2.50|] [last||]"));
+				CHECK_EQ(Filled("<field name=\"line_ids\"><list><field name=\"weight\"/></list></field>"), std::string("Paper to # T Weight>| [0.00|] [2.50|] [0.00|]"));
 				// What went away with its app is left out, and nothing else
 				CHECK_EQ(Filled("<title><field name=\"gone\"/><field name=\"name\"/></title><field name=\"gone\"/><group><field name=\"gone\"/><field name=\"count\"/></group><field name=\"gone_ids\"><list><field name=\"name\"/></list></field><field name=\"line_ids\"><list><field name=\"gone\"/><field name=\"name\"/></list></field>"),
 				         std::string("S1 to # F Count=3; # T What| [first|] [kept back|] [last|]"));
@@ -452,7 +461,7 @@ namespace
 				                         "<p groups=\"base.group_system\">for administrators</p><p groups=\"!base.group_system\">for the others</p><p groups=\"sale.group_sale_salesman\">for sales</p>"
 				                         "<field name=\"line_ids\"><list><field name=\"name\"/><field name=\"weight\" groups=\"base.group_system\"/></list></field>"
 				                         "<field name=\"line_ids\" groups=\"base.group_system\"><list><field name=\"count\"/></list></field></document>");
-				CHECK_ERROR("groups on the outermost <document> would keep it from nobody", MakeLayout(Env, "<document groups=\"base.group_system\"/>"));
+				CHECK_ERROR("groups on the outermost element would keep it from nobody", MakeLayout(Env, "<document groups=\"base.group_system\"/>"));
 				Env.Commit();
 			});
 			// The paper as it is filled for whoever asks, from the layout as the printer gets it.
@@ -590,6 +599,56 @@ namespace
 				CHECK_ERROR("between 1 and 200", Documents::Print(Most | Two, Layout));
 				const st_id Screen = MakeLayout(Env, "<form><field name=\"name\"/></form>", "form");
 				CHECK_ERROR("is a screen, not a document", Documents::Print(Slips, Screen));
+			});
+		});
+	}
+
+	void LabelTests()
+	{
+		Run("print: a barcode is asked for in a title, on its own and in a column", []
+		{
+			const FPrintWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Slip = Env["tprint.slip"].Browse({World.Slip});
+				CHECK_EQ(Told(Documents::Fill(Slip, R"(<document><title string="Slip"><field name="name"/><field name="name" widget="barcode"/></title><field name="name" widget="barcode" string="No"/><field name="words" widget="barcode"/><field name="line_ids"><list><field name="name" widget="barcode"/><field name="count"/></list></field></document>)")), std::string("Slip S1 |S1| to # B No: S1 # T What*|Count>| [first|2|] [kept back|2|] [last|2|]"));
+				CHECK_EQ(Told(Documents::Fill(Slip, R"(<document><title string="A"><field name="name" widget="barcode"/></title><title string="B"/></document>)")), std::string("B to")); // the last title is the one
+				CHECK(Documents::Fill(Slip, R"(<document><field name="name" class="large" nolabel="1"/></document>)").Parts.at(0).bLarge);
+				CHECK(!Documents::Fill(Slip, R"(<document><field name="name" class="larger" nolabel="1"/></document>)").Parts.at(0).bLarge);
+			});
+			const auto Handle = Host::NewEnvAs(World.Sal); // whose role does not show it
+			const FEnv Env(Handle.get());
+			CHECK_EQ(Told(Documents::Fill(Env["tprint.slip"].Browse({World.Slip}), R"(<document><title string="S"><field name="inside" widget="barcode"/></title><field name="inside" widget="barcode"/></document>)")), std::string("S to"));
+		});
+		Run("labels: as many as a number of the record says, on the paper the layout names", []
+		{
+			const FPrintWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Slip = Env["tprint.slip"].Browse({World.Slip});
+				const auto Sheets = [&](const char* Attributes, const FRecordset& Of)
+				{
+					const std::string Arch = std::string(R"(<document string="Labels" )") + Attributes + R"(><title><field name="name"/></title><field name="name" widget="barcode"/></document>)";
+					return Documents::Print(Of, MakeLayout(Env, Arch.c_str()));
+				};
+				Base::Write(Env.Ref("base.main_company"), Env.Vals({{"paper_format", "a4"}}));
+				const Documents::FPrinted Three = Sheets(R"(labels="1x2" copies="count")", Slip);
+				CHECK_EQ(Three.Name, std::string("Labels.pdf"));
+				CHECK_EQ(PapersOf(Three.Bytes), (std::vector<std::string>{"595x842", "595x842"}));
+				CHECK_EQ(PapersOf(Sheets(R"(labels="1x1" paper="57x32" copies="count")", Slip).Bytes), (std::vector<std::string>{"162x91", "162x91", "162x91"}));
+				CHECK_EQ(PapersOf(Sheets(R"(labels="1x1")", Slip).Bytes).size(), size_t{1});
+				CHECK_ERROR("names no whole number", Sheets(R"(labels="1x1" copies="name")", Slip));
+				CHECK_ERROR("names no whole number", Sheets(R"(labels="1x1" copies="nothing_there")", Slip));
+				for (const int Count : {0, -1, 5001})
+				{
+					Base::Write(Slip, Env.Vals({{"count", Count}}));
+					CHECK_ERROR("Between 1 and 5000 labels are printed at once", Sheets(R"(labels="4x12" copies="count")", Slip));
+				}
+				Base::Write(Slip, Env.Vals({{"count", 5000}}));
+				CHECK_EQ(PapersOf(Sheets(R"(labels="10x40" copies="count")", Slip).Bytes).size(), size_t{13});
+				// More records than of other documents: a shelf each.
+				const std::vector<FVals> Many(200, Env.Vals({{"name", "x"}}));
+				CHECK_EQ(PapersOf(Sheets(R"(labels="4x12")", Slip | Slip.CreateMany(Many)).Bytes).size(), size_t{5});
 			});
 		});
 	}
@@ -748,6 +807,12 @@ namespace
 				CHECK_ERROR("names no link of 'tprint.slip' to a contact", MakeLayout(Env, "<document address=\"currency_id\"/>"));
 				CHECK_ERROR("names no link of 'tprint.slip' to a contact", MakeLayout(Env, "<document address=\"nothing_such\"/>"));
 				CHECK_ERROR("has no field 'nothing_such'", MakeLayout(Env, "<document><field name=\"line_ids\"><list><field name=\"nothing_such\"/></list></field></document>"));
+				// A document shows a linked record's field too, along links to one record; a screen does not.
+				CHECK(MakeLayout(Env, "<document><field name=\"contact_id.country_id.code\"/></document>") != 0);
+				CHECK_ERROR("has no field 'contact_id.nothing_such'", MakeLayout(Env, "<document><field name=\"contact_id.nothing_such\"/></document>"));
+				CHECK_ERROR("has no field 'line_ids.name'", MakeLayout(Env, "<document><field name=\"line_ids.name\"/></document>"));
+				CHECK_ERROR("has no field 'nothing_such.name'", MakeLayout(Env, "<document><field name=\"nothing_such.name\"/></document>"));
+				CHECK_ERROR("has no field 'contact_id.name'", MakeLayout(Env, "<form><field name=\"contact_id.name\"/></form>", "form"));
 			});
 		});
 		Run("print: a task is offered as a task sheet, and is not printed for whoever may not read it", []
@@ -864,6 +929,7 @@ namespace
 		FillTests();
 		AddressTests();
 		PaperTests();
+		LabelTests();
 		CompanyTests();
 		WireTests();
 	}

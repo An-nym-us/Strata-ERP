@@ -294,6 +294,58 @@ namespace
 			});
 		});
 
+		Run("packing: one item goes into packages of one size, the last with what remains, and what was not chosen stays", []
+		{
+			const FPackingWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Transfer = World.Ready(Env, {{World.Product, 12}, {World.Desk, 1}});
+				const auto InSizes = [&](double Quantity, double Size)
+				{
+					const FRecordset Window = Open(Transfer);
+					Choose(Window, World.Product, Quantity);
+					Base::Write(Window, Env.Vals({{"package_capacity", FValue(Size)}}));
+					return Window;
+				};
+				CHECK(std::string(InSizes(10, 4).Call(Stock::Pack)).starts_with("Packed into 3 packages"));
+				std::vector<double> Sizes;
+				for (const auto& [Name, Quantity] : PackedOf(Transfer, World.Product))
+				{
+					Sizes.push_back(Quantity);
+				}
+				CHECK(Sizes == std::vector<double>({2, 4, 4, 2})); // two lie loose, then the packages by their numbers
+				CHECK_EQ(Transfer.Related("move_ids").Filtered([&](const FRecordset& Move)
+				{ return Move.Related("product_id").Id() == World.Product; })
+				             .Get("quantity")
+				             .AsFloat(),
+				         12.0);
+				CHECK_ERROR("steps of 0.01", InSizes(2, 0.005).Call(Stock::Pack));
+				CHECK_ERROR("cannot be negative", Env.Atomic([&]
+				{ InSizes(2, -1); }));
+
+				const FRecordset Both = Open(Transfer);
+				Base::Write(Both, Env.Vals({{"package_capacity", 1.0}}));
+				CHECK_ERROR("one item at a time", Both.Call(Stock::Pack));
+
+				CHECK(!std::string(InSizes(2, 5).Call(Stock::Pack)).starts_with("Packed into")); // more than there is: one package
+				CHECK_EQ(PackedOf(Transfer, World.Product).size(), 4U);
+			});
+		});
+
+		Run("packing: one press makes 500 packages at the most", []
+		{
+			const FPackingWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Transfer = World.Ready(Env, {{World.Product, 501}});
+				const FRecordset Window = Open(Transfer);
+				Base::Write(Window, Env.Vals({{"package_capacity", 1.0}}));
+				CHECK_ERROR("more than 500 packages", Window.Call(Stock::Pack));
+				Choose(Window, World.Product, 500);
+				CHECK(std::string(Window.Call(Stock::Pack)).starts_with("Packed into 500 packages"));
+			});
+		});
+
 		Run("packing: a transfer that holds nothing has nothing to pack", []
 		{
 			const FPackingWorld World;
@@ -420,7 +472,51 @@ namespace
 				Base::Write(Window, Env.Vals({{"result_package_id", FValue::Ref(Moved)}}));
 				const FRecordset Line = Window.Related("line_ids").Related("move_line_id");
 				Base::Write(Line, Env.Vals({{"location_dest_id", FValue::Ref(World.Output)}}));
-				CHECK_ERROR("What goes into one package goes to one place", Window.Call(Stock::Pack));
+				CHECK(Window.Get("has_several_places").AsBool());
+				CHECK_ERROR("Say in \"Goes To\" where the whole package goes", Window.Call(Stock::Pack));
+				Base::Write(Window, Env.Vals({{"location_dest_id", FValue::Ref(World.Shelf)}}));
+				CHECK_ERROR("one of the places its goods were meant for", Window.Call(Stock::Pack));
+				Base::Write(Window, Env.Vals({{"location_dest_id", FValue::Ref(World.Output)}}));
+				Window.Call(Stock::Pack);
+				CHECK_EQ(Line.Related("result_package_id").Id(), Moved);
+				CHECK_EQ(Transfer.Related("move_line_ids").Mapped("location_dest_id").Ids(), std::vector<st_id>{World.Output}); // what was in it goes along
+				Transfer.Call(Stock::ValidateTransfer);
+				CHECK_EQ(FPackageWorld::PlaceOf(Env, Moved), World.Output);
+			});
+		});
+
+		Run("packing: what goes in goes to the place said, and the rest of a line where it was meant for", []
+		{
+			const FPackingWorld World;
+			World.AsSal([&](FEnv& Env)
+			{
+				World.Fill(Env, 0, 6);
+				World.Fill(Env, 0, 3, World.Desk);
+				const FRecordset Transfer = Env["stock.picking"].Browse({World.MakeTransfer(Env, {{World.Product, 6}, {World.Desk, 3}})});
+				Transfer.Call(Stock::ReserveTransfer);
+				const FRecordset Desk = Transfer.Related("move_line_ids").Filtered([&](const FRecordset& Line)
+				{ return Line.Related("product_id").Id() == World.Desk; });
+				const st_id Meant = Desk.Related("location_dest_id").Id();
+				Base::Write(Desk, Env.Vals({{"location_dest_id", FValue::Ref(World.Output)}}));
+				const FRecordset Window = Open(Transfer);
+				CHECK_EQ(Window.Related("place_choice_ids").Num(), 2);
+				for (const FRecordset&& Item : Window.Related("line_ids"))
+				{
+					Base::Write(Item, Env.Vals({{"quantity", FValue(2.0)}}));
+				}
+				Base::Write(Window, Env.Vals({{"location_dest_id", FValue::Ref(World.Output)}}));
+				Window.Call(Stock::Pack);
+				double Packed = 0;
+				double Rest = 0;
+				for (const FRecordset&& Line : Transfer.Related("move_line_ids"))
+				{
+					const bool bIn = !Line.Related("result_package_id").IsEmpty();
+					const bool bLamp = Line.Related("product_id").Id() == World.Product;
+					(bIn ? Packed : Rest) += Line.Get("quantity").AsFloat();
+					CHECK_EQ(Line.Related("location_dest_id").Id(), bIn || !bLamp ? World.Output : Meant);
+				}
+				CHECK_EQ(Packed, 4.0);
+				CHECK_EQ(Rest, 5.0);
 			});
 		});
 	}
@@ -456,11 +552,19 @@ namespace
 					CHECK_EQ(TextOf(Line, "packed_share"), bLamp ? "6 of 10 packed" : "0 of 4 packed");
 					CHECK_EQ(TextOf(Line, "packed_into"), Line.Related("result_package_id").IsEmpty() ? std::string() : TextOf(Box, "name"));
 				}
-				Box.Call(Stock::PutInPack); // onto a pallet: that goes along too
+				// What is still to be packed stands on top, whichever line was there first.
+				Transfer.Related("left_to_pack_ids").Filtered([&](const FRecordset& Line)
+				{ return Line.Related("product_id").Id() == World.Product; })
+					.Call(Stock::PutInPack);
+				const FRecordset Again = Transfer.Env()["stock.picking"].Browse({Kept});
+				const std::vector<st_id> Order = Again.Related("packing_line_ids").Ids();
+				CHECK_EQ(Order.front(), Again.Related("left_to_pack_ids").Id());
+				CHECK(Order.front() > Order.at(1)); // the lamps' line is the older one
+				Box.Call(Stock::PutInPack);         // onto a pallet: that goes along too
 			});
 			Look([&](const FRecordset& Transfer)
 			{
-				CHECK_EQ(Transfer.Related("packing_package_ids").Num(), 2U);
+				CHECK_EQ(Transfer.Related("packing_package_ids").Num(), 3U);
 				const FRecordset Desk = Transfer.Related("move_line_ids").Filtered([&](const FRecordset& Line)
 				{ return Line.Related("product_id").Id() == World.Desk; });
 				Base::Write(Desk, Transfer.Env().Vals({{"quantity", 0.0}}));
@@ -472,7 +576,7 @@ namespace
 			{
 				CHECK(Transfer.Related("left_to_pack_ids").IsEmpty()); // done, it is asked no more
 				CHECK_EQ(Transfer.Related("packing_line_ids").Num(), 3U);
-				CHECK_EQ(Transfer.Related("packing_package_ids").Num(), 2U);
+				CHECK_EQ(Transfer.Related("packing_package_ids").Num(), 3U);
 			});
 		});
 
@@ -783,6 +887,7 @@ namespace
 				const std::vector<st_id> Chain = StockChainWorld::FChainWorld::Answer(Env, World.MakeNeed(Env, 6));
 				Env["stock.move"].Browse({Chain.at(0)}).Call(Stock::FinishMoves, false);
 				Transfer = Env["stock.move"].Browse({Chain.at(1)}).Related("picking_id").Id();
+				Base::Write(Env["stock.picking"].Browse({Transfer}).Related("picking_type_id"), Env.Vals({{"package_required", true}}));
 				Plain = World.MakeTransfer(Env, {{World.Product, 1}});
 				Env.Commit();
 			});

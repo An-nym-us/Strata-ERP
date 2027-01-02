@@ -425,8 +425,8 @@ namespace Strata
 			double Acc = 0;
 			for (const uint32_t Row : Detail::RowsOf(RawRecords))
 			{
-				if (States.at(Row) == 0)
-				{ // not loaded: a record the user may not read, which reading one value says (or it is gone)
+				if (States.at(Row) != 1 && States.at(Row) != 2)
+				{ // not loaded, or not to be read directly: a record the user may not read, which reading one value says (or it is gone)
 					st_value Value = Detail::NoValue();
 					if (GApi->cell_get(EnvPtr, RawRecords.cache, Row, FieldSlot->slot, &Value) == 0)
 					{

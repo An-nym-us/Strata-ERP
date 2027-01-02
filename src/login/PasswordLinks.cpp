@@ -3,6 +3,7 @@
 #include "Strata/Base.h"
 #include "Strata/Model.h"
 #include "basics/KeptToTheEnd.h"
+#include "basics/WithoutThrowing.h"
 #include "login/Auth.h"
 #include "login/Passwords.h"
 
@@ -61,6 +62,18 @@ namespace Strata::Core::Auth
 			const FDomain Made{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Uid)}, {.Field = "expires", .OperatorCode = ST_GT, .Value = FValue(Now.AddSeconds(static_cast<double>(PasswordLinkSeconds - ForgotLinkSeconds)))}};
 			const FDomain Asked{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Uid)}, {.Field = "what", .OperatorCode = ST_EQ, .Value = "password_link_asked"}, {.Field = "create_date", .OperatorCode = ST_GT, .Value = FValue(Now.AddSeconds(-static_cast<double>(ForgotLinkSeconds)))}};
 			return Base::SearchCount(System["res.users.password_link"], Made) > 0 || Base::SearchCount(System["res.users.history"], Asked) > 0;
+		}
+
+		// Whether somebody who asks at the login page is to log in with a password: they have one, or were last invited to choose
+		// one, though the link may be too old by now. Whoever manages users leaves it empty to keep a user out (588).
+		bool IsToHavePassword(const Strata::FEnv& System, const FRecordset& User)
+		{
+			if (!User.Get("password").AsStr().empty())
+			{
+				return true;
+			}
+			const FRecordset Last = Base::Search(System["res.users.history"], (FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(User.Id())}} && (FDomain{{.Field = "what", .OperatorCode = ST_LIKE, .Value = "password_"}} && FDomain{{.Field = "what", .OperatorCode = ST_NE, .Value = "password_link_asked"}})).OrderBy("id desc").Limit(1));
+			return !Last.IsEmpty() && Last.Get("what").AsStr() == "password_link_made";
 		}
 
 		// Makes the user's link and has it sent if mail can go out. The key when it was not sent. The new link takes the place
@@ -204,20 +217,16 @@ namespace Strata::Core::Auth
 
 	void SendForgotLinks()
 	{
-		for (;;)
+		std::vector<std::string> Asked; // until now: who asks from here on is for the next time, or this might never end (543)
 		{
-			std::string Login;
-			{
-				FForgotten& All = Forgotten();
-				const std::scoped_lock<std::mutex> Lock(All.Mutex);
-				if (All.Logins.empty())
-				{
-					return;
-				}
-				Login = std::move(All.Logins.front()); // the one who asked first
-				All.Logins.erase(All.Logins.begin());
-			}
-			SendForgotLink(Login); // not under the lock: who asks meanwhile does not wait for it
+			FForgotten& All = Forgotten();
+			const std::scoped_lock<std::mutex> Lock(All.Mutex);
+			Asked.swap(All.Logins);
+		}
+		for (const std::string& Login : Asked) // whoever asked first, first; not under the lock: who asks meanwhile does not wait for it
+		{
+			WithoutThrowing("sending a link asked for at the login page", [&] // one that fails costs the others nothing
+			{ SendForgotLink(Login); });
 		}
 	}
 
@@ -229,7 +238,12 @@ namespace Strata::Core::Auth
 		{
 			return;
 		}
-		if (!MayStillHaveLink(User) || HadLinkLately(SystemLogin.Env, User.Id()))
+		if (SystemLogin.Env["res.users"].TakeFree(FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = User.Id()}}).IsEmpty())
+		{                         // somebody is changing the user: whoever sends these has other work as well, and waits for nobody
+			NoteForgotten(Login); // for the next time
+			return;
+		}
+		if (!MayStillHaveLink(User) || !IsToHavePassword(SystemLogin.Env, User) || HadLinkLately(SystemLogin.Env, User.Id()))
 		{
 			return;
 		}

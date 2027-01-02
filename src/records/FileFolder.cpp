@@ -162,6 +162,18 @@ namespace Strata::Core
 			FileSystem::path Root;
 		};
 
+		// Writes one piece of a file and closes it; what the system says is wrong when it could not.
+		std::optional<int> WhyNotWritten(const FileSystem::path& Path, bool bNew, uint64_t At, std::string_view Bytes)
+		{
+			errno = 0; // untested: what an earlier call left there would only be read after a full disk
+			FOpenFile const File = OpenFile(Path, bNew ? "wb" : "r+b");
+			if (File && GoTo(File.get(), At) && WriteBytes(File.get(), Bytes) && OnDisk(File.get()) && (!bNew || NamedOnDisk(Path.parent_path()))) // untested (without "OnDisk(File.get())"): as OnDisk
+			{
+				return std::nullopt;
+			}
+			return errno;
+		}
+
 		// Files in a folder that several servers may share. What is put is on the disk itself before anybody is told so, a full
 		// disk is said as what it is, and nothing outside its own folder is changed but what lies where all files were before.
 		class FFolderStore : public IFileStore
@@ -294,18 +306,21 @@ namespace Strata::Core
 				}
 				const FileSystem::path Path = ForWriting(Key);
 				FileSystem::create_directories(Path.parent_path(), Problem);
-				errno = 0; // untested: what an earlier call left there would only be read after a full disk
 				const bool bNew = !FileSystem::exists(Path, Problem);
 				if (bNew && At > 0)
 				{ // its first piece was written, and it has gone since: a new file would start with zeros
 					throw FError("The file is not there any more. Add it again.");
 				}
-				FOpenFile const File = OpenFile(Path, bNew ? "wb" : "r+b");
-				if (File && GoTo(File.get(), At) && WriteBytes(File.get(), Bytes) && OnDisk(File.get()) && (!bNew || NamedOnDisk(Path.parent_path()))) // untested (without "OnDisk(File.get())"): as OnDisk
+				const std::optional<int> Failed = WhyNotWritten(Path, bNew, At, Bytes);
+				if (!Failed)
 				{
 					return;
 				}
-				if (errno == ENOSPC || FileSystem::space(Home, Problem).available < Bytes.size()) // untested: no test fills a disk
+				if (bNew)
+				{                                      // nothing names it, so nothing would ever take the part that was written away
+					FileSystem::remove(Path, Problem); // untested: no test fills a disk
+				}
+				if (*Failed == ENOSPC || FileSystem::space(Home, Problem).available < Bytes.size()) // untested: as above
 				{
 					throw FStoreFull(); // untested: as above
 				}

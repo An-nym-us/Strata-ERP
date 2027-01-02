@@ -168,6 +168,10 @@ namespace Strata::Core
 		auto FoundEntry = Relations.find(RelationTable.Table);
 		if (FoundEntry == Relations.end())
 		{
+			if (Tables.contains(RelationTable.Table))
+			{
+				throw FError(RelationMismatch(RelationTable, "id, and those of a model"));
+			}
 			FoundEntry = Relations.try_emplace(RelationTable.Table, RelationTable.HolderColumn, RelationTable.LinkedColumn).first;
 		}
 		const FMemoryRelation& Have = FoundEntry->second;

@@ -13,6 +13,7 @@
 
 #include "records/EnvParts.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -272,11 +273,16 @@ namespace Strata::Core
 			const FEntry Env = Enter(RawEnv);
 			try
 			{
-				if (Env->Who.Agent)
-				{ // what an agent does is saved together with the line that says so (Auth::Agents::NoteDeed)
-					throw FError("what an AI agent asked for is saved as a whole: an app cannot save half of it");
+				if (Env->Who.Agent || Env->bSavedAsWhole)
+				{ // what an agent does is saved together with the line that says so (Auth::Agents::NoteDeed), a batch with all its calls
+					throw FError("what was asked for is saved as a whole: an app cannot save half of it");
+				}
+				if (Env->bSavesNothing)
+				{
+					throw FError("an app that is asked what it declares saves nothing");
 				}
 				Env->Commit();
+				Env->KeepAskedOn();
 				return 1;
 			}
 			catch (const std::exception& CaughtError)
@@ -293,6 +299,7 @@ namespace Strata::Core
 			{
 				Env->Transaction.RequireUnshared(); // here, not in Rollback(): an environment that goes takes its own back
 				Env->Rollback();
+				Env->KeepAskedOn();
 				return 1;
 			}
 			catch (const std::exception& CaughtError)
@@ -321,7 +328,7 @@ namespace Strata::Core
 			const FEntry Env = Enter(RawEnv);
 			try
 			{
-				Env->SavepointEnd(Savepoint, KeepChanges != 0);
+				Env->SavepointEnd(Savepoint, KeepChanges != 0, true);
 				return 1;
 			}
 			catch (const std::exception& CaughtError)
@@ -417,11 +424,10 @@ namespace Strata::Core
 			Host->Abi.error = 0;
 		}
 
-		// A context value changes: what was worked out from it is worked out again when next read.
-		void ContextChanged(FEnv* Env, const FContextValues::FFrame& Frame)
+		// Values of the context begin or end: the texts of this thread are in the language in force now.
+		void SpeakAsAsked(const FEnv* Env, const FContextValues::FFrame& Frame)
 		{
 			static const st_name Lang = MakePermanentName("lang");
-			static const st_name Company = MakePermanentName("company_id");
 			for (const auto& [Key, Value] : Frame)
 			{
 				if (Key == Lang)
@@ -429,15 +435,17 @@ namespace Strata::Core
 					const FVal* Now = RequirePointed(Env).ContextValue(Lang);
 					SetLanguage((Now != nullptr) && Now->IsText() ? std::string_view(Now->StringValue) : std::string_view());
 				}
-				if (Key == Company)
-				{ // rules that name the user's company now choose other records
-					RequirePointed(Env).Access.AskAgain();
-				}
-				if (const FField::FTargets* const Found = RequirePointed(Env).ModelRegistry->WorkedOutFromContext(Key))
-				{
-					Invalidate(Env, *Found);
-				}
 			}
+		}
+
+		// The company a user works in while the context names none; 0 where it does, or where the system works.
+		st_id CompanyWithoutContext(FEnv* InEnv, const FContextValues::FFrame& Given)
+		{
+			static const st_name Company = MakePermanentName("company_id");
+			const FEnv& Env = RequirePointed(InEnv);
+			const bool bNamed = std::ranges::any_of(Given, [](const auto& One)
+			{ return One.first == Company; });
+			return bNamed && !Env.Who.bSystem && !Env.Access.IsPlanning() && Env.ContextValue(Company) == nullptr ? CompanyOf(InEnv) : 0;
 		}
 
 		int STRATA_CALL ApiContextGet(st_env* RawEnv, st_name Key, st_value* Out)
@@ -477,9 +485,10 @@ namespace Strata::Core
 			const FEntry Env = Enter(RawEnv);
 			while (const std::optional<FContextValues::FFrame> Frame = Env->Context.Pop(Pushed))
 			{
+				Env->ContextSwitches.End(*Env.operator->());
 				try
 				{
-					ContextChanged(Env, *Frame);
+					SpeakAsAsked(Env, *Frame);
 				}
 				catch (const std::exception& Problem) // untested: as in ApiContextPush
 				{
@@ -503,10 +512,13 @@ namespace Strata::Core
 					Frame.emplace_back(Key, bNoLanguage ? FVal() : std::move(Given));
 				}
 			}
+			const st_id CompanyBefore = CompanyWithoutContext(Env, Frame);
+			Env->ContextSwitches.MakeRoom();
 			const uint32_t Pushed = Env->Context.Push(std::move(Frame));
 			try
 			{
-				ContextChanged(Env, Env->Context.Newest());
+				Env->ContextSwitches.Begin(*Env.operator->(), CompanyBefore);
+				SpeakAsAsked(Env, Env->Context.Newest());
 			}
 			catch (...) // untested: only memory that runs out just here stops it
 			{

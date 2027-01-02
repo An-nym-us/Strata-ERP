@@ -1,5 +1,6 @@
 // The base model's search: a domain turned into what the storage is asked.
 #include "access/Access.h"
+#include "Strata/Base.h"
 #include "Strata/Sdk.h"
 #include "basics/Values.h"
 #include "models/Definitions.h"
@@ -10,6 +11,7 @@
 
 #include "models/ParentPaths.h"
 #include "records/EnvParts.h"
+#include "records/MadeTogether.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -170,7 +172,7 @@ namespace Strata::Core
 			}
 			const bool bOwnWords = (GAppsWords == 0) && HasRecordRules(Env, &Tree, ST_PERM_READ); // untested (without "HasRecordRules(Env, &Tree, ST_PERM_READ)"): of a model without rules everything is readable: asked for nothing
 			if (Tree.bParentStore && !bOwnWords)                                                  // untested (never so): the walk below finds the same, a level at a time
-			{                                                                                     // access: none needed, as for the walk below: without rules on the model the user may read every record in it
+			{                                                                                     // access: without rules on the model the user may read every record in it; an app's own conditions answer for themselves, also on a model with rules, as in the walk below
 				All = TreeByPath(Env->Store(), Tree, IdList(Where, Value), OperatorCode == ST_CHILD_OF, CountedPage(Env, GTreeIds * TreeIdBytes).Held);
 				return All;
 			}
@@ -562,7 +564,15 @@ namespace Strata::Core
 			}
 			else
 			{
-				Term.Value = WantedValue(Model, Field, Value);
+				if (Field.Type == ST_F_SELECTION && Value.type == ST_STR && LooksForText(OperatorCode))
+				{ // a piece of a choice's word is no choice itself
+					Term.Value = FVal::From(Value);
+					RequireKeepable(Model, Field, Term.Value);
+				}
+				else
+				{
+					Term.Value = WantedValue(Model, Field, Value);
+				}
 				if (const FVal Empty = EmptyValue(Field); !Empty.IsNull())
 				{
 					Term = WithEmpties(std::move(Term), Empty);
@@ -1119,11 +1129,45 @@ namespace Strata::Core
 
 	namespace
 	{
+		// Whether a record is there, asked while records are made together: along with the others their values link to, once each
+		// (FMadeTogether::FWhoMay, of nobody). A thousand lines name the same few products and places.
+		bool IsThereTogether(FEnv& Env, const FModelClass& Model, st_id One)
+		{
+			const auto IsCertain = [&](st_id Id)
+			{ return Env.Transaction.IsThere(&Model, Id); };
+			if (IsCertain(One)) // untested (never so): one made here is then sent to storage to be asked for, which is only slower
+			{
+				return true;
+			}
+			FMadeTogether& Made = RequirePointed(Env.CreatedInBatch);
+			const FMadeTogether::FWhoMay There{.Model = &Model, .Uid = 0, .Perm = 0, .Epoch = 0};
+			std::vector<st_id> Unknown = Made.NamedOf(&Model);
+			std::erase_if(Unknown, IsCertain);
+			if (std::ranges::find(Unknown, One) == Unknown.end())
+			{
+				Unknown.push_back(One);
+			}
+			Made.TakeAllowed(There, Unknown);
+			if (std::ranges::find(Unknown, One) == Unknown.end())
+			{
+				return true;
+			}
+			FStoreTerm Among;
+			Among.Column = "id";
+			Among.OperatorCode = ST_IN;
+			Among.Ids = std::move(Unknown);
+			// access: the caller's own search has no other condition, so whoever asks may know of every record
+			const std::vector<st_id> Found = Env.Store().Search(Model.Table, {Among}, FStorePage{});
+			Made.KeepAllowed(There, Found);
+			return std::ranges::find(Found, One) != Found.end();
+		}
+
 		FFoundIds FindIds(FEnv* Env, FModelClass* InModel, const st_domain& Domain, const FEnv::FSearchStart& Start, bool bTakeFree)
 		{
 			FModelClass& Model = RequirePointed(InModel);
 			const std::vector<FStoreTerm> Terms = SearchTerms(Env, &Model, Domain);
-			const uint64_t AskedIn = RequirePointed(Env).Access.Epoch(); // the access the rules were made under: they come last, from a plan held
+			FEnv& Asking = RequirePointed(Env);
+			const uint64_t AskedIn = Asking.Access.Epoch(); // the access the rules were made under: they come last, from a plan held
 			for (const st_order& Order : Detail::ListOf(Domain.order, Domain.norder))
 			{ // the order of the answer would tell it too
 				if (const int FieldPosition = Model.Find(Order.field); FieldPosition >= 0)
@@ -1134,8 +1178,12 @@ namespace Strata::Core
 			FStorePage Page = SearchPage(Env, &Model, Domain, Start);
 			Page.bTakeFree = bTakeFree;
 			Page.Held = CountedPage(Env).Held; // any number may be found: they count as they come; untested (without): refused all the same, once they are browsed
+			if (const st_id One = Asking.CreatedInBatch == nullptr ? 0 : OnlyOneAsked(Terms, Page); One != 0)
+			{
+				return FFoundIds{.Ids = IsThereTogether(Asking, Model, One) ? std::vector<st_id>{One} : std::vector<st_id>{}, .AskedIn = AskedIn};
+			}
 			// access: SearchTerms added the record rules
-			return FFoundIds{.Ids = RequirePointed(Env).Store().Search(Model.Table, Terms, Page), .AskedIn = AskedIn};
+			return FFoundIds{.Ids = Asking.Store().Search(Model.Table, Terms, Page), .AskedIn = AskedIn};
 		}
 	} // namespace
 
@@ -1220,6 +1268,13 @@ namespace Strata::Core
 				{
 					const std::string_view Name = Detail::TextIn(Value);
 					return st_str{.ptr = Name.data(), .len = Name.size()};
+				}
+				if (Value.type == ST_REF)
+				{ // named by a link, as a stock line by its product: the name of what it leads to, which a link shows to everybody who sees it
+					const st_id Id = Detail::WholeIn(Value);
+					FCache* const Linked = Env->Cache(Model.Fields.at(Model.RequireSlot(Model.RecName)).LinkedModel);
+					const st_blob* Kept = Env->Blob(Base::DisplayName(FRecordset(Env->Raw(), Browse(Env, Linked, &Id, 1)).Sudo()));
+					return st_str{.ptr = std::data(Kept->data), .len = Kept->len};
 				}
 			}
 			const st_blob* Blob = Env->Blob(Model.NameText + "," + std::to_string(Detail::IdAt(Call->self, 0)));

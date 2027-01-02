@@ -6,6 +6,9 @@
 #include "access/Access.h"
 #include "access/AccessParts.h"
 #include "access/RoleRights.h"
+#include "models/ModelClass.h"
+#include "records/Cache.h"
+#include "records/EnvParts.h"
 #include "records/Environment.h"
 
 #include <Strata/BaseModels.h>
@@ -33,6 +36,17 @@ namespace Strata::Core
 			return std::string(Operations.at(static_cast<size_t>(std::countr_zero(Item.Operation))).second) + " on " + std::string(Env["ir.model"].Browse({Item.Target}).Get("model").AsStr());
 		}
 	} // namespace
+
+	void HoldRoles(const Strata::FEnv& Asked)
+	{
+		FEnv& Env = RequirePointed(Owner(Asked.Raw()));
+		Env.Store().LockKey("who holds which role"); // access: a name is no record
+		static const st_name BasesName = MakePermanentName("implied_ids");
+		static const st_name BuiltOnItName = MakePermanentName("implied_by_ids");
+		const FRecordset Roles = Asked["res.groups"];
+		FModelClass& Model = RequirePointed(CacheOf(Roles.Raw().cache)->ModelClass);
+		Invalidate(&Env, {{&Model, NumberAs<uint32_t>(Model.RequireSlot(BasesName))}, {&Model, NumberAs<uint32_t>(Model.RequireSlot(BuiltOnItName))}});
+	}
 
 	void RequireRolesAgree(const Strata::FEnv& Asked, const std::vector<st_id>& Roles)
 	{
@@ -132,9 +146,7 @@ namespace Strata::Core
 		}
 		const Strata::FEnv SystemEnv = Env.Sudo();
 		const st_id Settings = SystemEnv.Ref("base.group_system").Id();
-		// Two at once, each taking a different administrator away, would each still see the other's: the second waits here for
-		// the first to end, and then counts what it left (S45).
-		Owner(SystemEnv.Raw())->Store().LockRow("res_groups", Settings);
+		HoldRoles(SystemEnv); // of two at once the second waits here for the first to end, and then counts what it left
 		const std::vector<st_id> Roles = WithBuiltOn(SystemEnv, {Settings});
 		// "active" said, so that a request's context (active_test false) cannot count archived people (S42).
 		if (Base::Search(SystemEnv["res.users"], FDomain{{.Field = "group_ids", .OperatorCode = ST_IN, .Value = FValue::Ids(Roles)}, {.Field = "active", .OperatorCode = ST_EQ, .Value = true}}.Limit(1)).IsEmpty())

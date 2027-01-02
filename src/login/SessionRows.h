@@ -76,6 +76,9 @@ namespace Strata::Core::Auth
 		// browser let off the second step.
 		[[nodiscard]] FAddedRow AddLogin(st_id Uid, const FNewLogin& What) const;
 		[[nodiscard]] FAddedRow AddBrowser(st_id Uid, int64_t TrustedUntil, const FWhere& Where) const;
+		// A wrong code was typed in this browser. After TwoFactor::FreeTries of them it is a stranger, held up by the lock every
+		// stranger meets: a kept cookie of it is no way to go on trying (505).
+		void CountWrongCode(st_id Browser) const;
 		// How long a user's login lasts without being used, in seconds: what their roles say, else the settings, a day at the
 		// least. Worked out in this transaction.
 		[[nodiscard]] int64_t LifeOf(st_id Uid) const;

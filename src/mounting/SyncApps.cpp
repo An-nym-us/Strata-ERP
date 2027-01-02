@@ -1,6 +1,7 @@
 // Bringing what a database keeps in line with the apps it has: an app that is new to it is set up, an older one upgraded,
 // and what one kept is taken away when it leaves.
 #include "access/Access.h"
+#include "access/RoleRights.h"
 #include "Strata/Base.h"
 #include "basics/WithoutThrowing.h"
 #include "models/Definitions.h"
@@ -10,6 +11,8 @@
 #include "mounting/Apps.h"
 #include "mounting/AppsTurn.h"
 #include "mounting/DataLoad.h"
+#include "mounting/DeclareHooks.h"
+#include "mounting/FieldNotes.h"
 #include "mounting/FirstInstall.h"
 #include "mounting/LeftOutOfViews.h"
 #include "mounting/NewFields.h"
@@ -79,10 +82,19 @@ namespace Strata::Core
 		// The administrator gets the roles an upgrade brought (the owner, 2026-12-12), but none that
 		// could take something away from them: a role that forbids or removes, one for sharing, or
 		// one built on such a role; nor the strangers' role (base.group_public), whose rules publish
-		// some records and so would hide the rest from them.
+		// some records and so would hide the rest from them. Nor does the first login get any once it is no administrator (549).
 		// review: whether a role that only adds is told rightly through those it is built on, and an administrator who gave rights up gets none back
 		void GiveNewRoles(const FDataLoad& Load)
 		{
+			if (Load.NewRoles().empty())
+			{
+				return;
+			}
+			if (!IsFirstLoginAdministrator(Load.AppEnv()))
+			{
+				WriteToServerLog("app '" + Load.AppName() + "': nobody holds the roles this upgrade brought, as the first login is no administrator any more: an administrator gives them");
+				return;
+			}
 			const st_id Strangers = Load.AppEnv().Ref("base.group_public", false).Id();
 			for (const st_id Role : Load.NewRoles())
 			{
@@ -97,7 +109,7 @@ namespace Strata::Core
 		class FAppSync
 		{
 		public:
-			FAppSync(FEnv& SyncEnv, const FSync& Wanted);
+			FAppSync(FEnv& SyncEnv, const FDatabase& Database, const FSync& Wanted);
 			FAppSync(const FAppSync&) = delete;
 			FAppSync& operator=(const FAppSync&) = delete;
 			FAppSync(FAppSync&&) = delete;
@@ -128,12 +140,17 @@ namespace Strata::Core
 			const FRecordset Modules;
 			std::unordered_map<std::string, FAppRow> Rows{}; // by app, as they were at the start
 			std::set<std::string> Installed{};
-			std::set<const FField*> DefaultsFilled{}, ComputedFilled{}; // of every app so far (NewFields.h)
+			FFilling Defaults{}, Computed{}; // of every app so far (NewFields.h)
+			std::set<std::string> Made{};    // by external id: the records of data files that were made in this turn
 		};
 
-		FAppSync::FAppSync(FEnv& SyncEnv, const FSync& Wanted)
+		FAppSync::FAppSync(FEnv& SyncEnv, const FDatabase& Database, const FSync& Wanted)
 			: Env(SyncEnv), AppEnv(&SyncEnv.Abi), What(Wanted), Modules(AppEnv["ir.module.module"])
 		{
+			Defaults.Kept = PlacesKept(Env.Store());
+			Computed.Kept = Defaults.Kept;
+			Defaults.Known = Database.PlacesKnown(Env.Store());
+			Computed.Known = Defaults.Known;
 			const FRecordset All = Base::Search(Modules, FDomain());
 			for (uint32_t Index = 0; Index < All.Num(); ++Index)
 			{
@@ -172,13 +189,13 @@ namespace Strata::Core
 			{
 				Before = Env.ModelRegistry.get();
 			}
-			FillDefaults(Env, App.Name, Before, DefaultsFilled);
+			FillDefaults(Env, App.Name, Defaults);
 			if (bOlder)
 			{
 				RunSteps(Env, App, Had->Version);
 			}
-			FillComputed(Env, App.Name, Before, ComputedFilled);
-			LoadWhatItBrings(App, bNew);
+			FillComputed(Env, App.Name, Before, Computed);
+			LoadWhatItBrings(App, bNew || What.Fresh.contains(App.Name));
 			if (bNoUsers)
 			{
 				BaseUsers(Env); // the uid is 1 again from here
@@ -199,6 +216,11 @@ namespace Strata::Core
 		void FAppSync::LoadWhatItBrings(const FAppDef& App, bool bNew)
 		{
 			FDataLoad Load(Env, App.Name);
+			Load.NoteMadeIn(Made);
+			if (!bNew)
+			{
+				Load.KeepWhatIsThere(Defaults.Known);
+			}
 			ReflectModels(Load);
 			for (const FAppDef::FFile& File : App.Data)
 			{
@@ -284,17 +306,26 @@ namespace Strata::Core
 		try
 		{
 			Env.Store().LiftTimeLimits(); // the turn lasts as long as the work, and so does the transaction the work is done in
-			FAppSync Sync(Env, What);
+			Database.ChangeColumns(Env.Store());
+			MarkChangedByPeople(Env); // before the steps and functions of an app write to anything
+			FAppSync Sync(Env, Database, What);
 			Env.UnfitViews = &Unfit;
+			for (const FAppDef* App : Order)
+			{
+				TakeOverRules(Env, RequirePointed(App));
+			}
 			for (const FAppDef* App : Order)
 			{
 				Sync.SetUp(RequirePointed(App));
 			}
+			ReflectDeclared(Env);
+			FillDeclared(Env, What.Before);
 			for (const FAppDef* App : Order)
 			{
 				const FAppDef& Tied = RequirePointed(App);
 				TieOptional(FDataLoad(Env, Tied.Name), Tied);
 			}
+			NameShutRules(Env);
 			Env.UnfitViews = nullptr;
 			RequireViewsFit(Env, Unfit);
 			for (size_t At = 0; What.bReady && At < Order.size(); ++At)
@@ -303,10 +334,18 @@ namespace Strata::Core
 			}
 			KeepPublicUserAsShipped(Env); // also where nothing was set up: a start is when what was written past the checks is found
 			NoteLeftOutOfViews(Env);
+			NoteLeftOutDeclared(Env);
 			Sync.ListOthers(Database);
+			// untested: the list of apps, read just above, sends it already; what is looked at below must not hang on that
+			Flush(&Env); // what the steps and hooks wrote
+			Database.RequireValuesFit(Env.Store());
 			Database.NoteMovesDone(Env.Store()); // with the change: from now on the new columns hold what is newest
+			Database.RenewFieldNotes(Env.Store());
+			const bool bOthers = !What.Fresh.empty() || !What.Upgrade.empty() || !What.Again.empty(); // a mere start changes nothing for the other servers
+			const int64_t Number = bOthers ? Env.Store().NewClassesNumber() : Env.ModelRegistry->NumberInDatabase();
 			Turn.RequireHeld();
 			Env.Commit();
+			Env.ModelRegistry->NoteNumberInDatabase(Number);
 		}
 		catch (...)
 		{

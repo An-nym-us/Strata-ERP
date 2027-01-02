@@ -5,15 +5,20 @@
 #include "access/Access.h"
 #include "basics/AppHandles.h"
 #include "basics/OutsideJson.h"
+#include "basics/Secrets.h"
+#include "basics/Text.h"
 #include "basics/Values.h"
+#include "live/ChangeLog.h"
 #include "models/Field.h"
 #include "records/CommonMethods.h"
 #include "records/Environment.h"
+#include "server/AsRead.h"
 #include "server/LongAnswer.h"
 #include "server/ServerInput.h"
 #include "server/ServerOutput.h"
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
+#include "storage/Store.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -22,6 +27,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -91,7 +97,7 @@ namespace Strata::Server
 				Names.push_back(Name);
 			}
 			const Core::FField* const Writer = Model.FieldNamed(FindPermanentName("write_uid"));
-			if ((Writer != nullptr) && IsVisibleToUser(&Model, *Writer) && !Was.contains("write_uid")) // untested: every model has write_uid, none of the tests' hides it, and one asked twice is answered once
+			if ((Writer != nullptr) && IsVisibleToUser(&Model, *Writer) && !Was.contains("write_uid")) // untested (without): every model has write_uid, none of the tests' hides it, and one asked twice is answered once
 			{
 				Names.push_back("write_uid");
 			}
@@ -117,14 +123,15 @@ namespace Strata::Server
 			}
 		}
 
-		// Refuses a field the records of `Model` cannot be put in order by.
-		void RequireOrderField(const FModelClass* Model, const std::string& Name)
+		// Refuses a field the records of `Model` cannot be put in order by, or not from outside (598).
+		void RequireOrderField(const FRequest& ClientRequest, const FModelClass* Model, const std::string& Name)
 		{
 			const Core::FField* const Field = RequirePointed(Model).FieldNamed(FindPermanentName(Name));
 			if ((Field == nullptr) || Field->Type != ST_F_INT || !IsVisibleToUser(Model, *Field))
 			{
 				RefuseRequest(400, "model '" + RequirePointed(Model).NameText + "' keeps no order in a whole number field '" + NameForMessage(Name) + "'");
 			}
+			RequireSettable(ClientRequest, Model, *Field);
 		}
 
 		// The number one before (-1) or after (1) this one in an order.
@@ -360,10 +367,14 @@ namespace Strata::Server
 
 	FJson DoRead(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 	{
-		RefuseUnknownKeys(In, {"ids", "fields"}, "read");
+		RefuseUnknownKeys(In, {"ids", "fields", "stamps"}, "read");
 		const std::vector<st_id> Ids = IdsFrom(In, true); // each once, or one long text named a million times is a million texts
 		const std::vector<uint32_t> Slots = SlotsFrom(Model, In.contains("fields") ? &In["fields"] : nullptr);
 		FJson Out = FJson::object();
+		if (In.value("stamps", false) && !Model->bAbstract)
+		{ // before the values: where somebody saves in between, the stamp is the older one, and what is asked with it is out of date
+			Out["stamps"] = StampsOf(ClientRequest, *Model, Ids);
+		}
 		Out["records"] = ListInPieces(&ClientRequest, Ids.size(), PerPiece(Model, Slots), [&](size_t At, size_t Many, const FTakeOne& Take)
 		{
 			const st_rs Piece = Browse(ClientRequest.Env(), ClientRequest.Env()->Cache(Model), TListView<const st_id>(Ids).subspan(At).data(), NumberAs<uint32_t>(Many));
@@ -373,16 +384,64 @@ namespace Strata::Server
 		return Out;
 	}
 
+	namespace
+	{
+		// What the id for a new record is sealed for: this person and this model alone.
+		std::string SaveIdPurpose(const FRequest& ClientRequest, const FModelClass& Model)
+		{
+			return "a save of " + Model.NameText + " by user " + std::to_string(ClientRequest.Env()->Who.Uid);
+		}
+
+		// The id new_id sealed for this person and this model.
+		st_id OpenedSaveId(const FRequest& ClientRequest, const FModelClass& Model, const FJson& Sealed)
+		{
+			try
+			{
+				return Core::WholeNumber(Core::OpenSecret(SaveIdPurpose(ClientRequest, Model), Sealed.is_string() ? Sealed.get<std::string>() : "")).value_or(0);
+			}
+			catch (const FError&)
+			{
+				RefuseRequest(400, "\"save_id\" is what new_id answered to this person, for this model");
+			}
+		}
+
+		// Whether the person's record with this id is there. The same save under way elsewhere is waited for.
+		bool IsMade(Core::FEnv& Env, const FModelClass& Model, st_id Id)
+		{
+			Env.Store().LockKey("save " + Model.Table + " " + std::to_string(Id)); // access: a name, and no record
+			std::vector<FStoreTerm> Own{{.Column = "id", .OperatorCode = ST_EQ, .Value = Core::FVal::OfInt(Id)}};
+			if (Model.CreateUidSlot >= 0) // a model may keep no note of who made a record
+			{
+				Own.push_back({.Column = "create_uid", .OperatorCode = ST_EQ, .Value = Core::FVal::OfInt(Env.Who.Uid)});
+			}
+			// access: the seal says that the id was given to this person, and the record is one they made
+			return !Env.Store().Search(Model.Table, Own, FStorePage{}).empty();
+		}
+	} // namespace
+
+	FJson DoNewId(const FRequest& ClientRequest, FModelClass* Model, const FJson& In)
+	{
+		RefuseUnknownKeys(In, {}, "new_id");
+		Core::RequireRight(ClientRequest.Env(), Model, ST_PERM_CREATE);
+		return FJson{{"id", Core::SealSecret(SaveIdPurpose(ClientRequest, RequirePointed(Model)), std::to_string(ClientRequest.Env()->Store().NewId(Model->Table)))}};
+	}
+
 	FJson DoCreate(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 	{
-		RefuseUnknownKeys(In, {"values"}, "create");
-		if (!In.contains("values"))
+		RefuseUnknownKeys(In, {"values", "save_id"}, "create");
+		const bool bHasId = In.contains("save_id");
+		const bool bHasValues = In.contains("values");
+		if (!bHasValues && !bHasId)
 		{
 			RefuseRequest(400, "\"values\" is missing: the field values of the new record");
 		}
 		FJson Out = FJson::object();
-		if (In["values"].is_array())
+		if (bHasValues && In["values"].is_array())
 		{ // a list of records: they are made together
+			if (bHasId)
+			{
+				RefuseRequest(400, "\"save_id\" goes with one record");
+			}
 			std::vector<st_vals*> Raw;
 			for (const FJson& One : In["values"])
 			{
@@ -401,7 +460,23 @@ namespace Strata::Server
 			Out["ids"] = std::move(Ids);
 			return Out;
 		}
+		Core::FEnv& Env = RequirePointed(ClientRequest.Env());
+		if (bHasId)
+		{
+			const st_id Id = OpenedSaveId(ClientRequest, *Model, In["save_id"]);
+			if (const bool bMade = IsMade(Env, *Model, Id); bMade || !bHasValues)
+			{
+				Live::Changes().NoteSaver(Env.Who.Uid); // the answer that said so the first time may have been lost
+				Out["id"] = bMade ? FJson(Id) : FJson();
+				Out["kept_before"] = bMade;
+				return Out;
+			}
+			// review: the first record made of the model has the id. Where an app's own create makes another one before, the save is
+			// made once all the same, but asked again the answer names that other one
+			Env.SaveId = {.Model = Model, .Id = Id, .UsedAfter = std::nullopt};
+		}
 		Out["id"] = Base::Create(ClientRequest.All(Model), ValsFrom(ClientRequest, Model, In["values"], "\"values\"")).Id();
+		Env.SaveId = {}; // a batch goes on with the same environment
 		return Out;
 	}
 
@@ -422,7 +497,7 @@ namespace Strata::Server
 				{
 					RefuseRequest(400, R"(each of "each" is a record and what changes on it, like {"id": 7, "values": {"name": "Ada"}})");
 				}
-				bAll = DoWrite(ClientRequest, Model, WriteOfOne(One))["ok"].get<bool>() && bAll; // untested: only an app whose write answers false
+				bAll = DoWrite(ClientRequest, Model, WriteOfOne(One))["ok"].get<bool>() && bAll; // untested (without): only an app whose write answers false
 			}
 			Out["ok"] = bAll;
 			return Out;
@@ -471,7 +546,7 @@ namespace Strata::Server
 		const st_id Dragged = WriteDragged(ClientRequest, Model, In);
 		const std::string Name = In.contains("field") && In["field"].is_string() ? In["field"].get<std::string>() : "sequence";
 		const FRecordset Records = RecordsFrom(ClientRequest, Model, In, false);
-		RequireOrderField(Model, Name);
+		RequireOrderField(ClientRequest, Model, Name);
 		const std::vector<st_id> Ids = Records.Ids();
 		const FContextScope Archived = Records.Env().WithContext({{"active_test", false}});
 		std::map<st_id, size_t> Place; // where each stands now

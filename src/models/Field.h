@@ -48,13 +48,16 @@ namespace Strata::Core
 		bool bCheckCompany = false; // a link held to records that all the record's companies share (CheckCompanies)
 		bool bForDatabase = false;  // a setting with one value for the whole database (FRegistry::SetupSettings)
 		bool bWriteThrough = false; // a related field that may be set: the value goes to the record it is read from
+		bool bEndsReadOnly = false; // such a field whose value goes to one that is read-only: an app's own code may set it, nobody from outside
 		bool bOverwritable = false; // a stored computed field a person may set: the value stays until what it is worked out from changes
 		bool bFollowed = false;     // some method is told when it changes (AfterChanges)
 		bool bInherited = false;    // reached through a delegation link
+		bool bFromRecords = false;  // declared in records of the database (FModelDef::bFromRecords), and not only changed there
 		std::string Label{}, Column{}, Help{};
 		FVal DefaultValue{};
 		std::vector<std::pair<std::string, std::string>> Selection{};
 		std::vector<std::string> Formerly{}; // what it was called in older versions of its app (RenamedFrom)
+		std::string RuleText{};              // of a computed one declared in records: the rule its method goes by
 		std::vector<std::string> Apps{};     // apps that contributed a definition
 		std::vector<std::string> Groups{};   // the roles (external ids) that see the field; none: everyone does
 		std::vector<st_name> Marks{};        // every attribute switched on for it, an app's own included (fields_with)
@@ -76,6 +79,8 @@ namespace Strata::Core
 		std::vector<st_name> Related{};     // a related field: the path it reads
 		std::vector<st_name> SumOf{};       // a total: the list of children, then the number added up (none: they are counted)
 		std::vector<std::string> Depends{}; // the paths the value is worked out from, as declared
+		std::vector<FTargets> Inputs{};     // the same field by field, with those of every field its method sets beside it
+		bool bReadsOthers = false;          // some of them are another record's, a list of records, or a value that is not stored
 		std::string InverseName{};          // the method that takes a value given for a computed field
 		std::vector<st_name> ContextKeys{}; // a computed field that is not stored: context values it is worked out from
 		std::vector<st_name> AddsUp{};      // the same: the models whose records it adds up (DependsOnModels)
@@ -96,6 +101,11 @@ namespace Strata::Core
 		{
 			return HasFlag(Flags, ST_FF_REQUIRED);
 		}
+		// Whether nobody may set it from outside.
+		[[nodiscard]] bool IsReadOnly() const noexcept
+		{
+			return HasFlag(Flags, ST_FF_READONLY) || bEndsReadOnly;
+		}
 		[[nodiscard]] bool Computed() const noexcept
 		{
 			return HasFlag(Flags, ST_FF_COMPUTED);
@@ -104,11 +114,17 @@ namespace Strata::Core
 		{
 			return HasFlag(Flags, ST_FF_STORED);
 		}
+		// Whether an app may be told of its changes by its name (ir.follow): one value kept with the record itself.
+		[[nodiscard]] bool MayBeFollowed() const noexcept
+		{
+			return Stored() && !bInherited && !IsMany(Type) && Type != ST_F_BINARY;
+		}
 		// Worked out as whoever reads it, so its value is theirs: computed, not stored and not related (those are the same for
-		// everyone and worked out with everything in reach).
+		// everyone and worked out with everything in reach). A related one that people declared shows each reader what they may
+		// see: an app's author answers for what is shown through a link, a record in the database does not.
 		[[nodiscard]] bool WorkedOutAsReader() const noexcept
 		{
-			return Computed() && !Stored() && Related.empty();
+			return Computed() && !Stored() && (Related.empty() || bFromRecords);
 		}
 		// Whether the value kept of it is its reader's alone, so code under sudo and the user each have their own: worked out as
 		// its reader, and not one that can be written, which holds what was written for everyone until its inverse takes it.

@@ -44,6 +44,7 @@ struct FStockStorageCapacity : Strata::TModel<FStockStorageCapacity>
 	STRATA_MODEL_CLASS(FStockStorageCapacity)
 	static constexpr auto _name = "stock.storage.category.capacity";
 	static constexpr auto _description = "Storage Category Capacity";
+	static constexpr auto _rec_name = "storage_category_id";
 	static constexpr auto _order = "storage_category_id, id";
 
 	Strata::FMany2one StorageCategoryId = Many2one("storage_category_id", "stock.storage.category").String("Storage Category").Required().Index().OnDelete(Strata::Cascade);
@@ -75,6 +76,7 @@ struct FStockPutawayRule : Strata::TModel<FStockPutawayRule>
 	STRATA_MODEL_CLASS(FStockPutawayRule)
 	static constexpr auto _name = "stock.putaway.rule";
 	static constexpr auto _description = "Putaway Rule";
+	static constexpr auto _rec_name = "location_in_id";
 	static constexpr auto _order = "sequence, id";
 
 	Strata::FInteger Sequence = Integer("sequence").Default(10).Help("The lower first, of rules that are as particular.");

@@ -13,7 +13,7 @@ const SmallBars = await partOf('../src/charts/SmallBars.vue')
 
 // What the widget draws of a value: its texts, its tooltips and the parts of the ring or the bars.
 function drawn(widget, value, attrs = {}) {
-  const app = createApp({ setup: () => () => h(FieldValue, { field: { name: 'x', label: 'Ready', type: widget === 'percentpie' ? 'float' : 'json' }, attrs: { widget, ...attrs }, value }) })
+  const app = createApp({ setup: () => () => h(FieldValue, { field: { name: 'x', label: 'Ready', type: widget === 'percentpie' ? 'float' : widget === 'badge' ? 'char' : 'json' }, attrs: { widget, ...attrs }, value, record: { x: value } }) })
   app.config.globalProperties.t = (text) => text
   app.component('ShareRing', ShareRing)
   app.component('SmallBars', SmallBars)
@@ -31,11 +31,17 @@ function drawn(widget, value, attrs = {}) {
   }
   walk(app._instance.subTree)
   const props = (name) => nodes.map((node) => (node.props || {})[name]).filter((one) => one !== undefined && one !== null)
-  const out = { said: textOf(root).replace(/\s+/gu, ' ').trim(), titles: props('title'), dash: props('stroke-dasharray'), styles: props('style'), tones: nodes.filter((node) => node.type === 'i').map((node) => (node.props || {}).class || ''), aria: props('aria-label') }
+  const out = { said: textOf(root).replace(/\s+/gu, ' ').trim(), titles: props('title'), dash: props('stroke-dasharray'), styles: props('style'), tones: nodes.filter((node) => node.type === 'i').map((node) => (node.props || {}).class || ''), aria: props('aria-label'), pills: props('class').filter((one) => /\bpill\b/u.test(one)) }
   assert.deepEqual(problems(), [])
   app.unmount()
   return out
 }
+
+test('a badge is a pill in the tone its view says, and nothing where there is no value', () => {
+  const tones = { 'decoration-danger': "x == 'late'", 'decoration-muted': "x == 'over'" }
+  assert.deepEqual(['late', 'over'].map((value) => drawn('badge', value, tones)).map((one) => [one.said, one.pills]), [['late', ['pill danger']], ['over', ['pill plain']]])
+  assert.deepEqual(drawn('badge', '', tones).pills, [])
+})
 
 test('a share is a ring with its percentage, called what the field is', () => {
   const half = drawn('percentpie', 42.4)

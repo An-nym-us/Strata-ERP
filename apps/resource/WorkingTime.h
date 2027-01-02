@@ -97,10 +97,15 @@ namespace Resource
 			std::ranges::stable_sort(Closed, {}, &FSpan::From);
 		}
 
-		// The moment so many working hours after another are over; nothing where that is never.
+		// The moment so many working hours after another are over; nothing where that is never, or more than a thousand years away.
 		[[nodiscard]] std::optional<Strata::FDatetimeValue> After(Strata::FDatetimeValue From, double Hours) const
 		{
-			int64_t Left = std::llround(Hours * static_cast<double>(Hour));
+			constexpr double Most = 24.0 * 366 * 1000; // times the parts of an hour it is still a whole number (615)
+			if (!(Hours <= Most))
+			{
+				return std::nullopt;
+			}
+			int64_t Left = std::llround(std::max(Hours, -Most) * static_cast<double>(Hour));
 			if (bEveryHour || Left <= 0)
 			{
 				return Strata::FDatetimeValue{From.Micros + Left};

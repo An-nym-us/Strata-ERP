@@ -109,12 +109,12 @@ namespace Strata::Core
 				}
 			}
 
-			void AddIds(const std::string& App, const FAppDef::FFile& File, std::vector<std::string>& Out) const override
+			void AddIds(const std::string& App, const FAppDef::FFile& File, const char* Attribute, std::vector<std::string>& Out) const override
 			{
 				const std::vector<FCells> Rows = ParseCsv(File.Bytes);
 				for (size_t Column = 0; !Rows.empty() && Column < Rows.at(0).size(); ++Column)
 				{
-					for (size_t Row = 1; Trimmed(Rows.at(0).at(Column)) == "id" && Row < Rows.size(); ++Row)
+					for (size_t Row = 1; Trimmed(Rows.at(0).at(Column)) == Attribute && Row < Rows.size(); ++Row)
 					{
 						if (Column < Rows.at(Row).size() && !Trimmed(Rows.at(Row).at(Column)).empty())
 						{

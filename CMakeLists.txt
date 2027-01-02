@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
-project(strata C CXX)
+# The version is written once, in the code: a change there configures anew.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/basics/Version.h")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/src/basics/Version.h" strata_version REGEX "StrataVersion = ")
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" strata_version "${strata_version}")
+project(strata VERSION ${strata_version} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,7 +66,7 @@ add_library(strata_live STATIC ${STRATA_LIVE_SOURCES})
 target_include_directories(strata_live PUBLIC src)
 # The framework itself, a folder for each subject (src/<subject>): a file put into one is built with it.
 set(STRATA_CORE_SOURCES "")
-foreach(subject basics wire models records storage mounting settings access login views jobs exchange)
+foreach(subject basics wire models records storage swarm mounting settings access login views jobs exchange)
   file(GLOB found CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/${subject}/*.cpp")
   list(APPEND STRATA_CORE_SOURCES ${found})
 endforeach()
@@ -89,7 +93,6 @@ strata_app_version("${STRATA_BASE_DIR}" STRATA_BASE_VERSION)
 file(READ "${STRATA_BASE_DIR}/app.json" STRATA_BASE_MANIFEST)
 string(JSON STRATA_BASE_SUMMARY GET "${STRATA_BASE_MANIFEST}" summary)
 set_property(SOURCE "${STRATA_BASE_DIR}/BaseApp.cpp" APPEND PROPERTY COMPILE_DEFINITIONS STRATA_BASE_VERSION="${STRATA_BASE_VERSION}" STRATA_BASE_SUMMARY="${STRATA_BASE_SUMMARY}")
-set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/commands/Serve.cpp" APPEND PROPERTY COMPILE_DEFINITIONS STRATA_RELEASE="strata@${STRATA_BASE_VERSION}") # what a crash report says it is
 target_include_directories(strata_core SYSTEM PRIVATE third_party third_party/pugixml third_party/miniz)
 
 # PostgreSQL storage uses libpq, PostgreSQL's own client library. Point CMake
@@ -145,10 +148,15 @@ foreach(font NotoSans-Regular NotoSans-Bold NotoSerif-Regular NotoSerif-Bold)
   list(APPEND STRATA_FONTS "${CMAKE_BINARY_DIR}/${font}.cpp")
 endforeach()
 file(GLOB STRATA_DOCUMENT_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/documents/*.cpp")
+# Barcodes are worked out by three writers of ZXing-C++ (third_party/zxing, Apache 2.0 licence).
+file(GLOB STRATA_BARCODE_SOURCES "${CMAKE_SOURCE_DIR}/third_party/zxing/*.cpp" "${CMAKE_SOURCE_DIR}/third_party/zxing/oned/*.cpp")
+add_library(strata_barcodes STATIC ${STRATA_BARCODE_SOURCES})
+target_include_directories(strata_barcodes PRIVATE third_party/zxing)
+target_compile_definitions(strata_barcodes PRIVATE ZXING_INTERNAL)
 add_library(strata_documents STATIC ${STRATA_DOCUMENT_SOURCES} ${STRATA_FONTS})
-target_include_directories(strata_documents SYSTEM PRIVATE third_party/libharu/include third_party/pugixml third_party/miniz)
+target_include_directories(strata_documents SYSTEM PRIVATE third_party/libharu/include third_party/pugixml third_party/miniz third_party/zxing)
 target_include_directories(strata_documents PUBLIC src)
-target_link_libraries(strata_documents PUBLIC strata_core PRIVATE strata_haru)
+target_link_libraries(strata_documents PUBLIC strata_core PRIVATE strata_haru strata_barcodes)
 target_link_libraries(strata_haru PRIVATE strata_third_party) # it packs with miniz
 
 # The remote interface (JSON over HTTP). It uses two header-only libraries kept
@@ -180,8 +188,26 @@ foreach(dir ${app_dirs})
   endif()
 endforeach()
 get_property(app_targets GLOBAL PROPERTY STRATA_APP_TARGETS)
+# An app that left the tree since this folder was made the last time takes its library along: the tests and the server load every
+# library there is (651). Only what this build made itself goes, never an app somebody put beside it.
+set(apps_built "")
+foreach(target ${app_targets})
+  get_target_property(app_library ${target} OUTPUT_NAME)
+  list(APPEND apps_built "${app_library}")
+endforeach()
+if(EXISTS "${CMAKE_BINARY_DIR}/apps-built.txt")
+  file(STRINGS "${CMAKE_BINARY_DIR}/apps-built.txt" apps_before)
+  foreach(app_library ${apps_before})
+    if(NOT app_library IN_LIST apps_built)
+      message(STATUS "Strata: the app ${app_library} is not built here any more, and its library is taken away")
+      file(REMOVE "${STRATA_APPS_OUT}/${app_library}.dll" "${STRATA_APPS_OUT}/${app_library}.pdb" "${STRATA_APPS_OUT}/${app_library}.so" "${STRATA_APPS_OUT}/${app_library}.dylib")
+    endif()
+  endforeach()
+endif()
+list(JOIN apps_built "\n" apps_lines)
+file(WRITE "${CMAKE_BINARY_DIR}/apps-built.txt" "${apps_lines}\n")
 if(STRATA_FUZZ)
-  foreach(target strata_live strata_core strata_third_party strata_haru strata_documents strata_server strata_crashes)
+  foreach(target strata_live strata_core strata_third_party strata_haru strata_barcodes strata_documents strata_server strata_crashes)
     strata_target_flags(${target})
     target_compile_options(${target} PRIVATE ${STRATA_FUZZ_FLAGS})
   endforeach()
@@ -206,13 +232,22 @@ target_include_directories(strata SYSTEM PRIVATE third_party)
 strata_copy_beside(strata ${STRATA_DLLS_BESIDE})
 strata_looks_beside(strata)
 
+# What the headers offer an app, beside them for whoever builds one: made here, never kept. A build without node goes without.
+find_program(STRATA_NODE node)
+if(STRATA_NODE)
+  file(GLOB_RECURSE reference_headers CONFIGURE_DEPENDS include/Strata/*.h apps/base/models/*.h)
+  add_custom_command(OUTPUT "${CMAKE_SOURCE_DIR}/include/Strata/REFERENCE.md" DEPENDS ${reference_headers} tools/reference.mjs tools/lib.mjs
+    COMMAND "${STRATA_NODE}" "${CMAKE_SOURCE_DIR}/tools/reference.mjs" "${CMAKE_SOURCE_DIR}/include/Strata/REFERENCE.md" VERBATIM)
+  add_custom_target(strata_reference ALL DEPENDS "${CMAKE_SOURCE_DIR}/include/Strata/REFERENCE.md")
+endif()
+
 add_subdirectory(tests/fixtures)
 get_property(fixture_targets GLOBAL PROPERTY STRATA_FIXTURE_TARGETS)
 
 enable_testing()
 # One file per area, in a folder for each subject as in src; tools/tests.mjs runs each test alone, many at a time.
 set(STRATA_TEST_SOURCES tests/Harness.cpp)
-foreach(subject worlds basics crashes models storage mounting access login server databases documents apps whole)
+foreach(subject worlds basics crashes models storage swarm mounting access login server databases documents apps whole)
   file(GLOB found CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/${subject}/*.cpp")
   list(APPEND STRATA_TEST_SOURCES ${found})
 endforeach()
@@ -277,6 +312,12 @@ target_link_libraries(strata_ops PRIVATE strata_core)
 target_include_directories(strata_ops PRIVATE "${CMAKE_SOURCE_DIR}/src")
 strata_copy_beside(strata_ops ${STRATA_DLLS_BESIDE})
 
-foreach(target strata_live strata_core strata_third_party strata_haru strata_documents strata_server strata_databases strata_crashes strata strata_tests strata_bench strata_bigtable strata_ops)
+# A warehouse's day, thousands of times over, in PostgreSQL; bench/odoo/bench_stock.py is the same in Odoo.
+add_executable(strata_stockwork bench/StockWork.cpp)
+target_link_libraries(strata_stockwork PRIVATE strata_core)
+target_include_directories(strata_stockwork PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/apps")
+strata_copy_beside(strata_stockwork ${STRATA_DLLS_BESIDE})
+
+foreach(target strata_live strata_core strata_third_party strata_haru strata_barcodes strata_documents strata_server strata_databases strata_crashes strata strata_tests strata_bench strata_bigtable strata_ops strata_stockwork)
   strata_target_flags(${target})
 endforeach()

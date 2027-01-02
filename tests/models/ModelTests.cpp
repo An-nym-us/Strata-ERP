@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -207,6 +208,8 @@ STRATA_STATIC_APP(AppTbadlist, "tbadlist", "1.0", "")
 STRATA_STATIC_APP(AppTtypes, "ttypes", "1.0", "")
 {
 	App.Register<FTEvent, FTTask, FTPlain, FTBox>();
+	App.Model("t.label").RecName("box_id").Field("box_id", Many2one("t.box"));
+	App.Model("t.copy").RecName("label_id").Field("label_id", Many2one("t.label"));
 }
 STRATA_STATIC_APP(AppTbadtypes, "tbadtypes", "1.0", "")
 {
@@ -455,6 +458,13 @@ STRATA_STATIC_APP(AppTdoc, "tdoc", "1.0", "")
 	App.Register<FTDoc, FTLine, FTStamped, FTTagged, FTMixed, FTWizard>();
 }
 
+// Models that name one of the fields every model has themselves, before any other.
+STRATA_STATIC_APP(AppTnamesfirst, "tnamesfirst", "1.0", "")
+{
+	App.Model("t.when_first").Field("write_date", Datetime()).Field("name", Char());
+	App.Model("t.who_first").Field("write_uid", Many2one("res.users")).Field("name", Char());
+}
+
 // A key where no value counts as a value, and an index over the records not done (Inventory's quants and moves).
 struct FTKeyed : TModel<FTKeyed>
 {
@@ -469,6 +479,7 @@ struct FTKeyed : TModel<FTKeyed>
 	FConstraint ProductLotKey = UniqueKey("product_lot_key", {"product", "lot"}, "One a product and lot");
 	FConstraint OpenOnes = Index("open_by_product", {"product", "lot"}, FDomain{{.Field = "state", .OperatorCode = ST_NE, .Value = "done"}});
 	FConstraint ByState = Index("by_state", {"state", "product"});
+	FConstraint InOrder = Index("in_order", {"product desc", "lot", "id desc"});
 };
 
 STRATA_STATIC_APP(AppTkeyed, "tkeyed", "1.0", "")
@@ -478,6 +489,10 @@ STRATA_STATIC_APP(AppTkeyed, "tkeyed", "1.0", "")
 STRATA_STATIC_APP(AppTbadindex, "tbadindex", "1.0", "")
 {
 	App.Model("t.badindex").Field("name", Char()).Index("far", {"name"}, FDomain{{.Field = "nope", .OperatorCode = ST_EQ, .Value = 1}});
+}
+STRATA_STATIC_APP(AppTbadfalling, "tbadfalling", "1.0", "")
+{
+	App.Model("t.badfalling").Field("name", Char()).Unique("falling_uniq", {"name desc"}, "never");
 }
 STRATA_STATIC_APP(AppTbadrule, "tbadrule", "1.0", "")
 {
@@ -495,6 +510,11 @@ STRATA_STATIC_APP(AppTbadany, "tbadany", "1.0", "")
 STRATA_STATIC_APP(AppTbadkept, "tbadkept", "1.0", "")
 {
 	App.Model("t.badkept").Field("name", Char()).Field("parent_id", Many2one("t.badkept")).Field("far", Related("parent_id.name")).Check("kept", FDomain{{.Field = "far", .OperatorCode = ST_EQ, .Value = "x"}}, "never");
+}
+// Records named by the record above them, which is named the same way.
+STRATA_STATIC_APP(AppTbadname, "tbadname", "1.0", "")
+{
+	App.Model("t.badname").RecName("parent_id").Field("parent_id", Many2one("t.badname"));
 }
 // Another app says a rule of t.task anew, and adds one without words.
 STRATA_STATIC_APP(AppTtypesmore, "ttypesmore", "1.0", "ttypes")
@@ -793,6 +813,23 @@ namespace
 			const FTTask Empty = Tasks.Create({{"name", ""}});
 			CHECK_EQ(std::string(Base::DisplayName(Named)), std::string("Ada"));
 			CHECK_EQ(std::string(Base::DisplayName(Empty)), std::string("t.task,") + std::to_string(Empty.Id()));
+			Env.Rollback();
+		});
+
+		Run("display_name: a record named by a link has the name of what it leads to, over several links too, and its address where there is none", [&]
+		{
+			Begin({"ttypes"});
+			auto Handle = Host::NewEnv();
+			const FEnv Env(Handle.get());
+			const FRecordset Box = Base::Create(Env["t.box"], Env.Vals({{"name", "Oak"}}));
+			const FRecordset Label = Base::Create(Env["t.label"], Env.Vals({{"box_id", FValue::Ref(Box.Id())}}));
+			const FRecordset Copy = Base::Create(Env["t.copy"], Env.Vals({{"label_id", FValue::Ref(Label.Id())}}));
+			const FRecordset Unlabelled = Base::Create(Env["t.label"], Env.Vals({}));
+			CHECK_EQ(std::string(Base::DisplayName(Label)), std::string("Oak"));
+			CHECK_EQ(std::string(Base::DisplayName(Copy)), std::string("Oak"));
+			CHECK_EQ(std::string(Base::DisplayName(Unlabelled)), std::string("t.label,") + std::to_string(Unlabelled.Id()));
+			CHECK_EQ(Base::NameSearch(Env["t.copy"], "oa", FDomain(), 10).Id(), Copy.Id()); // and is found by it
+			CHECK(Base::NameSearch(Env["t.copy"], "elm", FDomain(), 10).IsEmpty());
 			Env.Rollback();
 		});
 
@@ -1219,6 +1256,28 @@ namespace
 			CHECK(Years.size() == 2 && Years.at(0).at(0).AsDatetime().Date().Year() == Today().Year() && Years.at(0).at(0).AsDatetime().Date().Month() == 1 && Years.at(1).at(2).AsInt() == 1250);
 			CHECK_EQ(Docs.ReadGroup(FDomain().Limit(1), {"qty"}, {"__count"}).size(), size_t(1));
 			CHECK_EQ(Docs.ReadGroup(FDomain(), {"qty"}, {}).size(), size_t(5));
+			for (const int64_t End : {INT64_MAX, INT64_MIN + 1})
+			{ // past the largest whole number, or the smallest, a total is that one: asked for at once, or added up from groups (609)
+				const FTDoc Far = Docs.CreateMany({Env.Vals({{"name", "far"}, {"qty", End}}), Env.Vals({{"name", "far too"}, {"qty", End}})});
+				const int64_t Wanted = End > 0 ? INT64_MAX : INT64_MIN;
+				const FDomain Both{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Far.Ids())}};
+				CHECK_EQ(Docs.ReadGroup(Both, {}, {"qty:sum"}).at(0).at(0).AsInt(), Wanted);
+				Core::FStoreTerm Beyond;
+				Beyond.Column = "id";
+				Beyond.OperatorCode = ST_IN;
+				Beyond.Ids = Far.Ids();
+				Core::FStoreGroup ByName;
+				ByName.Column = "name";
+				Core::FStoreAggregate Sum;
+				Sum.Column = "qty";
+				Sum.TotalKind = Core::EAggregate::Sum;
+				Sum.Ftype = ST_F_INT;
+				Core::FStorePage Page;
+				Page.Sets = {1, 0};
+				const auto Rolled = Core::Owner(Env.Raw())->Store().Group("t_doc", {Beyond}, {ByName}, {Sum}, Page);
+				CHECK(Rolled.size() == 3 && Rolled.at(0).at(2).IntValue == End && Rolled.at(2).at(2).IntValue == Wanted);
+				Base::Unlink(Far);
+			}
 			Lines.Create({{"name", "x"}, {"doc_id", FValue::Ref(Made[0].Id())}, {"amount", 1.5}});
 			Lines.Create({{"name", "y"}, {"doc_id", FValue::Ref(Made[0].Id())}, {"amount", 2.5}});
 			Lines.Create({{"name", "z"}, {"doc_id", FValue::Ref(Made[1].Id())}, {"amount", 10.0}});
@@ -1504,6 +1563,31 @@ namespace
 			Env.Commit();
 		});
 
+		Run("a model that names when or by whom a record was changed as its first field has it kept all the same (815)", [&]
+		{
+			Begin({"tnamesfirst"});
+			const auto Handle = Host::NewEnv();
+			const FEnv Env(Handle.get());
+			const FRecordset Timed = Base::Create(Env["t.when_first"], Env.Vals({{"name", "Made"}}));
+			const FRecordset Named = Base::Create(Env["t.who_first"], Env.Vals({{"name", "Made"}}));
+			const FDatetimeValue Made = Timed.Get("write_date").AsDatetime();
+			CHECK_EQ(Named.Get("write_uid").AsInt(), int64_t{1});
+			Env.Commit();
+			std::this_thread::sleep_for(std::chrono::milliseconds(3));
+			const st_id Admin = Env.Ref("base.user_admin").Id();
+			{
+				const auto Theirs = Host::NewEnvAs(Admin);
+				const FEnv As(Theirs.get());
+				Base::Write(As["t.when_first"].Browse({Timed.Id()}).Sudo(), As.Vals({{"name", "Changed"}}));
+				Base::Write(As["t.who_first"].Browse({Named.Id()}).Sudo(), As.Vals({{"name", "Changed"}}));
+				As.Commit();
+			}
+			const auto Later = Host::NewEnv();
+			const FEnv After(Later.get());
+			CHECK(After["t.when_first"].Browse({Timed.Id()}).Get("write_date").AsDatetime() > Made);
+			CHECK_EQ(After["t.who_first"].Browse({Named.Id()}).Get("write_uid").AsInt(), static_cast<int64_t>(Admin));
+		});
+
 		Run("archived records stay out of searches unless asked for; a method can give a default", [&]
 		{
 			Begin({"ttypes"});
@@ -1641,6 +1725,21 @@ namespace
 			CHECK(Usd.CompareAmounts(1.001, 1.004) == 0 && Usd.CompareAmounts(1.0, 1.01) == -1 && Usd.CompareAmounts(2.0, 1.99) == 1);
 			CHECK_EQ(RoundTo(1.13, 0.05), 1.15);
 			CHECK_EQ(RoundDigits(1.005, 2), 1.01);
+			// At the ends of what a number holds nothing becomes endless: one so large stays, one so small is nothing (567).
+			constexpr double Largest = std::numeric_limits<double>::max();
+			constexpr double Smallest = std::numeric_limits<double>::denorm_min();
+			CHECK_EQ(RoundDigits(1e308, 2), 1e308);
+			CHECK_EQ(RoundDigits(-1e308, 15), -1e308);
+			CHECK_EQ(RoundDigits(Largest, 0), Largest);
+			CHECK_EQ(RoundTo(1e308, 0.01), 1e308);
+			CHECK_EQ(RoundTo(-Largest, 2.0), -Largest);
+			CHECK_EQ(RoundTo(3.0, Smallest), 3.0);
+			CHECK_EQ(RoundTo(Smallest, 5.0), 0.0);
+			CHECK_EQ(RoundTo(Smallest, 0.01), 0.0);
+			CHECK_EQ(RoundDigits(Smallest, 2), 0.0);
+			CHECK_EQ(RoundDigits(0.0, 2), 0.0);
+			CHECK(std::isnan(RoundTo(std::numeric_limits<double>::quiet_NaN(), 0.05)) && std::isnan(RoundDigits(std::numeric_limits<double>::quiet_NaN(), 2)));
+			CHECK(Jpy.IsZero(Smallest) && Jpy.CompareAmounts(Smallest, 0.0) == 0);
 			// A division with no answer gives what was said instead, and never crashes or stores an infinity.
 			CHECK_EQ(SafeDivide(7.0, 2.0), 3.5);
 			CHECK_EQ(SafeDivide(7.0, 0.0), 0.0);
@@ -1892,6 +1991,7 @@ namespace
 			CHECK(!Install({"tbadcheck"}, &Why) && Has(Why, "rule 'far' of model 't.badcheck' can only look at the record's own fields"));
 			CHECK(!Install({"tbadany"}, &Why) && Has(Why, "rule 'far' of model 't.badany' can only look at the record's own fields"));
 			CHECK(!Install({"tbadkept"}, &Why) && Has(Why, "rule 'kept' of model 't.badkept' names the field 'far', which is not stored with the record"));
+			CHECK(!Install({"tbadname"}, &Why) && Has(Why, "model 't.badname' names its records by 'parent_id', whose own name leads back to where it began"));
 		});
 
 		Run("rules: a unique key counts no value as a value; an index over some records refuses nothing and is made in the database", [&]
@@ -1925,11 +2025,13 @@ namespace
 				};
 				CHECK(Made("CREATE INDEX t_keyed_open_by_product", "(product, lot) WHERE (state <> 'done'::text)"));
 				CHECK(Made("CREATE INDEX t_keyed_by_state", "(state, product)"));
+				CHECK(Made("CREATE INDEX t_keyed_in_order", "(product DESC, lot, id DESC)"));
 				CHECK(Made("CREATE UNIQUE INDEX t_keyed_product_lot_key", "(product, lot) NULLS NOT DISTINCT"));
-				CHECK_EQ(Indexes.size(), size_t(4)); // and the key of the table
+				CHECK_EQ(Indexes.size(), size_t(5)); // and the key of the table
 			}
 			std::string Why;
 			CHECK(!Install({"tbadindex"}, &Why) && Has(Why, "rule 'far' of model 't.badindex' names the field 'nope', which the model does not have"));
+			CHECK(!Install({"tbadfalling"}, &Why) && Has(Why, "rule 'falling_uniq' of model 't.badfalling' names the field 'name desc', which the model does not have")); // an index alone has a direction
 		});
 
 		Run("rules: one that a later app declares by the same name takes the place of the earlier one", [&]
@@ -2062,4 +2164,4 @@ namespace
 } // namespace
 
 extern const FArea ModelsModelTests;
-constinit const FArea ModelsModelTests("models", {&AppTbadinverse, &AppTbadcurrency, &AppTbadlist, &AppTtypes, &AppTbadtypes, &AppTdoc, &AppTkeyed, &AppTbadindex, &AppTbadrule, &AppTbadcheck, &AppTbadany, &AppTbadkept, &AppTtypesmore, &AppTbaddefault}, ModelsModelTestsEach);
+constinit const FArea ModelsModelTests("models", {&AppTbadinverse, &AppTbadcurrency, &AppTbadlist, &AppTtypes, &AppTbadtypes, &AppTdoc, &AppTnamesfirst, &AppTkeyed, &AppTbadindex, &AppTbadfalling, &AppTbadrule, &AppTbadcheck, &AppTbadany, &AppTbadkept, &AppTbadname, &AppTtypesmore, &AppTbaddefault}, ModelsModelTestsEach);

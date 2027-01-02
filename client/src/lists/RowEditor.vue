@@ -3,13 +3,13 @@
 // form, working on the row's values. A field that is only read stays drawn as the list draws it.
 import { onMounted, ref } from 'vue'
 
-import { cellLook } from './cut-text.js'
+import { cellLook, widthOf } from './cut-text.js'
 import { isCellEmpty } from '../views/views.js'
 import { rowForm } from './rowediting.js'
 import FieldValue from '../fields/FieldValue.vue'
 import FieldWidget from '../fields/FieldWidget.vue'
 
-const REACHED = 'input:not([disabled]), select:not([disabled]), textarea:not([disabled])'
+const REACHED = 'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button[role="switch"]:not([disabled])'
 
 export default {
   name: 'RowEditor',
@@ -49,7 +49,7 @@ export default {
         box.focus()
       }
     })
-    return { isCellEmpty, now, root, drawnOnly, enter, tab, discard, cellLook }
+    return { isCellEmpty, now, root, drawnOnly, enter, tab, discard, cellLook, widthOf }
   },
 }
 </script>
@@ -57,7 +57,7 @@ export default {
 <template>
   <tr ref="root" class="row-editing" :class="{busy: now.busy}" @keydown.enter="enter" @keydown.tab.exact="tab" @keydown.esc="discard">
     <td class="check" aria-hidden="true">✎</td>
-    <td v-for="column in columns" :key="column.name" :class="cellLook(column.field)">
+    <td v-for="column in columns" :key="column.name" :class="cellLook(column.field)" :style="widthOf(column)">
       <template v-if="!isCellEmpty(column, now.values)">
         <div v-if="drawnOnly(column)" class="one-line"><FieldValue :field="column.field" :attrs="column.node.attrs" :value="now.values[column.name]" :record="now.values" /></div>
         <FieldWidget v-else :node="column.node" />

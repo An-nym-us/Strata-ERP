@@ -1,6 +1,6 @@
 // The Linux installer's own functions (ROADMAP 384, 469, 470), run as tools/tests/installers.mjs says.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
 import { root } from '../lib.mjs'
-import { bash, finished, forBash, linuxInstaller, linuxScript, managerDatabase, withBash } from './installers.mjs'
+import { bash, finished, forBash, linuxInstaller, linuxScript, managerDatabase, withBash, withPython } from './installers.mjs'
 
 const text = readFileSync(linuxScript, 'utf8')
 const [, main] = text.split('# ------------------------------ main ------------------------------\n')
@@ -293,6 +293,7 @@ for step in validate_plan_mount_folders ensure_service_account validate_safe_sta
   copy_release_to_staging backup_databases leave_mark stop_strata_service switch_program_files register_strata_service start_strata_service assert_port_free set_administrator_password assert_program_root_only assert_data_of_service allow_through_firewall; do
   source /dev/stdin <<< "$step() { printf '$step\\n' >> \\"\\$LOG\\"; }"
 done
+setsid() { cat > /dev/null; record setsid "$@"; } # reads what it is given, as Strata does: one that ends sooner breaks the pipe
 UPDATE=1; EXISTING_CONFIG=1; EXISTING_SERVICE=1; SERVICE_SHOULD_RUN=1; SERVICE_SHOULD_ENABLE=1; DO_STRATA=1; DO_SERVICE=1; HAS_SERVICE_ACCOUNT=1; UPGRADE_APPS=sale; STATE_ROOT=$HERE
 printf '#!/bin/sh\\n' > "$PROGRAM_DIR/strata"; command chmod 0755 "$PROGRAM_DIR/strata"
 invoke_apply_plan
@@ -715,7 +716,7 @@ export KEPT=/planted; source "$1/installer.sh"; env | grep planted`)
     assert.deepEqual(ran.stdout.trim().split('\n'), ['KEPT=/planted'])
   })
 
-  test('root runs no Python module out of the folder the installer is started in', withBash, async () => {
+  test('root runs no Python module out of the folder the installer is started in', withPython, async () => {
     const ran = await run(script`
 mkdir "$HERE/shared"; cd "$HERE/shared"
 for module in base64 hashlib hmac secrets; do printf 'open("%s", "w").write("ran")\nraise SystemExit(1)\n' "$module.ran" > "$module.py"; done
@@ -724,6 +725,48 @@ assert_scram_self_check; make_random_password; make_scram_verifier password-of-t
     assert.deepEqual(ran.stdout.trim().split(/\s+/u), ['base64.py', 'hashlib.py', 'hmac.py', 'secrets.py', '0'])
     assert.doesNotMatch(text.replace(/^\s*#.*$/gmu, ''), /python3 (?!-I |>)-/u)
     assert.ok(main.indexOf('\ncd /\n') > 0 && main.indexOf('\ncd /\n') < main.indexOf('show_dry_run') && main.indexOf('RELEASE_INPUT=$PWD/$RELEASE_INPUT') < main.indexOf('\ncd /\n'))
+  })
+
+  // A language of this computer other than C, which puts letters in another order than their codes have.
+  const language = bash ? (spawnSync(bash, ['-c', 'locale -a'], { encoding: 'utf8' }).stdout || '').split(/\r?\n/u).find((name) => /^[a-z]{2,3}_[A-Z]{2}\.utf-?8$/iu.test(name)) : ''
+  const inAnotherLanguage = { skip: withPython.skip || (language ? false : 'needs a language other than C (locale -a names none)') }
+
+  test('a password of printable ASCII is taken in every language, and a space, a control character or one beyond ASCII in none', inAnotherLanguage, async () => {
+    const printable = String.fromCharCode(...Array.from({ length: 94 }, (_, at) => 0x21 + at))
+    const good = ['password-of-the-test', printable, '!', '~']
+    const bad = ['password of-the-test', 'password-of-the-test\u0001', 'password-of-the-test\u007f', 'password-of\t-the-test', 'pässword-of-the-test', 'password\u2212of-the-test', Buffer.from('password-of-the-test\xff', 'latin1')]
+    const goodKeys = [printable, 'k'.repeat(32), 'K'.repeat(512)]
+    const badKeys = ['k'.repeat(31), 'K'.repeat(513), `${'k'.repeat(20)} ${'k'.repeat(20)}`, `${'k'.repeat(40)}é`]
+    const inBash = (values) => values.map((value) => `$'${Buffer.from(value).toString('hex').replace(/../gu, '\\x$&')}'`).join(' ')
+    const ran = await run(script`
+python3() { record python3 "$@"; command python3 "$@"; }
+ask_whole_number() { REPLY_VALUE=$2; }; ask_text() { REPLY_VALUE=''; if [[ $1 == *URL* ]]; then REPLY_VALUE=https://monitor.example; fi; }
+seal() { make_scram_verifier "$1"; }
+choose() { ask_new_secret 'A password' 1 1 <<< "$1"$'\n'"$1"; [[ $REPLY_VALUE == "$1" ]]; }
+keep() { ask_secret_value 'A password' "$1" 0 0 1 <<< ''; [[ $REPLY_VALUE == "$1" ]]; }
+replace() { ask_secret_value 'A password' '' 0 0 1 <<< "$1"$'\n'"$1"; [[ $REPLY_VALUE == "$1" ]]; }
+monitor() { read_operation_answers <<< $'\n'"$1"$'\n'"$1"; [[ \${NEWCFG[monitor_key]} == "$1" ]]; }
+each() { local way=$1 value answers=''; shift; for value in "$@"; do if ( "$way" "$value" ) >> "$HERE/said" 2>&1; then answers+=' taken'; else answers+=' refused'; fi; done; printf '%s%s\n' "$way" "$answers"; }
+order() { if [[ a < B ]]; then printf 'ORDER a B %s\n' "\${LC_ALL-none}"; else printf 'ORDER B a %s\n' "\${LC_ALL-none}"; fi; }
+export LC_ALL=${language}
+for way in seal choose keep replace; do each "$way" ${inBash(good)} ${inBash(bad)}; done
+each monitor ${inBash(goodKeys)} ${inBash(badKeys)}
+order; seal password-of-the-test; order
+unset LC_ALL LC_COLLATE; export LANG=${language}
+order; seal password-of-the-test; order`)
+    went(ran)
+    const answers = (way, taken, refused) => [way, ...taken.map(() => 'taken'), ...refused.map(() => 'refused')].join(' ')
+    const said = ran.stdout.trim().split('\n')
+    assert.deepEqual(said.slice(0, 5), [...['seal', 'choose', 'keep', 'replace'].map((way) => answers(way, good, bad)), answers('monitor', goodKeys, badKeys)])
+    const [named, namedAfter, unnamed, unnamedAfter] = said.slice(5)
+    assert.match(named, new RegExp(`^ORDER (a B|B a) ${language}$`, 'u'))
+    assert.match(unnamed, /^ORDER (a B|B a) none$/u)
+    assert.deepEqual([namedAfter, unnamedAfter], [named, unnamed], 'what comes after is in the language of before')
+    assert.equal(ran.log.length, good.length + 2, 'python3 is given the good ones alone')
+    const all = ran.stdout + ran.stderr + ran.log.join('\n') + ran.read('said')
+    for (const secret of ['password-of', 'of-the-test', printable, 'k'.repeat(20), 'K'.repeat(20)]) {
+      assert.ok(!all.includes(secret), 'no password is said, noted or given to a program as an argument')
+    }
   })
 
   test("a dry run by root does not start a release's program that others can change", withBash, async () => {
@@ -849,7 +892,7 @@ DATA=''; CASE 40000; DATA=$HERE/gone; CASE 40000; DATA='C:/data'; CASE 40000; DA
     assert.equal(ran.stdout.trim(), '10000 51199 51200 51200 100 101 100 10240 10240 10240 10240 10240 10000')
   })
 
-  test('no password of that user stands on a command line, in what is sent or in what is said', withBash, async () => {
+  test('no password of that user stands on a command line, in what is sent or in what is said', withPython, async () => {
     const ran = await run(script`
 printf '#!/usr/bin/env bash\nprintf "%%s " "$@" >> "%s"\nsent=$(cat); printf "%%s\\n" "$sent" >> "%s"\ncase $sent in *server_version_num\;*) echo 170012 ;; *"count(*)"*) echo 0 ;; *"SELECT 1;"*) echo "$PGPASSWORD is wrong" >&2; exit 2 ;; esac\n' "$HERE/arguments" "$HERE/sent" > "$HERE/bin/psql"
 command chmod 0755 "$HERE/bin/psql"; PATH="$HERE/bin:$PATH"
@@ -867,7 +910,7 @@ invoke_restore_user_step; print_changes; printf 'MADE %s\n' "$RESTORE_PASSWORD"`
     assert.match(ran.read('sent'), /CREATE ROLE "strata_restore" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'SCRAM-SHA-256\$[^']*'; GRANT "strata_restore" TO "strata"; COMMIT;/u)
   })
 
-  test('on PostgreSQL 14 no user to bring backups back as is made, and the run goes on; from 15 on one is', withBash, async () => {
+  test('on PostgreSQL 14 no user to bring backups back as is made, and the run goes on; from 15 on one is', withPython, async () => {
     const ran = await run(script`
 find_psql() { :; }; make_scram_verifier() { REPLY_VALUE=sealed; }; run_psql() { PSQL_OUT=''; }
 run_postgres_admin() { record sent "$2"; case $2 in SHOW\ server_version_num*) PSQL_OUT=$VERSION; [[ -n $VERSION ]] ;; *count*) PSQL_OUT=0 ;; *) PSQL_OUT='' ;; esac; }

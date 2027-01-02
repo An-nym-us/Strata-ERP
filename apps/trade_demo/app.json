@@ -3,5 +3,5 @@
   "version": "1.0",
   "summary": "Sample vendors, customers, goods and orders to try Purchase, Sales and Inventory with",
   "depends": ["purchase", "sale"],
-  "data": ["data/trade_demo.xml"]
+  "data": []
 }

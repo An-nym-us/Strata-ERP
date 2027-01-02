@@ -6,6 +6,7 @@
 #include "basics/FairTurns.h"
 #include "basics/KeptToTheEnd.h"
 #include "basics/Values.h"
+#include "live/ChangeLog.h"
 #include "login/ApiKeys.h"
 #include "login/Auth.h"
 #include "login/Sessions.h"
@@ -29,10 +30,13 @@ namespace Strata::Server::Session
 
 	Auth::FWho Identify(const FHeaders& In, bool bUse)
 	{
-		const std::string Token = FSentHeaders(In).SessionToken();
+		const FSentHeaders Sent(In);
+		const std::string Token = Sent.SessionToken();
 		if (!Token.empty())
 		{
-			return Auth::BySession(Token, bUse);
+			Auth::FWho Who = Auth::BySession(Token, bUse);
+			Who.bJustSaved = Sent.HasJustSaved();
+			return Who;
 		}
 		const std::string Key = BearerOf(In);
 		return Key.empty() ? Auth::FWho() : Auth::ByKey(Key);
@@ -69,7 +73,7 @@ namespace Strata::Server::Session
 	std::string BearerOf(const FHeaders& In)
 	{
 		const std::string Given = FSentHeaders(In).Of("authorization");
-		const bool bShort = Given.size() < LongestSecret; // untested: a longer one is no key either; this only saves hashing it
+		const bool bShort = Given.size() < LongestSecret; // untested (never so; < as <=): a longer one is no key either; this only saves hashing it
 		return bShort && Core::Lower(Given.substr(0, 7)) == "bearer " ? Given.substr(7) : std::string();
 	}
 
@@ -176,6 +180,18 @@ namespace Strata::Server::Session
 			return (Path.Post == nullptr) ? "use GET" : "use GET or POST";
 		}
 
+		// Answers, and notes that the person asking saved something where that changed something (`bChanges`): the routes work as the
+		// system, so that nobody else would know whose change it was.
+		FReply AnswerAndNote(FAnswer Does, const FAsked& Asked, bool bChanges)
+		{
+			FReply Out = Does(Asked);
+			if (bChanges && Asked.Who.Uid != 0 && Out.Status == 200)
+			{
+				Live::Changes().NoteSaver(Asked.Who.Uid);
+			}
+			return Out;
+		}
+
 	} // namespace
 
 	std::vector<std::string> Known()
@@ -245,6 +261,6 @@ namespace Strata::Server::Session
 		// Now that it is their turn: all that one person sends at once would otherwise be read beside each other (840).
 		// untested: read sooner it is answered the same, and its memory only taken sooner
 		Asked.Given = bPost ? BodyOf(Body) : FJson::object();
-		return Does(Asked);
+		return AnswerAndNote(Does, Asked, bPost && !Path.bPostOnlyReads);
 	}
 } // namespace Strata::Server::Session

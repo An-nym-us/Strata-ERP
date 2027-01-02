@@ -118,6 +118,32 @@ namespace
 	}
 } // namespace
 
+// speed: two grouped queries for one product; whoever asks of many asks for each
+FValue FStockProductFigures::DayBelow_Implementation(double Least, FValue Until)
+{
+	EnsureOne();
+	const auto [Coming, Going] = MovesByDay(*this);
+	FByDay Changes = Coming;
+	for (const auto& [Day, Quantity] : Going)
+	{
+		Changes[Day] -= Quantity;
+	}
+	double Left = Stock::FiguresOf(*this)[Id()].OnHand;
+	for (const auto& [Day, Change] : Changes)
+	{
+		if (Day > Until.AsDate())
+		{
+			break;
+		}
+		Left += Change;
+		if (Left < Least - (QuantityStep / 2))
+		{
+			return {Day};
+		}
+	}
+	return {};
+}
+
 FRecordset FStockForecast::CheckOnCreate_Implementation(FSuper Super, FVals Vals)
 {
 	TakeStartingLinks(*this, Vals, ForecastLinks);

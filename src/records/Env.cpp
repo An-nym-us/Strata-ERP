@@ -4,6 +4,7 @@
 #include "basics/HeldMemory.h"
 #include "basics/MemoryLimits.h"
 #include "basics/Values.h"
+#include "live/ChangeLog.h"
 #include "models/Definitions.h"
 #include "records/Cache.h"
 #include "records/Database.h"
@@ -179,11 +180,38 @@ namespace Strata::Core
 		// access: the rows of records this environment has read, which it is about to change
 		if (!Store().LockUnchanged(Model->Table, Read, Stamps).empty())
 		{
+			StaleSince = std::min(StaleSince.value_or(UINT32_MAX), Transaction.LatestSavepoint());
 			throw FStoreRefusal("40001", "");
 		}
 		for (const uint32_t Row : Rows)
 		{
 			Cache->Stamps.at(Row) = FCache::StampKept; // untested: a row not marked kept is asked again, and found this transaction's own
+		}
+	}
+
+	// Ends the transaction so that what it changed stays, and what was asked for is not done a second time. Called once nothing waits
+	// to be written any more.
+	void FEnv::KeepForGood()
+	{
+		const bool bHasChanges = Changed != ChangedBefore;
+		for (const FAskedOn& One : AskedOn)
+		{
+			if (bHasChanges || One.bSettles) // else nothing was done that should not be done again
+			{                                // access: a new stamp and nothing else, for records that were kept to this transaction as it began
+				Store().RenewStamps(One.Model->Table, One.Ids, One.Stamps);
+			}
+		}
+		Transaction.End(true);
+		std::erase_if(AskedOn, [&](const FAskedOn& One)
+		{ return bHasChanges || One.bSettles; });
+		if (bHasChanges)
+		{
+			ChangedBefore = Changed;
+			bHasKept = true;
+		}
+		if (SaveId.UsedAfter)
+		{ // it is the id of a record that stays, whatever is taken back later
+			SaveId = {};
 		}
 	}
 
@@ -196,18 +224,27 @@ namespace Strata::Core
 		}
 		Transaction.RequireUnshared();
 		Flush(this); // if a value cannot be worked out, nothing is committed and the transaction stays open
+		TellNamedFollowers(this);
+		RequireInputsUnchanged(this);
+		if (StaleSince)
+		{ // the clash was caught and the work went on: it is refused as a clash all the same, so that it is done again (758)
+			throw FStoreRefusal("40001", "");
+		}
 		const bool bAccess = Access.TakeWritten();
 		Changes.ForgetMade();
 		try
 		{
-			Transaction.End(true);
+			KeepForGood();
 		}
 		catch (...)
-		{                               // only PostgreSQL refuses a commit (a row that waited, a lost connection), and is asked only what memory never reaches
-			AfterCommit.LetBytesStay(); // untested: as said above
-			Forget();                   // untested: as said above
-			throw;                      // untested: as said above
+		{                                       // only PostgreSQL refuses a commit (a row that waited, a lost connection), and is asked only what memory never reaches
+			AfterCommit.LetBytesStay();         // untested: as said above
+			Live::Changes().NoteSaver(Who.Uid); // untested: as said above; it may have been kept all the same: what they read next is asked of the main database
+			Forget();                           // untested: as said above
+			throw;                              // untested: as said above
 		}
+		InputsRead.Forget();
+		Access.AskAgain(); // anybody may have moved a record out of the user's reach since, or into it
 		// The rows are no longer kept to this environment: what it holds of them is a copy anybody may have changed since,
 		// and is read again when it is next needed.
 		for (const auto& Cache : Caches)
@@ -224,13 +261,29 @@ namespace Strata::Core
 		AfterCommit.Run(OwningDatabase, Who.Uid);
 	}
 
+	void FEnv::KeepAskedOn()
+	{
+		for (const FAskedOn& One : AskedOn)
+		{ // access: the records the request was asked on, as they were kept to the transaction before
+			if (!Store().LockUnchanged(One.Model->Table, One.Ids, One.Stamps).empty())
+			{
+				throw FStoreRefusal("40001", "");
+			}
+		}
+	}
+
 	void FEnv::Rollback()
 	{
 		RequireNotMakingTogether(); // never so when the environment goes: CreateMany ends before
+		StaleSince.reset();
 		ForgetWork();
 		KeptOut.ForgetSince(0); // untested: a form's answer has taken it all back; only one whose connection was lost leaves any
 		Changes.ForgetMade();   // untested: what it made is gone, and their ids are never given again: only memory is freed
+		Named.ForgetSince(0);
 		AfterCommit.Forget();
+		InputsRead.Forget();
+		ChangedBefore = Changed;
+		SaveId.UsedAfter.reset(); // the record that had it is gone, and the next one gets it
 		const bool bChanged = Transaction.IsOpen();
 		const bool bAccess = Access.TakeWritten(); // the change to the access tables is gone with the rest: Forget() asks again
 		Transaction.End(false);
@@ -251,12 +304,23 @@ namespace Strata::Core
 		{
 			TellOfChanges(this);
 		}
+		if (CreatedInBatch != nullptr && CreatedInBatch->bInOneGo)
+		{
+			CreatedInBatch->NoteStep();
+			return Transaction.MarkStep();
+		}
 		return Transaction.SetSavepoint();
 	}
 
-	void FEnv::SavepointEnd(uint32_t Savepoint, bool bKeep)
+	void FEnv::SavepointEnd(uint32_t Savepoint, bool bKeep, bool bGoesOn)
 	{
+		const bool bStepOnly = Transaction.IsStepOnly(Savepoint);
 		const std::string Name = Transaction.CloseSavepoint(Savepoint);
+		if (bStepOnly)
+		{
+			EndStep(bKeep);
+			return;
+		}
 		if (bKeep)
 		{
 			try
@@ -269,11 +333,36 @@ namespace Strata::Core
 			{
 				// when this fails too the transaction itself is lost; the caller learns the first reason
 				WithoutThrowing("taking a step back", [&]
-				{ TakeBackTo(Savepoint, Name); });
+				{ TakeBackTo(Savepoint, Name, bGoesOn); });
 				throw;
 			}
 		}
-		TakeBackTo(Savepoint, Name);
+		TakeBackTo(Savepoint, Name, bGoesOn);
+	}
+
+	// The end of a step the database was not told of. One that fails cannot be taken back alone: what is in memory of it goes, and
+	// whoever makes these records together takes back all of them and makes them anew (ApiCreateMany).
+	void FEnv::EndStep(bool bKeep)
+	{
+		FMadeTogether& Together = RequirePointed(CreatedInBatch);
+		if (bKeep)
+		{
+			try
+			{
+				Flush(this);
+				return;
+			}
+			catch (...)
+			{
+				Together.NoteFailedStep();
+				ForgetWork();
+				Forget();
+				throw;
+			}
+		}
+		Together.NoteFailedStep();
+		ForgetWork();
+		Forget();
 	}
 
 	void FEnv::SavepointGiveUp(uint32_t Savepoint) noexcept
@@ -282,7 +371,10 @@ namespace Strata::Core
 		{ SavepointEnd(Savepoint, false); });
 	}
 
-	void FEnv::TakeBackTo(uint32_t Savepoint, const std::string& Name)
+	// review: a clash inside a step of an app's own is over once that step is taken back: the app was told, and what it reads from
+	// there on is read anew. One inside a step the host set for itself (a create, a write of several) is still there after it, as
+	// whoever caught it may go on from the old copy: then the commit is refused, and the work is done again from its beginning.
+	void FEnv::TakeBackTo(uint32_t Savepoint, const std::string& Name, bool bGoesOn)
 	{
 		Transaction.RollbackTo(Name);
 		if (Access.IsWritten()) // untested (always so): as in Rollback
@@ -295,9 +387,19 @@ namespace Strata::Core
 			CreatedInBatch->ForgetSince(Savepoint);
 		}
 		KeptOut.ForgetSince(Savepoint);
+		Named.ForgetSince(Savepoint);
+		const bool bFoundStale = StaleSince && *StaleSince >= Savepoint;
+		if (bFoundStale)
+		{
+			StaleSince = bGoesOn ? std::nullopt : std::optional<uint32_t>(Savepoint - 1);
+		}
+		if (SaveId.UsedAfter >= Savepoint)
+		{ // the record that had it is gone, and the next one gets it
+			SaveId.UsedAfter.reset();
+		}
 		AfterCommit.TakeBackBytesSince(Savepoint);
 		ForgetWork();
-		Forget();
+		Forget(bFoundStale && bGoesOn ? 0 : Savepoint); // else what was read before the step is still what is gone on from (623)
 		Transaction.Release(Name);
 	}
 
@@ -308,17 +410,18 @@ namespace Strata::Core
 		Computed.Forget();
 	}
 
-	void FEnv::Forget()
+	void FEnv::Forget(uint32_t ReadBefore)
 	{
 		Transaction.ForgetThere(); // untested: a link to one that is gone after all is refused all the same, by the database at the commit
 		Access.AskAgain();         // untested: the plan is settled anew after such an end, which asks again as well (a change taken back hides again: AccessTests, B2)
 		Access.ForgetOwnSettings();
 		DefaultCompany = 0;
+		InputsRead.ForgetKept(); // going back to a savepoint lets go of the rows taken since
 		for (const auto& Cache : Caches)
 		{
 			if (Cache)
 			{
-				Cache->ForgetValues();
+				Cache->ForgetValues(ReadBefore);
 			}
 		}
 	}

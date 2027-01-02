@@ -7,22 +7,26 @@ import { computed, inject } from 'vue'
 
 import { device } from '../shared/device.js'
 import { isNumber } from '../shared/format.js'
+import { saidTone } from '../shared/states.js'
 import { holds } from '../views/pyexpr.js'
 import ChatterPanel from '../chatter/ChatterPanel.vue'
 import { partFor } from '../shared/own-parts.js'
 import { canPress } from './buttons.js'
 import { labelFieldOf, labelOf } from './labels.js'
+import { notebookKey, pageKey } from './lines.js'
 import FieldCard from '../debug/FieldCard.vue'
 import FieldValue from '../fields/FieldValue.vue'
 import FieldWidget from '../fields/FieldWidget.vue'
+import RibbonMark from './RibbonMark.vue'
 
 const HTML = new Set(['div', 'span', 'p', 'h1', 'h2', 'h3', 'h4', 'b', 'i', 'u', 'strong', 'em', 'small', 'ul', 'ol', 'li', 'hr', 'br'])
-// <widget name="..."/>: a part of a form that is no field, by the component that draws it.
+// <widget name="..."/>: a part of a form that is no field, by the component that draws it. One more, web_ribbon, takes its words
+// from the view.
 const WIDGETS = { user_access: 'user-access' }
 
 export default {
   name: 'FormNode',
-  components: { FieldCard, FieldValue, FieldWidget },
+  components: { FieldCard, FieldValue, FieldWidget, RibbonMark },
   props: { node: Object, inGroup: Boolean, inButton: Boolean },
 
   setup(props, { expose }) {
@@ -40,12 +44,16 @@ export default {
     // A group of groups lays them side by side; a group of fields is a column of label and value.
     const outer = computed(() => node.value.tag === 'group' && node.value.children.some((child) => child.tag === 'group'))
     const wide = computed(() => !props.inGroup || attrs.value.nolabel === '1' || (field.value && field.value.type === 'one2many'))
+    // Words that stand by themselves and that the view gives a tone are a message to whoever reads the form, in a frame of that tone.
+    const banner = computed(() => {
+      const tone = wide.value && ['text', 'char'].includes(field.value?.type) && attrs.value.nolabel === '1' && form.values[attrs.value.name] ? saidTone(attrs.value, form.values) : null
+      return tone ? ['banner', tone] : null
+    })
     const pages = computed(() => (node.value.tag === 'notebook' ? node.value.children.filter((child) => child.tag === 'page' && !holds(child.attrs.invisible, form.values)) : []))
-    const tabKey = computed(() => (node.value.tag === 'notebook' ? node.value.children.map((child) => (child.attrs && (child.attrs.name || child.attrs.string)) || '').join('|') : ''))
-    const pageKey = (candidate) => candidate.attrs.name || candidate.attrs.string
+    const tabKey = computed(() => (node.value.tag === 'notebook' ? notebookKey(node.value) : ''))
     const page = computed(() => pages.value.find((candidate) => pageKey(candidate) === form.tabs[tabKey.value]) || pages.value[0] || null)
     const showPage = (candidate) => (form.tabs[tabKey.value] = pageKey(candidate))
-    const labelFor = computed(() => (node.value.tag === 'label' ? labelOf(node.value, form.fields) : null))
+    const labelFor = computed(() => (node.value.tag === 'label' ? labelOf(node.value, form.fields, form.arch) : null))
     const labelTarget = computed(() => (node.value.tag === 'label' ? labelFieldOf(node.value, form.fields, form.arch) : { field: null, attrs: {} }))
     const style = computed(() => {
       const classes = (attrs.value.class || '').split(' ')
@@ -55,7 +63,7 @@ export default {
     const words = computed(() => attrs.value.string || (node.value.children && node.value.children.length ? '' : attrs.value.name))
     // On a phone the header's buttons stand in the bar at the bottom (FormView.vue); what else it holds stays here.
     const inHeader = computed(() => (node.value.children || []).filter((child) => child.tag && !(device.phone && !form.inWindow && child.tag === 'button')))
-    return { form, InsideNode, Chatter, attrs, inHeader, hidden, field, required, outer, wide, pages, page, pageKey, showPage, labelFor, labelTarget, style, words, canPress, isNumber, HTML, WIDGETS }
+    return { form, InsideNode, Chatter, attrs, inHeader, hidden, field, required, outer, wide, banner, pages, page, pageKey, showPage, labelFor, labelTarget, style, words, canPress, isNumber, HTML, WIDGETS }
   },
 }
 </script>
@@ -98,14 +106,15 @@ export default {
       <span v-else class="f-read"><FieldValue :field="field" :attrs="attrs" :value="form.values[attrs.name]" :record="form.values" /></span>
       <span v-if="attrs.widget === 'statinfo' && attrs.nolabel !== '1'" class="stat-label">{{ attrs.string || field.label }}</span>
     </span>
-    <div v-else-if="wide" class="f-wide"><FieldWidget :node="node" /></div>
+    <div v-else-if="wide" class="f-wide" :class="banner" :role="banner ? 'status' : null"><FieldWidget :node="node" /></div>
     <template v-else>
-      <FieldCard tag="label" class="f-label" :class="{required}" :field="field" :attrs="attrs" :model="form.model" :help="field.help || ''">{{ attrs.string || field.label }}</FieldCard>
+      <FieldCard tag="label" class="f-label" :class="{required}" :field="field" :attrs="attrs" :model="form.model" :help="attrs.help || field.help || ''">{{ attrs.string || field.label }}</FieldCard>
       <div class="f-value"><FieldWidget :node="node" /></div>
     </template>
   </template>
   <button v-else-if="node.tag === 'button'" class="btn" type="button" :class="style" :disabled="form.busy || !canPress(node)" :title="attrs.help || null" @click="form.press(node)"><template v-if="words">{{ words }}</template><component :is="InsideNode" v-for="(child, at) in node.children" :key="at" :node="child" in-button /></button>
   <div v-else-if="node.tag === 'separator'" class="f-separator">{{ attrs.string }}</div>
+  <RibbonMark v-else-if="node.tag === 'widget' && attrs.name === 'web_ribbon'" :title="attrs.title" :colour="attrs.bg_color" />
   <component :is="WIDGETS[attrs.name]" v-else-if="node.tag === 'widget' && WIDGETS[attrs.name]" />
   <FieldCard v-else-if="node.tag === 'label' && labelTarget.field" tag="label" class="f-label" :class="{required: labelFor.required}" :field="labelTarget.field" :attrs="labelTarget.attrs" :model="form.model" :help="labelFor.help || ''">{{ labelFor.text }}</FieldCard>
   <label v-else-if="node.tag === 'label'" class="f-label" :class="{required: labelFor.required}" :title="labelFor.help">{{ labelFor.text }}</label>

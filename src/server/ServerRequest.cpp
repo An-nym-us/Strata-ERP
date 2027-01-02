@@ -4,17 +4,26 @@
 #include "Strata/Host.h"
 #include "access/Access.h"
 #include "basics/Crypto.h"
+#include "basics/HeldMemory.h"
+#include "basics/MemoryLimits.h"
 #include "basics/Texts.h"
 #include "basics/Values.h"
 #include "basics/WithoutThrowing.h"
+#include "basics/WorkMeasure.h"
 #include "jobs/Jobs.h"
+#include "live/ChangeLog.h"
 #include "login/Auth.h"
 #include "models/Field.h"
 #include "models/ModelClass.h"
 #include "models/Registry.h"
+#include "mounting/Runtime.h"
+#include "records/Connections.h"
 #include "records/Environment.h"
+#include "server/DeprecatedUse.h"
 #include "server/LongAnswer.h"
 #include "server/ServerReply.h"
+#include "storage/PostgresConnection.h"
+#include "storage/Store.h"
 #include <Strata/Server.h>
 
 #include <atomic>
@@ -32,9 +41,13 @@ namespace Strata::Server
 
 	thread_local Core::FEnv* FRequest::Asking = nullptr;
 
-	FRequest::FRequest(const Core::Auth::FWho& Who)
-		: Handle(Host::NewEnvAs(Who.Uid)), OwnEnv(Owner(Handle.get()))
+	FRequest::FRequest(const Core::Auth::FWho& Who, bool bOnlyReads)
+		: Handle(Host::NewEnvAs(Who.Uid)), OwnEnv(Owner(Handle.get())), bAtReader(bOnlyReads)
 	{
+		if (bOnlyReads)
+		{
+			OwnEnv->Transaction.OnlyRead();
+		}
 		OwnEnv->Who.Agent = Who.Agent;
 		if (!Who.bKey)
 		{ // a session works in the companies it kept, or in the user's own until it chooses; a key in all of the user's
@@ -81,7 +94,7 @@ namespace Strata::Server
 		{
 			try
 			{
-				// The name of a linked record is shown also when the record itself is out of the
+				// access: the name of a linked record is shown also when the record itself is out of the
 				// user's reach (Odoo reads it under sudo too): a link is not left as a bare number.
 				FoundEntry->second = std::string(Base::DisplayName(FRecordset(OwnEnv->Raw(), Browse(OwnEnv, OwnEnv->Cache(Model), &Id, 1)).Sudo()));
 			}
@@ -111,7 +124,7 @@ namespace Strata::Server
 		{
 			return;
 		}
-		// One recordset: the first name read loads the names of all of them. Under sudo, as DisplayName.
+		// One recordset: the first name read loads the names of all of them. access: under sudo, as DisplayName
 		const FRecordset Records = FRecordset(OwnEnv->Raw(), Browse(OwnEnv, OwnEnv->Cache(Model), Unknown.data(), NumberAs<uint32_t>(Unknown.size()))).Sudo();
 		size_t Length = 0;
 		for (uint32_t Index = 0; Index < Records.Num() && Length < TextPerPiece; ++Index) // the others are asked for one by one (DisplayName)
@@ -214,13 +227,134 @@ namespace Strata::Server
 		}
 		catch (const FError& Exception)
 		{
+			if (Core::IsNoConnection(Exception))
+			{ // no refusal either: the same may be asked again
+				throw;
+			}
 			RefuseRequest(409, Exception.what());
+		}
+		if (OwnEnv->ChangeCount() != 0) // what batches changed, or an app kept by itself, the log hears of (FAfterCommit::TellScreens)
+		{
+			Live::Changes().NoteSaver(OwnEnv->Who.Uid);
 		}
 	}
 
 	[[noreturn]] void FRequest::ThrowPendingError()
 	{
 		OwnEnv->Rethrow();
+	}
+
+	namespace
+	{
+		std::atomic<int64_t> DoneOnMain{0};
+
+		// Whether what is being caught says that the server itself stopped the work: nobody waits for a long answer any more, or a
+		// change of the apps does (StopWhenInVain in LongAnswer.cpp), or a statement took all the time a request has for one.
+		bool IsStopped()
+		{
+			try
+			{
+				throw;
+			}
+			catch (const FProblem& Refusal)
+			{
+				return Refusal.Kind() == "busy";
+			}
+			catch (const FError& Refusal)
+			{
+				return Refusal.what() == Core::RefusalWords("57014");
+			}
+			catch (...)
+			{
+				return false;
+			}
+		}
+
+		// Does `Work` at a database that is only read from. False: something went wrong, whatever it was, and nothing of it is left:
+		// an answer leaves the server only once all of it is made. What the server itself stopped is thrown, and so is the end of
+		// the time of the whole request.
+		// review: that whatever an app's method makes of a refusal there comes out as one at the latest when the work is kept (IStore::Commit)
+		bool IsDoneByReader(const Core::Auth::FWho& Who, const std::function<void(FRequest&)>& Work)
+		{
+			const size_t AnsweredBefore = Core::FWorkMeasure::Answer();
+			try
+			{
+				FRequest ClientRequest(Who, true);
+				Work(ClientRequest);
+				return true;
+			}
+			catch (...)
+			{
+				if (IsStopped())
+				{
+					throw;
+				}
+			}
+			Core::FWorkMeasure::CheckTime();
+			Core::FWorkMeasure::AnswerIs(AnsweredBefore);
+			++DoneOnMain;
+			return false;
+		}
+
+		// Whether what is being caught says that nothing was done, and that the same may be asked again.
+		bool SaysToAskAgain()
+		{
+			const auto Says = [](std::string_view Words)
+			{ return Core::IsClash(Words) || Words == Core::NoTurnCame || Words == Core::NoMemoryNow; };
+			try
+			{
+				throw;
+			}
+			catch (const FProblem& Refusal)
+			{
+				return Refusal.Kind() == "busy" || Says(Refusal.what());
+			}
+			catch (const Core::FMemoryRefused&)
+			{
+				return true;
+			}
+			catch (const FError& Refusal)
+			{
+				return Says(Refusal.what()) || Core::IsNoConnection(Refusal);
+			}
+			catch (...)
+			{
+				return false;
+			}
+		}
+	} // namespace
+
+	void WorkInRequest(const Core::Auth::FWho& Who, bool bOnlyReads, const std::function<void(FRequest&)>& Work)
+	{
+		// A program with a key keeps no cookie that says what it saved at another server: it is always answered by the main one.
+		if (bOnlyReads && !Who.bKey && Core::TheRuntime().OwningDatabase().Connections.HasReaders() && !Who.bJustSaved && !Live::Changes().HasJustSaved(Who.Uid) && IsDoneByReader(Who, Work))
+		{
+			return;
+		}
+		FRequest ClientRequest(Who);
+		NeverKeepTwice(RequirePointed(ClientRequest.Env()), [&]
+		{ Work(ClientRequest); });
+	}
+
+	void NeverKeepTwice(const Core::FEnv& Env, const std::function<void()>& Work)
+	{
+		try
+		{
+			Work();
+		}
+		catch (...)
+		{
+			if (Env.bHasKept && SaysToAskAgain())
+			{ // done again from the start, what an app kept in the middle of it would be there twice
+				throw FProblem(500, "a part of this was done and kept before the rest was stopped: look at what is there before you ask for it again", "connection_lost");
+			}
+			throw;
+		}
+	}
+
+	int64_t TimesDoneOnMain() noexcept
+	{
+		return DoneOnMain;
 	}
 
 	FSpoken::FSpoken(const FJson& In)
@@ -255,6 +389,7 @@ namespace Strata::Server
 		{ // a model the user is allowed nothing on is answered as one that does not exist
 			RefuseRequest(404, "there is no model '" + NameForMessage(Name) + "'");
 		}
+		NoteUse("model", Name);
 		return Model;
 	}
 
@@ -271,6 +406,7 @@ namespace Strata::Server
 			// token's hash) and one kept for other roles are answered as a field that does not exist
 			RefuseRequest(400, Core::NoSuchField(Model, NameForMessage(Name)));
 		}
+		NoteUse("field", Model->NameText + "." + std::string(Name));
 		return *Field;
 	}
 

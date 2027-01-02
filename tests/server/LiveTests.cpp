@@ -7,19 +7,29 @@
 #include "Strata/Server.h"
 #include "base/models/ir_sequence.h"
 #include "login/AuthParts.h"
+#include "mounting/Runtime.h"
+#include "records/Connections.h"
 #include "records/Environment.h"
+#include "storage/PostgresConnection.h"
+#include "worlds/DatabaseRelay.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/OfTest.h"
 
 #include "basics/Crypto.h"
 #include "basics/Secrets.h"
 #include "live/ChangeLog.h"
 #include "live/Presence.h"
+#include "server/PersonsShare.h"
+#include "storage/Store.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -31,11 +41,23 @@ using Strata::Server::FHeaders;
 
 // A folder of items, with nothing worked out from its list: what tells a screen of the list is the item itself.
 static constexpr TMethod<std::string_view()> TakeLiveNumber{"t_take_number"};
+// How many contacts there are, and what happens before they are counted.
+static constexpr TMethod<int64_t()> CountLiveContacts{"t_count_contacts"};
+static constinit TOfTest<std::function<void()>> GBeforeCounted;
 STRATA_STATIC_APP(AppTlive, "tlive", "1.0", "")
 {
 	App.Model("t.folder").Field("name", Char()).Field("item_ids", One2many("t.item", "folder_id"));
-	App.Extend("res.partner").Method(TakeLiveNumber, [](TCall<std::string_view()>& Self)
-	{ return Self.Env().Hold(FIrSequence::Next(Self.Env(), "t.live")); });
+	App.Extend("res.partner")
+		.Method(TakeLiveNumber, [](TCall<std::string_view()>& Self)
+	{ return Self.Env().Hold(FIrSequence::Next(Self.Env(), "t.live")); })
+		.Method(CountLiveContacts, [](TCall<int64_t()>& Self)
+	{
+		if (*GBeforeCounted)
+		{
+			(*GBeforeCounted)();
+		}
+		return Base::SearchCount(Self.Env()["res.partner"], FDomain());
+	});
 	App.Model("t.item").Field("name", Char()).Field("folder_id", Many2one("t.folder"));
 }
 
@@ -63,6 +85,16 @@ namespace
 		{
 			return {{"model", Model}, {"action", Action}, {"body", Body}, {"basis", Note}};
 		}
+		// Another question, with this one's note as if it had been sealed for that: what a browser cannot do.
+		void Become(std::string InModel, std::string InAction, FJsonDoc InBody)
+		{
+			Model = std::move(InModel);
+			Action = std::move(InAction);
+			Body = std::move(InBody);
+			FJsonDoc Kept = FJsonDoc::parse(Core::OpenWith(KeyOfNotes(), Purpose, Note));
+			Kept[6] = Core::Crypto::Sha256Hex(FJsonDoc::array({Model, Action, Body}).dump());
+			Note = Core::SealWith(KeyOfNotes(), Purpose, Kept.dump());
+		}
 		// Asks whether it is different now: the new answer, null for none, or "gone".
 		FJsonDoc Look(const std::vector<const FFollowed*>& Beside = {})
 		{
@@ -86,6 +118,7 @@ namespace
 			CHECK_EQ(Mine.contains("mine"), Mine.contains("answer"));
 			return Mine.value("answer", FJsonDoc());
 		}
+		static constexpr const char* Purpose = "live, 2";
 		// The note as it was sealed: with the secret every server of this database has.
 		static std::string KeyOfNotes()
 		{
@@ -97,9 +130,9 @@ namespace
 		// The note says when its answer was made: as if that were so many milliseconds earlier.
 		int64_t MadeEarlier(int64_t Milliseconds)
 		{
-			FJsonDoc Kept = FJsonDoc::parse(Core::OpenWith(KeyOfNotes(), "live", Note));
+			FJsonDoc Kept = FJsonDoc::parse(Core::OpenWith(KeyOfNotes(), Purpose, Note));
 			Kept[4] = Kept[4].get<int64_t>() - Milliseconds;
-			Note = Core::SealWith(KeyOfNotes(), "live", Kept.dump());
+			Note = Core::SealWith(KeyOfNotes(), Purpose, Kept.dump());
 			return Kept[4];
 		}
 		// Looks again, and says whether the question was asked again for it, rather than its note only moved on.
@@ -107,7 +140,7 @@ namespace
 		{
 			const int64_t Made = MadeEarlier(Earlier);
 			Look();
-			return FJsonDoc::parse(Core::OpenWith(KeyOfNotes(), "live", Note)).at(4).get<int64_t>() != Made;
+			return FJsonDoc::parse(Core::OpenWith(KeyOfNotes(), Purpose, Note)).at(4).get<int64_t>() != Made;
 		}
 	};
 
@@ -368,6 +401,86 @@ namespace
 			});
 			CHECK_EQ(Count.Look()["count"], 2); // new rights: counted again at once
 		});
+		Run("live: rights taken away through another server are looked at with the next look (603)", []
+		{
+			const FLoginWorld World(true, {"sale"});
+			if (Program().Postgres.empty())
+			{ // the store in memory is this process's alone: there is no other server
+				Skip("nobody else can change what this process keeps in memory");
+				return;
+			}
+			FFollowed Orders(LogIn("sal", SalPw), "sale.order", "search_read", {{"fields", {"name"}}});
+			CHECK_EQ(Orders.Answer["records"].size(), size_t{1});
+			CHECK(Orders.Look().is_null());
+			const Core::FModelClass& Users = RequirePointed(Core::TheRuntime().OwningDatabase().ModelRegistry->Get(Core::MakePermanentName("res.users")));
+			const Core::FField& Roles = RequirePointed(Users.FieldNamed(Core::MakePermanentName("group_ids")));
+			const std::unique_ptr<Core::IStore> Other = Core::TheRuntime().OwningDatabase().Connections.Schema().Connect();
+			Other->Begin();
+			Other->RelRemove({.Table = Roles.RelationTableName, .HolderColumn = Roles.RelationColumn1, .LinkedColumn = Roles.RelationColumn2}, {World.Sal}, nullptr);
+			Other->Commit();
+			CHECK_EQ(Orders.Look(), "gone");
+		});
+	}
+
+	// What a whole look is told that says nothing of its questions.
+	FJsonDoc ComeAgain()
+	{
+		return {{"error", {{"message", Core::NoTurnCame}, {"name", "busy"}}}};
+	}
+
+	void BrokenTests()
+	{
+		Run("live: where the connection to the database breaks under a question, the look ends and the screen keeps its note, and any other fault ends that question alone", []
+		{
+			FLoginWorld const World(true, {"sale", "tlive"});
+			const FHeaders Sal = LogIn("sal", SalPw);
+			FFollowed Count(Sal, "res.partner", "call/t_count_contacts", FJsonDoc::object());
+			FFollowed List(Sal, "sale.order", "search", {{"fields", {"name"}}});
+			const int64_t Before = Count.Answer["result"].get<int64_t>();
+			MakeContacts({"One more"});
+			bool bLost = true;
+			bool bFault = false;
+			*GBeforeCounted = [&]
+			{
+				if (bLost)
+				{
+					throw Core::FConnectionLost();
+				}
+				if (bFault)
+				{
+					throw FFault("a mistake in the app");
+				}
+			};
+			CHECK_EQ(Count.Look(), ComeAgain());
+			CHECK_EQ(List.Look({&Count}), ComeAgain()); // its other questions, too, are asked again later
+			bLost = false;
+			CHECK_EQ(Count.Look()["result"], Before + 1);
+			MakeContacts({"Another"});
+			WriteAs(World.Own, "O-new name");
+			bFault = true;
+			CHECK_EQ(List.Look({&Count})["records"][0]["name"], "O-new name");
+			CHECK_EQ(Count.Look(), "gone");
+		});
+
+		Run("live: a statement of a second look whose connection is cut ends the look, and the same note is followed afterwards", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("in memory there is no connection that could break");
+				return;
+			}
+			FDatabaseRelay Relay;
+			FLoginWorld const World(true, {"sale", "tlive"});
+			FFollowed Count(LogIn("sal", SalPw), "res.partner", "call/t_count_contacts", FJsonDoc::object());
+			const int64_t Before = Count.Answer["result"].get<int64_t>();
+			MakeContacts({"One more"});
+			*GBeforeCounted = [&Relay]() noexcept
+			{ Relay.BreakNext(EBreak::InQuestion); };
+			CHECK_EQ(Count.Look(), ComeAgain());
+			*GBeforeCounted = nullptr;
+			CHECK_EQ(Count.Look()["result"], Before + 1);
+			CHECK(Count.Look().is_null());
+		});
 	}
 
 	void AskingTests()
@@ -384,6 +497,28 @@ namespace
 			FFollowed Made = List;
 			Made.Note = "made up";
 			CHECK_EQ(Made.Look(), "gone");
+			// The note of one question under another: it would tell of every change, also of what sal may not see (494).
+			const FJsonDoc Nothing{{"domain", {{"id", "<", 0}}}};
+			const FFollowed Total(Sal, "sale.order", "count", Nothing);
+			const auto IsGone = [&](const char* Model, const char* Action, const FJsonDoc& Body)
+			{
+				FFollowed Other = Total;
+				Other.Model = Model;
+				Other.Action = Action;
+				Other.Body = Body;
+				CHECK_EQ(Other.Look(), "gone");
+				WriteAs(World.Other, "O-hidden from sal");
+				CHECK_EQ(Other.Look(), "gone");
+			};
+			IsGone("sale.order", "search", Nothing);
+			IsGone("res.partner", "count", Nothing);
+			IsGone("sale.order", "count", FJsonDoc::object());
+			FFollowed Same = Total;
+			CHECK(Same.Look().is_null());
+			// What its body names in another order is the same question.
+			const FFollowed Turned(Sal, "sale.order", "search", {{"fields", {"name"}}, {"limit", 5}});
+			const FRemote Reordered = AskAs(Sal, "POST", "/api/live", ParseJson((R"({"questions": [{"model": "sale.order", "action": "search", "body": {"limit": 5, "fields": ["name"]}, "basis": ")" + Turned.Note + "\"}]}").c_str()));
+			CHECK(Reordered.Status == 200 && Reordered.Body["answers"][0].contains("basis"));
 			FFollowed Writes = List;
 			Writes.Action = "write";
 			CHECK(Strata::HasPart(Writes.Look().dump(), "only questions can be asked again"));
@@ -423,11 +558,13 @@ namespace
 			CHECK(Confirmed.Note.empty());
 			CHECK_EQ(On(Sal, "sale.order", "read", {{"ids", {World.Own}}, {"fields", {"state"}}}).Body.at("records").at(0).at("state"), "sale"); // asked for, so it was done
 			FFollowed Sly(Sal, "sale.order", "search", {{"fields", {"name"}}});                                                                  // its note under a method's name
-			Sly.Action = "call/confirm";
-			Sly.Body = {{"ids", {World.Own}}};
+			Sly.Become("sale.order", "call/confirm", {{"ids", {World.Own}}});
 			AsSystem([&](FEnv& Env)
 			{
-				Base::Write(Env["sale.order"].Browse({World.Own}), Env.Vals({{"state", "draft"}}));
+				for (const char* State : {"cancel", "draft"})
+				{
+					Base::Write(Env["sale.order"].Browse({World.Own}), Env.Vals({{"state", State}}));
+				}
 				Env.Commit();
 			});
 			CHECK_EQ(Sly.Look(), "gone");
@@ -445,9 +582,7 @@ namespace
 			const FFollowed Asked(Admin, "res.partner", "call/t_take_number", FJsonDoc::object());
 			CHECK(Asked.Answer["result"] == "1" && Asked.Note.empty());            // asked for, so it was given; not to be followed
 			FFollowed Sly(Admin, "ir.sequence", "search", {{"fields", {"name"}}}); // its note under the method's name
-			Sly.Model = "res.partner";
-			Sly.Action = "call/t_take_number";
-			Sly.Body = FJsonDoc::object();
+			Sly.Become("res.partner", "call/t_take_number", FJsonDoc::object());
 			AsSystem([&](FEnv& Env)
 			{
 				Base::Write(Base::Search(Env["ir.sequence"], FDomain{{.Field = "code", .OperatorCode = ST_EQ, .Value = "t.live"}}), Env.Vals({{"name", "Live numbers"}}));
@@ -535,57 +670,80 @@ namespace
 			CHECK_EQ(At(Sal, "sale.order", World.Other).Body.at("others").size(), size_t{0});   // the administrator has it open, sal may not see it
 			CHECK_EQ(At(Admin, "sale.order", World.Other).Body.at("others").size(), size_t{0}); // and is not shown there either
 			CHECK_EQ(At(Nia, "sale.order", World.Own).Status, 404);                             // a model there is not for nia
+			AsSystem([&](FEnv& Env)
+			{
+				Base::Write(Env["res.users"].Browse({World.Sal}), Env.Vals({{"group_ids", FValue::Ids({Env.Ref("base.group_user").Id()})}}));
+				Env.Commit();
+			});
+			CHECK_EQ(At(Sal, "sale.order", World.Own).Status, 404); // the role gone, nor is it for sal, from the next look on (510)
 		});
 		Run("live: somebody who looks no more is gone after twelve seconds", []
 		{
 			Live::FPresence People;
 			const Live::FOpened Record{"sale.order", 7};
 			const Live::FOpened Next{"sale.order", 8};
+			const std::string Rights = "as they are";
 			const Live::FMoment Start = std::chrono::steady_clock::now();
 			const auto After = [&](int Seconds)
 			{ return Start + std::chrono::seconds(Seconds); };
-			CHECK(!People.Renew(Record, 1, Start));
-			People.Add(Record, 1, Start);
-			People.Add(Record, 2, Start);
+			CHECK(!People.Renew(Record, 1, Rights, Start));
+			People.Add(Record, 1, Rights, Start);
+			People.Add(Record, 2, Rights, Start);
 			CHECK(People.Others(Record, 1, After(12)) == std::vector<int64_t>{2});
 			CHECK(People.Others(Next, 1, Start).empty());
-			CHECK(People.Renew(Record, 1, After(12)));
-			CHECK(!People.Renew(Record, 2, After(13)));
+			CHECK(People.Renew(Record, 1, Rights, After(12)));
+			CHECK(!People.Renew(Record, 2, Rights, After(13)));
 			CHECK(People.Others(Record, 2, After(24)) == std::vector<int64_t>{1});
 			CHECK(People.Others(Record, 2, After(25)).empty());
-			People.Add(Next, 3, After(40)); // the others are cleared away with it
-			CHECK(!People.Renew(Record, 1, After(24)));
+			People.Add(Next, 3, Rights, After(40)); // the others are cleared away with it
+			CHECK(!People.Renew(Record, 1, Rights, After(24)));
 			// Whether they may read it is asked again every half a minute.
-			People.Add(Record, 4, After(50));
-			CHECK(People.Renew(Record, 4, After(60)) && People.Renew(Record, 4, After(70)) && People.Renew(Record, 4, After(80)));
-			CHECK(!People.Renew(Record, 4, After(81)));
-			People.Add(Record, 4, After(81));
-			CHECK(People.Renew(Record, 4, After(90)));
-			CHECK(!People.Renew(Record, 5, After(90))); // somebody who never opened it
+			People.Add(Record, 4, Rights, After(50));
+			CHECK(People.Renew(Record, 4, Rights, After(60)) && People.Renew(Record, 4, Rights, After(70)) && People.Renew(Record, 4, Rights, After(80)));
+			CHECK(!People.Renew(Record, 4, Rights, After(81)));
+			People.Add(Record, 4, Rights, After(81));
+			CHECK(People.Renew(Record, 4, Rights, After(90)));
+			CHECK(!People.Renew(Record, 5, Rights, After(90))); // somebody who never opened it
+			CHECK(!People.Renew(Record, 4, "changed since", After(90)) && People.Renew(Record, 4, Rights, After(90)));
 			// Clearing away who is gone keeps whoever is there to the very moment: one looked again at 100, one comes at 112.
-			CHECK(People.Renew(Record, 4, After(100)));
-			People.Add(Next, 6, After(112));
+			CHECK(People.Renew(Record, 4, Rights, After(100)));
+			People.Add(Next, 6, Rights, After(112));
 			CHECK(People.Others(Next, 6, After(112)).empty());
 			CHECK(People.Others(Record, 6, After(112)) == std::vector<int64_t>{4});
 		});
 		Run("live: screens that only look leave room for what people do: one too many is told to come again", []
 		{
-			Live::FTurns Two(2);
-			{
-				const Live::FTurns::FTurn First(Two);
-				const Live::FTurns::FTurn Second(Two);
-				const Live::FTurns::FTurn Third(Two);
-				CHECK(First.IsMine() && Second.IsMine() && !Third.IsMine());
-			}
-			CHECK(Live::FTurns::FTurn(Two).IsMine());
-
 			FLoginWorld const World(true, {"sale"});
 			const FHeaders Sal = LogIn("sal", SalPw);
+			const FHeaders Eva = LogIn("eva", EvaPw);
+			// Looks of one person until there is no turn for one more.
+			const auto LooksOf = [](int64_t Who)
 			{
-				std::deque<Live::FTurns::FTurn> Crowd;
-				while (Crowd.emplace_back(Live::Looks()).IsMine())
+				std::vector<Server::FHeldTurn> Out;
+				for (;;)
+				{
+					Server::FHeldTurn One = Server::TakeTurn(Server::LookTurns(), Who, Server::EWhenFull::GoWithout);
+					if (!One)
+					{
+						return Out;
+					}
+					Out.push_back(std::move(One));
+				}
+			};
+			{ // of one person no more than a quarter, and others are answered beside them (544)
+				const std::vector<Server::FHeldTurn> Theirs = LooksOf(World.Eva);
+				CHECK(Theirs.size() >= 2);
+				CHECK(AskAs(Eva, "POST", "/api/live", FJsonDoc::object()).Body.contains("later"));
+				CHECK(AskAs(Sal, "POST", "/api/live", FJsonDoc::object()).Body.contains("answers"));
+				CHECK_EQ(AskAs({}, "POST", "/api/live", FJsonDoc::object()).Status, 401);
+			}
+			{
+				std::vector<std::vector<Server::FHeldTurn>> Crowd;
+				for (int64_t Who = 1000; !Crowd.emplace_back(LooksOf(Who)).empty(); ++Who)
 				{
 				}
+				CHECK(Crowd.size() > 4);                                                  // four with a quarter each, and one too many
+				CHECK_EQ(AskAs({}, "POST", "/api/live", FJsonDoc::object()).Status, 401); // a stranger is not even told to come again
 				const auto Got = AskAs(Sal, "POST", "/api/live", FJsonDoc::object());
 				CHECK_EQ(Got.Status, 200);
 				CHECK_EQ(Got.Body, (FJsonDoc{{"later", true}, {"wait", 1000}}));
@@ -606,7 +764,7 @@ namespace
 					const int Asks = Wait ? Count * 1000 / Wait : Count;
 					for (int Ask = 0; Ask < Asks; ++Ask)
 					{
-						Wait = Pace.Next(Now);
+						Wait = Pace.Next(Now, Ask);
 					}
 					Now += std::chrono::seconds(1);
 				}
@@ -619,11 +777,25 @@ namespace
 				int Wait = 0;
 				for (int Ask = 0; Ask < 10'000; ++Ask)
 				{
-					Wait = Fresh.Next(Start);
+					Wait = Fresh.Next(Start, Ask);
 				}
 				CHECK_EQ(Wait, 1000);
-				CHECK_EQ(Fresh.Next(Start + std::chrono::seconds(5)), 1600); // 2,000 screens a second, of 1,250 that fit
+				CHECK_EQ(Fresh.Next(Start + std::chrono::seconds(5), 0), 1600); // 2,000 screens a second, of 1,250 that fit
 			}
+			const auto WaitAfter = [](int People, int Looks)
+			{
+				Live::FPace Fresh;
+				const Live::FMoment Start = std::chrono::steady_clock::now();
+				for (int Look = 0; Look < People * Looks; ++Look)
+				{
+					Fresh.Next(Start, Look % People);
+				}
+				return Fresh.Next(Start + std::chrono::seconds(5), 0);
+			};
+			CHECK_EQ(WaitAfter(1, 100'000), 1000); // one person, as fast as they can: nobody else's screens wait longer for it (510)
+			CHECK_EQ(WaitAfter(200, 50), 1600);    // ten screens each, once a second
+			CHECK_EQ(WaitAfter(200, 500), 1600);
+			CHECK_EQ(WaitAfter(200, 49), 1568);
 			const int Busy = Screens(2500, 30);
 			CHECK(Busy > 1900 && Busy < 2100);
 			CHECK_EQ(Screens(9000, 30), 4000);
@@ -740,6 +912,88 @@ namespace
 			}
 			CHECK_EQ(Since(BeforeAll), "unknown");
 		});
+		Run("live: the log knows the place it had ten seconds ago, or up to a second before, and who saved something since", []
+		{
+			static std::atomic<int64_t> Milliseconds = 1'000'000;
+			Milliseconds = 1'000'000;
+			Live::SetClock([]() noexcept
+			{ return Live::FMoment(std::chrono::milliseconds(Milliseconds)); });
+			Live::FChangeLog Log(3);
+			const auto Since = [&](const std::string& Place)
+			{
+				const auto Found = Log.Since(Place, "a");
+				return Found ? std::to_string(Found->size()) : std::string("unknown");
+			};
+			Log.Listen();
+			CHECK_EQ(Since(Log.PlaceBefore()), "unknown"); // what changed before it listened is not known
+			Milliseconds += 9'999;
+			CHECK_EQ(Since(Log.PlaceBefore()), "unknown");
+			Milliseconds += 1;
+			CHECK_EQ(Log.PlaceBefore(), Log.Place());
+			Log.Add({{"a", {1}}}, 7);
+			Milliseconds += 900;
+			Log.Add({{"a", {2}}}, 8);
+			Milliseconds += 100;
+			Log.Add({{"a", {3}}}, 9);
+			CHECK_EQ(Since(Log.PlaceBefore()), "3");
+			CHECK(!Log.HasJustSaved(7)); // there is no database to read from
+			Milliseconds += 9'899;       // the second was less than ten seconds ago
+			CHECK_EQ(Since(Log.PlaceBefore()), "3");
+			Milliseconds += 101; // and now it is not, nor is its second
+			CHECK_EQ(Since(Log.PlaceBefore()), "1");
+			Milliseconds += 1'000;
+			CHECK_EQ(Since(Log.PlaceBefore()), "0");
+			CHECK_EQ(Log.PlaceBefore(), Log.Place());
+			Log.KeepSavers();
+			Log.Add({{"a", {4}}}, 7);
+			Log.NoteSaver(8);
+			CHECK(Log.HasJustSaved(7) && Log.HasJustSaved(8) && !Log.HasJustSaved(9));
+			Milliseconds += 9'999;
+			CHECK(Log.HasJustSaved(7));
+			Milliseconds += 1;
+			CHECK(!Log.HasJustSaved(7) && !Log.HasJustSaved(8));
+			for (int64_t Person = 1; Person <= 1000; ++Person)
+			{
+				Log.NoteSaver(Person);
+			}
+			CHECK(Log.HasJustSaved(1000) && !Log.HasJustSaved(5000));
+			Log.NoteSaver(1001); // one more than it keeps: it may have been anybody
+			CHECK(Log.HasJustSaved(1) && Log.HasJustSaved(1001) && Log.HasJustSaved(5000));
+			Milliseconds += 10'000;
+			CHECK(!Log.HasJustSaved(1) && !Log.HasJustSaved(5000));
+			Live::SetClock(nullptr);
+		});
+		Run("live: where something was not heard of no place given before says anything, and for ten seconds anybody may have saved something", []
+		{
+			static std::atomic<int64_t> Milliseconds = 1'000'000;
+			Milliseconds = 1'000'000;
+			Live::SetClock([]() noexcept
+			{ return Live::FMoment(std::chrono::milliseconds(Milliseconds)); });
+			Live::FChangeLog Log(3);
+			Log.KeepSavers();
+			const std::string Older = Log.Place();
+			Log.Add({{"a", {1}}}, 7);
+			Milliseconds += 10'000;
+			const std::string Latest = Log.Place();
+			CHECK((Log.Since(Older, "a") == std::vector<int64_t>{1}) && Log.Since(Latest, "a") && Log.HasFrom(7, Older, "a"));
+			CHECK(!Log.PlaceBefore().empty() && !Log.HasJustSaved(5));
+			Log.ForgetPlaces();
+			CHECK(!Log.Since(Older, "a") && !Log.Since(Latest, "a") && !Log.Since(Latest, "b") && !Log.HasFrom(7, Older, "a"));
+			const std::string After = Log.Place();
+			Log.Add({{"a", {2}}}, 8);
+			CHECK((Log.Since(After, "a") == std::vector<int64_t>{2}));
+			CHECK(Log.HasFrom(8, After, "a"));
+			Milliseconds += 9'999;
+			CHECK(Log.PlaceBefore().empty() && Log.HasJustSaved(5));
+			Milliseconds += 1;
+			CHECK((Log.Since(Log.PlaceBefore(), "a") == std::vector<int64_t>{2}));
+			CHECK(!Log.HasJustSaved(5));
+			Live::FChangeLog Alone(3);
+			Alone.Listen();
+			Alone.ForgetPlaces();
+			CHECK(!Alone.HasJustSaved(5)); // there is no database to read from
+			Live::SetClock(nullptr);
+		});
 		Run("live: what is saved is handed over when it is kept, never when it is taken back or only a form's", []
 		{
 			FLoginWorld World;
@@ -823,6 +1077,7 @@ namespace
 	void ServerLiveTestsEach()
 	{
 		FollowTests();
+		BrokenTests();
 		AskingTests();
 		PresenceTests();
 		LogTests();

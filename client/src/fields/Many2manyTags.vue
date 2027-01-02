@@ -2,17 +2,19 @@
 // A many2many field as tags: each record is a tag with a cross, and typing finds more to add.
 import { nameOf, rememberName, tintOf } from '../shared/store.js'
 import { useMatches } from '../shared/matches.js'
+import MatchList from '../shared/MatchList.vue'
 import { t } from '../shared/texts.js'
 
 export default {
   name: 'Many2manyTags',
-  // placeholder: what the empty field says of itself ("Every company"); with tags in it, how to add more
-  props: { field: Object, modelValue: Array, readonly: Boolean, placeholder: String, within: Function },
+  components: { MatchList },
+  // placeholder: what the empty field says of itself ("Every company"); with tags in it, how to add more; letters: how many are typed before it is searched
+  props: { field: Object, modelValue: Array, readonly: Boolean, placeholder: String, within: Function, letters: { type: Number, default: 0 } },
   emits: ['update:modelValue'],
 
   setup(props, { emit, expose }) {
     expose({})
-    const matches = useMatches(() => props.field.model, () => props.modelValue || [], () => (props.within ? props.within() : []))
+    const matches = useMatches(() => props.field.model, () => props.modelValue || [], () => (props.within ? props.within() : []), () => props.letters)
     const add = (pair) => {
       rememberName(props.field.model, pair[0], pair[1])
       emit('update:modelValue', [...(props.modelValue || []), pair[0]])
@@ -39,9 +41,7 @@ export default {
         type="text" class="f-input" :value="matches.typed" :placeholder="placeholder && !(modelValue || []).length ? placeholder : t('Search to add...')"
         @focus="show" @input="typing" @blur="hide" @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter="enter" @keydown.esc="escape"
       >
-      <div v-if="matches.open && matches.found.length" class="rel-list">
-        <div v-for="(pair, at) in matches.found" :key="pair[0]" class="rel-item" :class="{on: at === matches.at}" @mousedown.prevent="add(pair)">{{ pair[1] }}</div>
-      </div>
+      <MatchList v-if="matches.open && (matches.found.length || matches.wants)" :matches="matches" @pick="add" />
     </div>
   </div>
 </template>

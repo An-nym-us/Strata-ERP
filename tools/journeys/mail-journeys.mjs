@@ -1,4 +1,5 @@
-// What a person does with email, done once in a real browser: the mail server is tried, a customer is written to, the
+// What a person does with email, done once in a real browser: from a record that says why nobody can be written to, email is
+// set up on the Settings screen and a test letter sent, refused first and then taken; a customer is written to, the
 // message is taken back, sent again, and shows that it has gone out; the customer's answer comes to the record, and a
 // question nobody was asked for goes to the emails to sort, and from there to the record. The servers are pretend ones.
 // Called by tools/journeys/journeys.mjs.
@@ -33,6 +34,7 @@ export const mailboxPort = mailboxPlace.port
 // Takes letters on this computer without encryption, and keeps them as they came.
 export function postOffice() {
   const letters = []
+  let refusal = '' // what it says to every letter in place of taking it
   officePlace.answer = (socket) => {
     let rest = ''
     let letter = null
@@ -51,6 +53,9 @@ export function postOffice() {
         letter = ''
         return say('354 go on')
       }
+      if (refusal && /^MAIL/iu.test(line)) {
+        return say(refusal)
+      }
       return say(/^QUIT/iu.test(line) ? '221 bye' : '250 fine')
     }
     socket.on('error', () => {})
@@ -61,7 +66,10 @@ export function postOffice() {
     })
     say('220 pretend')
   }
-  return { letters, port: officePort, close: officePlace.close }
+  const refuse = (words) => {
+    refusal = words
+  }
+  return { letters, port: officePort, refuse, close: officePlace.close }
 }
 
 // A mailbox on this computer without encryption that says when a letter comes in. `put` takes one as it is.
@@ -115,18 +123,76 @@ function mailbox() {
   return { put, listening: () => listeners.size, port: mailboxPort, close: mailboxPlace.close }
 }
 
-async function writeToCustomer({ page, boss, ask, until }) {
-  page.at('writing to a customer')
-  const office = postOffice()
+// Presses the button of these words in a form's bar or on the Settings screen's part about email.
+const pressWords = (page, words) => page.run(`[...document.querySelectorAll('.form-page .btn, .email-state .btn')].find((one) => one.textContent.trim() === '${words}').click()`)
+
+// The Settings screen at its page about email, as the link on a record without email opens it.
+async function openEmailSettings(page, boss, ask) {
+  const { records } = await ask(boss, '/models/ir.actions.act_window/search', { domain: [['res_model', '=', 'res.config.settings']], fields: ['name'], limit: 1 })
+  await page.go(`/a/${records[0].id}?app=mail`)
+}
+
+// From an order nobody can be written to from, to a server that took a test letter.
+async function setUpEmail({ page, boss, ask, until }, office) {
+  page.at('setting up email')
   const make = async (model, values) => (await ask(boss, `/models/${model}/create`, { values })).id
-  await ask(boss, '/models/res.config.settings/call/set_values', { args: [{ mail_from: 'mail@walked.example' }] })
-  const server = await make('ir.mail_server', { name: 'Walked server', smtp_host: '127.0.0.1', smtp_port: office.port, smtp_encryption: 'none' })
-  await page.go(`/a/ir.mail_server/${server}`)
-  await page.run(`[...document.querySelectorAll('.form-page .btn')].find((one) => one.textContent.trim() === 'Try it').click()`)
-  await until('the server to let Strata in', () => page.run(`document.querySelector('.message.ok')?.textContent.startsWith('It works')`))
-  await page.look('.form-body')
+  const { uid } = await ask(boss, '/session')
+  await ask(boss, '/models/res.users/write', { ids: [uid], values: { email: 'boss@walked.example' } })
   const customer = await make('res.partner', { name: 'Walked Customer', email: 'customer@walked.example' })
   const order = await make('sale.order', { partner_id: customer })
+  await page.go(`/a/sale.order/${order}`)
+  await until('why nobody can be written to', () => page.count('.receivers-none a'))
+  await page.look('.receivers-none')
+  await page.click('.receivers-none a')
+  const says = (mark, words) => page.run(`document.querySelector('.email-state .setting-now.${mark}')?.textContent.includes('${words}')`)
+  await until('that no address is set', () => says('bad', 'No sender address is set'))
+  await page.look('.email-state')
+  await page.type('.setting input[placeholder="mail@example.com"]', 'mail@walked.example')
+  await until('Save', () => page.run(`!document.querySelector('.settings-page .btn.primary').disabled`))
+  await page.click('.settings-page .btn.primary')
+  await until('that no server sends', () => says('bad', 'No mail server sends for mail@walked.example'))
+  await page.go('/a/ir.mail_server/new')
+  await page.type('.form-body input[placeholder="Our mail server"]', 'Walked server')
+  await page.type('.form-body input[placeholder="smtp.example.com"]', '127.0.0.1')
+  await page.type('.form-body select:has(option[value=starttls])', 'none')
+  const port = '.form-body input[type=number]'
+  await until('the usual port', () => page.run(`document.querySelector('${port}').value === '25'`))
+  await page.type(port, String(office.port))
+  await page.click('.form-page .cp-left .btn.primary')
+  await page.look('.saved-tick')
+  await pressWords(page, 'Try it')
+  await until('the server to let Strata in', () => page.run(`document.querySelector('.message.ok')?.textContent.startsWith('It works')`))
+  await page.look('.form-body')
+  const [server] = (await ask(boss, '/models/ir.mail_server/search', { domain: [['name', '=', 'Walked server']], fields: ['name'] })).records
+  await openEmailSettings(page, boss, ask)
+  await until('that nothing went out yet', () => says('open', 'Nothing has gone out yet'))
+  page.expected = (answer) => answer.status === 422 && answer.url.endsWith('/mail_test')
+  office.refuse('550 5.7.1 not from you')
+  await pressWords(page, 'Send a test letter')
+  await until('why the test letter did not go', () => page.run(`document.querySelector('.email-state-why')?.textContent.includes('550 5.7.1 not from you')`))
+  await page.look('.email-state-why')
+  page.expected = () => false
+  office.refuse('')
+  await pressWords(page, 'Send a test letter')
+  await until('the test letter to have gone', () => says('good', 'Last test letter'))
+  await page.look('.email-state')
+  if (office.letters.length !== 1 || !/^To: .*boss@walked\.example/mu.test(office.letters[0])) {
+    page.wrong(`the test letter did not go to who asked for it: ${office.letters.join('\n----\n').slice(0, 200)}`)
+  }
+  office.letters.length = 0
+  return { order, server: server.id }
+}
+
+// Email as it stands once letters went and came: good on both sides, with what is to be sorted counted.
+async function seeEmailWorks({ page, boss, ask, until }) {
+  page.at('seeing that email works')
+  await openEmailSettings(page, boss, ask)
+  await until('both sides to work', async () => (await page.count('.email-state .setting-now.good')) === 2)
+  await page.look('.email-state')
+}
+
+async function writeToCustomer({ page, until }, office, { order, server }) {
+  page.at('writing to a customer')
   await page.go(`/a/sale.order/${order}`)
   await until('the customer to be offered', () => page.count('.receiver'))
   if (await page.count('.receiver.on')) {
@@ -155,6 +221,31 @@ async function writeToCustomer({ page, boss, ask, until }) {
   return { order, server, reference: /Message-ID: (\S+)/iu.exec(office.letters[0])?.[1] }
 }
 
+// A quotation goes out by one button: the customer, the text and the PDF are ready in the chatter, and it counts as sent then.
+async function sendQuotation({ page, boss, ask, until }, office) {
+  page.at('sending a quotation by email')
+  const make = async (model, values) => (await ask(boss, `/models/${model}/create`, { values })).id
+  const customer = await make('res.partner', { name: 'Walked Buyer', email: 'buyer@walked.example' })
+  const order = await make('sale.order', { partner_id: customer })
+  const state = async () => (await ask(boss, '/models/sale.order/read', { ids: [order], fields: ['state'] })).records[0].state
+  await page.go(`/a/sale.order/${order}`)
+  await until('the button', () => page.run(`[...document.querySelectorAll('.form-page .btn')].some((one) => one.textContent.trim() === 'Send by Email')`))
+  await pressWords(page, 'Send by Email')
+  await until('the letter to be ready', () => page.run(`document.querySelector('.chatter-top textarea')?.value.startsWith('Hello Walked Buyer') && document.querySelectorAll('.receiver.on').length === 1 && document.querySelector('.chatter-top .file-name')?.textContent.endsWith('.pdf')`))
+  await page.look('.chatter-top')
+  if ((await state()) !== 'draft' || office.letters.length) {
+    page.wrong('the quotation went out before anybody pressed Send')
+  }
+  await page.click('.chatter-top .writer-foot .btn.primary')
+  await until('the quotation to be sent', async () => (await state()) === 'sent')
+  await until('the email to have gone out', () => page.count('.msg-emails .sent'))
+  await page.look('.form-page')
+  if (office.letters.length !== 1 || !/^Subject: .*quotation/imu.test(office.letters[0]) || !office.letters[0].includes('application/pdf')) {
+    page.wrong(`the mail server took ${office.letters.length} letters: ${office.letters.join('\n----\n').slice(0, 300)}`)
+  }
+  office.letters.length = 0
+}
+
 // A text for emails is written once, with a field chosen from the list, and used on an order.
 async function useReadyText({ page, boss, ask, until }, { order }) {
   page.at('writing a text for emails')
@@ -180,7 +271,7 @@ async function useReadyText({ page, boss, ask, until }, { order }) {
   await until('the texts to be offered', () => page.count('.receivers-texts'))
   await page.click('.receivers-texts button')
   await until('the text', () => page.count('.receivers-texts .sp-item'))
-  await page.click('.receivers-texts .sp-item')
+  await page.run(`[...document.querySelectorAll('.receivers-texts .sp-item')].find((one) => one.textContent.trim() === 'Walked thanks').click()`)
   await until('the text, filled in', () => page.run(`document.querySelector('.chatter-top textarea').value === 'Thank you, Walked Customer'`))
   await page.look('.receivers')
   await page.type('.chatter-top textarea', '')
@@ -210,11 +301,15 @@ async function readAnswers({ page, boss, ask, until }, { order, reference }) {
   await page.look('.form-body')
   await page.go(`/a/sale.order/${order}`)
   await until('both on the order', async () => (await page.count('.msg-kind.email')) === 2)
+  await seeEmailWorks({ page, boss, ask, until })
   box.close()
 }
 
 export async function emailWithCustomer(world) {
-  const sent = await writeToCustomer(world)
+  const office = postOffice()
+  const ready = await setUpEmail(world, office)
+  await sendQuotation(world, office)
+  const sent = await writeToCustomer(world, office, ready)
   await useReadyText(world, sent)
   await readAnswers(world, sent)
   await world.ask(world.boss, '/models/ir.mail_server/unlink', { ids: [sent.server] }) // it listens no more

@@ -44,7 +44,7 @@ namespace Strata::Server::Session
 			FJson Names = FJson::array();
 			const std::vector<st_id> Theirs = User.Related("company_ids").Ids();
 			FJson Above = FJson::array(); // the companies theirs are branches of and that are not theirs: a name to show them under
-			const FRecordset Companies = Strata::FEnv(RequirePointed(Env).Raw()).Sudo()["res.company"];
+			const FRecordset Companies = Strata::FEnv(RequirePointed(Env).Raw()).Sudo()["res.company"]; // access: theirs and those above, by name alone
 			for (const st_id Id : Core::WithParents(Env, Theirs))
 			{
 				const FRecordset One = Companies.Browse({Id});
@@ -125,7 +125,7 @@ namespace Strata::Server::Session
 			}
 			const Host::FEnvPtr Handle = Host::NewEnvAs(Uid);
 			const FEnv Env(Handle.get());
-			const auto Parameters = Cast<FIrConfigParameter>(Env.Sudo()["ir.config_parameter"]);
+			const auto Parameters = Cast<FIrConfigParameter>(Env.Sudo()["ir.config_parameter"]); // access: written only when an administrator logs in
 			try
 			{
 				const bool bNew = !Address.empty() && Env.HasGroup("base.group_system") && Parameters.GetParam("web.base.url", "") != Address;
@@ -322,7 +322,7 @@ namespace Strata::Server::Session
 
 	void AddLoginRoutes(FRoutes& Routes)
 	{
-		Routes[""] = {.Get = WhoAmI, .Post = WhoAmI, .Who = FRoute::EWho::AnyWay, .WhoGets = FRoute::EWho::AnyWay, .bSettingUp = true};
+		Routes[""] = {.Get = WhoAmI, .Post = WhoAmI, .Who = FRoute::EWho::AnyWay, .WhoGets = FRoute::EWho::AnyWay, .bSettingUp = true, .bPostOnlyReads = true};
 		Routes["login"] = {.Get = nullptr, .Post = LogIn, .Who = FRoute::EWho::Anyone};
 		Routes["logout"] = {.Get = nullptr, .Post = LogOut, .Who = FRoute::EWho::Anyone};
 		Routes["companies"] = {.Get = nullptr, .Post = ChooseCompanies, .Who = FRoute::EWho::AnyWay}; // it tells a key what to do instead

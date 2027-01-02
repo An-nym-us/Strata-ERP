@@ -8,13 +8,13 @@
 #include <miniz.h>
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Strata::Documents
 {
@@ -22,10 +22,11 @@ namespace Strata::Documents
 	namespace
 	{
 
+		constexpr std::string_view PngBeginning = "\x89PNG\r\n\x1a\n", JpegBeginning = "\xFF\xD8";
 		constexpr uint32_t MostAcross = 4096; // points on a side
-		// Points of a logo in the file: on paper it is 46 points of 72 to the inch high at the most, and at the most half as wide as
-		// the page, so these are as many as the best printers put there.
-		constexpr uint32_t PrintedDown = 400, PrintedAcross = 2000;
+		// Points across in the file: a logo is at the most half as wide as the page, so these, and its rows (RowsOfLogo), are as many as the
+		// best printers put there.
+		constexpr uint32_t PrintedAcross = 2000;
 		// Bytes a picture unpacks to, whatever its sides: a file of a few kilobytes can say 4096 by 4096 points of 8 bytes
 		// each, some 130 MB unpacked on every print (O10).
 		constexpr size_t MostUnpacked = size_t{32} << 20U;
@@ -35,6 +36,7 @@ namespace Strata::Documents
 			uint32_t Width = 0, Height = 0, Bits = 0, Kind = 0;
 			std::string_view Palette{}, PaletteCover{};
 			std::string Packed{};
+			uint32_t MostRows = RowsOfLogo; // that are printed of it
 
 			[[nodiscard]] bool HasCover() const noexcept
 			{
@@ -61,7 +63,7 @@ namespace Strata::Documents
 			// A picture of more points than are printed is made smaller: of so many points across and down it becomes one (608).
 			[[nodiscard]] uint32_t PointsForOne() const noexcept
 			{
-				return std::max((Width + PrintedAcross - 1) / PrintedAcross, (Height + PrintedDown - 1) / PrintedDown);
+				return std::max((Width + PrintedAcross - 1) / PrintedAcross, (Height + MostRows - 1) / MostRows);
 			}
 			[[nodiscard]] uint32_t Across(uint32_t ForOne) const noexcept
 			{
@@ -139,6 +141,22 @@ namespace Strata::Documents
 			return ByAbove <= ByCorner ? Above : Corner;
 		}
 
+		// What a byte was foretold to be from its neighbours, the way its row says (1 to 4).
+		uint32_t Foretold(size_t Way, uint8_t Left, uint8_t Above, uint8_t Corner) noexcept
+		{
+			switch (Way)
+			{
+				case 1:
+					return Left;
+				case 2:
+					return Above;
+				case 3:
+					return (static_cast<uint32_t>(Left) + Above) / 2;
+				default:
+					return Nearest(Left, Above, Corner);
+			}
+		}
+
 		// Each row says how it was foretold from its neighbours, and holds the difference: puts the values back in place.
 		bool Restore(std::string& Rows, size_t RowBytes, size_t PointBytes)
 		{
@@ -151,7 +169,8 @@ namespace Strata::Documents
 				{
 					return false;
 				}
-				for (size_t Byte = 1; Byte <= RowBytes; ++Byte)
+				const size_t Bytes = Way == 0 ? 0 : RowBytes; // a row of the first kind holds its values as they are
+				for (size_t Byte = 1; Byte <= Bytes; ++Byte)
 				{
 					const size_t Here = Start + Byte;
 					const bool bLeft = Byte > PointBytes;
@@ -159,83 +178,136 @@ namespace Strata::Documents
 					const uint8_t Left = bLeft ? At(Here - PointBytes) : uint8_t{0};
 					const uint8_t Above = bAbove ? At(Here - RowBytes - 1) : uint8_t{0};
 					const uint8_t Corner = bLeft && bAbove ? At(Here - RowBytes - 1 - PointBytes) : uint8_t{0};
-					const std::array<int, 5> Foretold{{0, Left, Above, (Left + Above) / 2, Nearest(Left, Above, Corner)}};
-					Rows.at(Here) = NumberCutTo<char>(At(Here) + Foretold.at(Way));
+					Rows.at(Here) = NumberCutTo<char>(At(Here) + Foretold(Way, Left, Above, Corner));
 				}
 			}
 			return true;
 		}
 
-		// One value of a row, as a byte; a palette's number as it is.
-		uint8_t ValueAt(const FPng& Png, std::string_view Row, size_t Index)
+		// Points added up: their colours, each as much as it can be seen, how much that is, and how many they are.
+		struct FSum
 		{
-			if (Png.Bits == 16)
-			{
-				return NumberCutTo<uint8_t>(Row.at(Index * 2)); // the high byte
-			}
-			const uint32_t Most = (1U << Png.Bits) - 1;
-			const uint32_t Value = NumberCutTo<uint32_t>(NumberCutTo<uint8_t>(Row.at(Index * Png.Bits / 8))) >> (8 - Png.Bits - (Index * Png.Bits % 8)) & Most;
-			return NumberCutTo<uint8_t>(Png.Kind == 3 ? Value : Value * 255 / Most);
-		}
+			uint32_t Red = 0, Green = 0, Blue = 0, Cover = 0, Points = 0;
 
-		// What there is at one place: three colours, and how much of them.
-		std::array<uint8_t, 4> PointAt(const FPng& Png, std::string_view Row, size_t Column)
-		{
-			const size_t First = Column * Png.Values();
-			if (Png.Kind == 3)
+			void Add(const FSum& Other) noexcept
 			{
-				const size_t Number = ValueAt(Png, Row, First);
-				const std::string_view Color = (Number * 3) + 3 <= Png.Palette.size() ? Png.Palette.substr(Number * 3, 3) : std::string_view("\0\0\0", 3);
-				const char Cover = Number < Png.PaletteCover.size() ? Png.PaletteCover.at(Number) : '\xFF';
-				return {{NumberCutTo<uint8_t>(Color.at(0)), NumberCutTo<uint8_t>(Color.at(1)), NumberCutTo<uint8_t>(Color.at(2)), NumberCutTo<uint8_t>(Cover)}};
+				Red += Other.Red;
+				Green += Other.Green;
+				Blue += Other.Blue;
+				Cover += Other.Cover;
+				Points += Other.Points;
 			}
-			const size_t Next = Png.Values() >= 3 ? 1 : 0; // grey is all three
-			return {{ValueAt(Png, Row, First), ValueAt(Png, Row, First + Next), ValueAt(Png, Row, First + (2 * Next)), Png.HasCover() ? ValueAt(Png, Row, First + Png.Values() - 1) : uint8_t{255}}};
-		}
+		};
 
-		// Makes one point of a square of them: their colours in the middle, each as much as it can be seen.
-		void AddSquare(const FPng& Png, std::string_view Rows, size_t FromRow, size_t FromColumn, FPicture& Out)
+		// Makes a picture smaller: a square of its points becomes one, with their colours in the middle. There may be sixteen million
+		// points, so what is the same for all of them is worked out once.
+		class FSquares
 		{
-			const uint32_t ForOne = Png.PointsForOne();
-			const size_t UntilRow = std::min<size_t>(FromRow + ForOne, Png.Height);
-			const size_t UntilColumn = std::min<size_t>(FromColumn + ForOne, Png.Width);
-			std::array<uint32_t, 3> Colors{};
-			uint32_t Cover = 0;
-			uint32_t Points = 0;
-			for (size_t Row = FromRow; Row < UntilRow; ++Row)
+		public:
+			FSquares(const FPng& Of, FPicture& To)
+				: Png(Of), Out(To), ForOne(Of.PointsForOne()), Values(Of.Values()), ValueBytes(Of.Bits / 8), bCover(Of.HasCover())
 			{
-				const std::string_view Values = Rows.substr((Row * (Png.RowBytes() + 1)) + 1, Png.RowBytes());
-				for (size_t Column = FromColumn; Column < UntilColumn; ++Column)
+				for (uint32_t Value = 0; Values == 1 && Value <= MostValue(); ++Value)
 				{
-					const std::array<uint8_t, 4> Point = PointAt(Png, Values, Column);
-					for (size_t Part = 0; Part < Colors.size(); ++Part)
-					{
-						Colors.at(Part) += uint32_t{Point.at(Part)} * Point.at(3);
-					}
-					Cover += Point.at(3);
-					++Points;
+					Looks.push_back(Of.Kind == 3 ? InPalette(Value) : Grey(Value * 255 / MostValue()));
 				}
 			}
-			for (const uint32_t Color : Colors)
+
+			FSquares(const FSquares&) = delete;
+			FSquares& operator=(const FSquares&) = delete;
+			FSquares(FSquares&&) = delete;
+			FSquares& operator=(FSquares&&) = delete;
+			~FSquares() = default;
+
+			void ReadRow(std::string_view Row)
 			{
-				Out.Colors += NumberCutTo<char>(Color / std::max(Cover, 1U)); // nothing of what cannot be seen
+				Line.resize(Png.Across(ForOne));
+				size_t Column = 0;
+				for (FSum& Sum : Line)
+				{
+					for (const size_t Until = std::min<size_t>(Column + ForOne, Png.Width); Column < Until; ++Column)
+					{
+						AddPoint(Row, Column, Sum);
+					}
+				}
 			}
-			if (Png.HasCover())
+
+			// The points of the rows read since the last time.
+			void WriteLine()
 			{
-				Out.Cover += NumberCutTo<char>(Cover / Points);
+				for (const FSum& Sum : Line)
+				{
+					const uint32_t Seen = std::max(Sum.Cover, 1U); // nothing of what cannot be seen
+					Out.Colors += NumberCutTo<char>(Sum.Red / Seen);
+					Out.Colors += NumberCutTo<char>(Sum.Green / Seen);
+					Out.Colors += NumberCutTo<char>(Sum.Blue / Seen);
+					if (bCover)
+					{
+						Out.Cover += NumberCutTo<char>(Sum.Cover / Sum.Points);
+					}
+				}
+				Line.clear();
 			}
-		}
+
+		private:
+			const FPng& Png;
+			FPicture& Out;
+			uint32_t ForOne, Values, ValueBytes;
+			bool bCover;
+			std::vector<FSum> Looks{}; // what each value stands for, where a point has one
+			std::vector<FSum> Line{};
+
+			// Of a value of sixteen bits its high byte is taken.
+			[[nodiscard]] uint32_t MostValue() const noexcept
+			{
+				return (1U << std::min(Png.Bits, 8U)) - 1;
+			}
+			static constexpr uint32_t ByteAt(std::string_view Bytes, size_t Index)
+			{
+				return NumberCutTo<uint8_t>(Bytes.at(Index));
+			}
+			static constexpr FSum Grey(uint32_t Value) noexcept
+			{
+				return {.Red = Value * 255, .Green = Value * 255, .Blue = Value * 255, .Cover = 255, .Points = 1};
+			}
+			[[nodiscard]] FSum InPalette(size_t Number) const
+			{
+				const std::string_view Color = (Number * 3) + 3 <= Png.Palette.size() ? Png.Palette.substr(Number * 3, 3) : std::string_view("\0\0\0", 3);
+				const uint32_t Cover = Number < Png.PaletteCover.size() ? ByteAt(Png.PaletteCover, Number) : 255;
+				return {.Red = ByteAt(Color, 0) * Cover, .Green = ByteAt(Color, 1) * Cover, .Blue = ByteAt(Color, 2) * Cover, .Cover = Cover, .Points = 1};
+			}
+
+			void AddPoint(std::string_view Row, size_t Column, FSum& Sum) const
+			{
+				if (Values == 1)
+				{
+					const size_t Bit = Column * Png.Bits;
+					const uint32_t Held = ByteAt(Row, Bit / 8);
+					Sum.Add(Looks.at(ValueBytes > 0 ? Held : Held >> (8 - Png.Bits - (Bit % 8)) & MostValue()));
+					return;
+				}
+				const size_t First = Column * Values * ValueBytes;
+				const size_t Next = Values >= 3 ? ValueBytes : 0; // grey is all three
+				const uint32_t Cover = bCover ? ByteAt(Row, First + (static_cast<size_t>(Values - 1) * ValueBytes)) : 255;
+				Sum.Red += ByteAt(Row, First) * Cover;
+				Sum.Green += ByteAt(Row, First + Next) * Cover;
+				Sum.Blue += ByteAt(Row, First + (2 * Next)) * Cover;
+				Sum.Cover += Cover;
+				++Sum.Points;
+			}
+		};
 
 		// A file a stranger may have made is taken apart here; every size is checked before it is used
-		std::optional<FPicture> ReadPng(std::string_view Bytes)
+		std::optional<FPicture> ReadPng(std::string_view Bytes, uint32_t MostRows)
 		{
 			Core::FWorkMeasure::FHeld Unpacking;
 			Unpacking.Count(3 * Bytes.size()); // what is packed, put together from its parts: it is moved as it grows
-			const std::optional<FPng> Png = ReadParts(Bytes);
+			std::optional<FPng> Png = ReadParts(Bytes);
 			if (!Png)
 			{
 				return std::nullopt;
 			}
+			Png->MostRows = MostRows;
 			const size_t RowBytes = Png->RowBytes();
 			Unpacking.Count((RowBytes + 1) * Png->Height); // the file may say much more than it is large
 			std::string Rows((RowBytes + 1) * Png->Height, '\0');
@@ -252,11 +324,13 @@ namespace Strata::Documents
 			Core::FWorkMeasure::CountAnswer(Points * 4);
 			Out.Colors.reserve(Points * 3);                  // untested: only spares moving it as it grows
 			Out.Cover.reserve(Png->HasCover() ? Points : 0); // untested: as above
-			for (size_t Row = 0; Row < Png->Height; Row += ForOne)
+			FSquares Squares(*Png, Out);
+			for (uint32_t Row = 1; Row <= Png->Height; ++Row)
 			{
-				for (size_t Column = 0; Column < Png->Width; Column += ForOne)
+				Squares.ReadRow(std::string_view(Rows).substr((static_cast<size_t>(Row - 1) * (RowBytes + 1)) + 1, RowBytes));
+				if (Row % ForOne == 0 || Row == Png->Height)
 				{
-					AddSquare(*Png, Rows, Row, Column, Out);
+					Squares.WriteLine();
 				}
 			}
 			return Out;
@@ -264,13 +338,18 @@ namespace Strata::Documents
 
 	} // namespace
 
-	std::optional<FPicture> ReadPicture(std::string_view Bytes)
+	bool BeginsAsPicture(std::string_view Bytes) noexcept
 	{
-		if (Bytes.starts_with("\x89PNG\r\n\x1a\n"))
+		return Bytes.starts_with(PngBeginning) || Bytes.starts_with(JpegBeginning);
+	}
+
+	std::optional<FPicture> ReadPicture(std::string_view Bytes, uint32_t MostRows)
+	{
+		if (Bytes.starts_with(PngBeginning))
 		{
-			return ReadPng(Bytes);
+			return ReadPng(Bytes, MostRows);
 		}
-		return Bytes.starts_with("\xFF\xD8") ? ReadJpeg(Bytes) : std::nullopt;
+		return Bytes.starts_with(JpegBeginning) ? ReadJpeg(Bytes) : std::nullopt;
 	}
 
 } // namespace Strata::Documents

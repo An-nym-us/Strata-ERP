@@ -3,14 +3,15 @@
 import { SHOWN, SHOWN_LIST, shownNames } from './shown.mjs'
 
 // Every virtual method of IStore that reads stored data, as src/storage/Store.h declares it.
-export const STORE_READ_METHODS = ['Read', 'Search', 'SearchRead', 'Count', 'Group', 'RelRead', 'Children', 'LoadApps', 'LoadAppBuilds', 'LockUnchanged', 'KeptSecret']
+export const STORE_READ_METHODS = ['Read', 'Search', 'SearchRead', 'Count', 'Group', 'RelRead', 'Children', 'LoadApps', 'LoadAppBuilds', 'LockUnchanged', 'KeptSecret', 'LoadFieldNotes', 'CountLinks', 'IsLinkedByNobody', 'LoadWrongPasswords']
 
 // The other virtual methods of IStore: transactions, schema changes, writes, and the connection's own state or identity.
 export const STORE_OTHER_METHODS = [
   'Connect', 'Begin', 'Commit', 'Rollback', 'Savepoint', 'RollbackTo', 'Release', 'LimitTime', 'LimitLockWait', 'KnowsUnicodeCapitals', 'Alive', 'Reusable',
-  'EnsureTable', 'DeleteStored', 'NoteMovesDone', 'NamesOfColumn', 'EnsureReference', 'DropReference', 'Insert', 'InsertAt', 'Update', 'UpdateRows',
-  'Remove', 'BeginBatch', 'EndBatch', 'EnsureIndex', 'EnsureConstraints', 'EnsureRelation', 'RelAdd', 'RelRemove', 'LockRow',
-  'Increment', 'AddTo', 'LockKey', 'TakeKeyIfFree', 'KeyHolder', 'LiftTimeLimits', 'TakeFromCounter', 'CounterTaken', 'LockCounter', 'ForgetCounter', 'EnsureWatched', 'ChangesNoted', 'Fingerprint', 'RunningSince', 'ClockMicros', 'SaveApps', 'BytesOnDisk', 'KeepAppBuild',
+  'EnsureTable', 'DeleteStored', 'NoteMovesDone', 'NamesOfColumn', 'EnsureReference', 'DropReference', 'NewId', 'Insert', 'InsertAt', 'Update', 'UpdateRows',
+  'Remove', 'BeginBatch', 'EndBatch', 'EnsureIndex', 'EnsureConstraints', 'EnsureRelation', 'RelAdd', 'RelRemove', 'LockRow', 'LockRows', 'RenewStamps',
+  'Increment', 'AddTo', 'LockKey', 'TakeKeyIfFree', 'KeyHolder', 'LiftTimeLimits', 'TakeFromCounter', 'CounterTaken', 'LockCounter', 'ForgetCounter', 'EnsureWatched', 'ChangesNoted', 'ChangesNotedNow', 'BeginBeside', 'ClassesNumber', 'ClassesNumberNow', 'NewClassesNumber', 'Fingerprint', 'RunningSince', 'ClockMicros', 'SaveApps', 'BytesOnDisk', 'KeepAppBuild', 'ColumnSorts', 'ChangeColumn', 'KeepFieldNotes',
+  'JoinServers', 'BeatAsServer', 'HoldFirstPlace', 'RemoveSilentServers', 'LeaveServers', 'CountWrongPasswords', 'ForgetWrongPasswords', 'HoldWrongPasswords', 'NoteAttempts', 'EndAttempt',
 ]
 
 // The virtual methods `header` declares, in order; the destructor is left out.
@@ -42,22 +43,82 @@ export function storeReadMethods(header) {
   return STORE_READ_METHODS.filter((name) => declared.includes(name))
 }
 
+// The same text with comments and string or character literals blanked out; line breaks stay, so line numbers do.
+function codeWithoutCommentsOrTexts(text) {
+  return text.replace(/R"([^\s()\\]{0,16})\([\s\S]*?\)\1"|\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/gu, (found) => found.replace(/[^\n]/gu, ' '))
+}
+
+const saysAccess = (lines, at) => lines.slice(Math.max(0, at - 3), at + 1).some((near) => /\baccess: \S/u.test(near.slice(near.indexOf('//') === -1 ? near.length : near.indexOf('//'))))
+
+// Where a file of the server works as the system (Sudo, FSystem) without an "access:" comment as below: a request is a user's, so
+// each such place says why what it reads may be read, or what it gives of it (574).
+export function unmarkedSystemWork(file, text) {
+  const lines = text.split('\n')
+  return codeWithoutCommentsOrTexts(text)
+    .split('\n')
+    .map((line, at) => (/(?:\.|->)Sudo\(\)|\bFSystem(?:Env)? \w+;|\bFAsSystem \w+\(/u.test(line) && !saysAccess(lines, at) ? `${file}:${at + 1} works as the system without an "// access:" comment saying why it may` : ''))
+    .filter(Boolean)
+}
+
+// Whether a line reads JSON or XML with a library of others, whatever name that library's type goes by in its file (575).
+export function readsOutsideText(line) {
+  const reads = /\b\w+::(?:parse|accept|sax_parse|from_(?:cbor|msgpack|ubjson|bson|bjdata))\(|\.load_buffer\(|\.load_string\(|\.load_file\(|load_buffer_inplace\(|\bReadXml\((?!pugi::)/u
+  return reads.test(line.replace(/\/\/.*$/u, ''))
+}
+
 // The direct storage reads in `text` without an "// access:" comment on their line or one of the three above.
 export function unmarkedReads(file, text, readMethods = STORE_READ_METHODS) {
   const lines = text.split('\n')
   const calls = new RegExp(`\\b(Store|Schema|LiveSchema)(\\(\\))?(\\.|->)(?:${readMethods.join('|')})\\(`, 'u')
   const found = []
   lines.forEach((line, at) => {
-    if (calls.test(line) && !lines.slice(Math.max(0, at - 3), at + 1).some((near) => /\/\/ access:/u.test(near))) {
+    if (calls.test(line) && !saysAccess(lines, at)) {
       found.push(`${file}:${at + 1} reads storage directly without an "// access:" comment saying which check covers it`)
     }
   })
   return found
 }
 
-// The same text with comments and string or character literals blanked out; line breaks stay, so line numbers do.
-function codeWithoutCommentsOrTexts(text) {
-  return text.replace(/R"([^\s()\\]{0,16})\([\s\S]*?\)\1"|\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/gu, (found) => found.replace(/[^\n]/gu, ' '))
+// The structs, classes and enums a file defines that every other file of the program sees too, each with its namespaces before
+// it: none of a namespace without a name, of a function or of another type.
+export function typesSeenByAll(text) {
+  const code = codeWithoutCommentsOrTexts(text).replace(/^\s*#.*$/gmu, '')
+  const found = []
+  const open = [] // of each open bracket the namespace it opened; null for one without a name and for anything else
+  let from = 0
+  for (const mark of code.matchAll(/[{};]/gu)) {
+    const said = code.slice(from, mark.index).trim()
+    from = mark.index + 1
+    if (mark[0] === '}') {
+      open.pop()
+    } else if (mark[0] === '{') {
+      const space = /^(?:inline\s+)?namespace\s+([\w:]+)$/u.exec(said)
+      const type = /^(?:template\s*<.*>\s*)?(?:struct|class|union|enum(?:\s+(?:class|struct))?)\s+(?:\[\[.*?\]\]\s*|alignas\([^)]*\)\s*)*([\w:]+)\s*(<[^{]*>)?\s*(?:final\b\s*)?(?::(?!:)[^{]*)?$/su.exec(said)
+      if (type && !open.includes(null)) {
+        found.push([...open, type[1] + (type[2] || '').replace(/\s/gu, '')].join('::'))
+      }
+      open.push(space ? space[1] : null)
+    }
+  }
+  return found
+}
+
+// Types of one name in two files of one program, each `{ program, file, text }`. The linker keeps the functions of one of them for
+// both, without a word: where they differ in size, what works with the other writes past it.
+export function typesDefinedTwice(files) {
+  const first = new Map()
+  const problems = []
+  for (const { program, file, text } of files) {
+    for (const name of new Set(typesSeenByAll(text))) {
+      const key = `${program} ${name}`
+      if (first.has(key)) {
+        problems.push(`${file} defines ${name}, as ${first.get(key)} does in the same program: give one another name, or put it in a namespace without a name`)
+      } else {
+        first.set(key, file)
+      }
+    }
+  }
+  return problems
 }
 
 // Where a whole structure may be taken as bytes: what copies or compares bytes; an address given as one of bytes; an address or a list
@@ -178,6 +239,18 @@ export function methodSignatureProblems(methods) {
     }
   }
   return problems
+}
+
+// The model classes of one app's sources ({ file, text }) that its STRATA_APP never registers: their models and fields are
+// written and compiled, but no database has them.
+export function unregisteredModels(sources) {
+  const registered = new Set(sources.flatMap(({ text }) => [...text.matchAll(/\bRegister<([^>;]+)>\(/gu)]).flatMap(([, names]) => names.split(',').map((name) => name.trim())))
+  return sources.flatMap(({ file, text }) =>
+    text.split('\n').flatMap((line, at) => {
+      const name = /^\s*STRATA_MODEL_CLASS\((\w+)\)/u.exec(line)?.[1]
+      return name && !registered.has(name) ? [`${file}:${at + 1} declares ${name}, which the app never registers: its fields and methods are not there`] : []
+    }),
+  )
 }
 
 // What `text` switches off of the compilers' and the analyzers' warnings, or lets be said without stopping the build, each as { line, what }.
@@ -335,6 +408,12 @@ const atMost = (times) => {
   }
 }
 
+// The parts a check says it left out because this computer lacks something it could have: a compiler, a database, a build. Not what no
+// such computer can do yet ("so far"), nor single tests, which say themselves what they lack ("skipped for want of").
+export function partsLeftOut(note) {
+  return note.split('; ').filter((part) => /(?:^|: )skipped(?::| \()/u.test(part) && !part.endsWith('so far'))
+}
+
 // Every place where a warning is switched off, turned down or shown without stopping the build, but for what the list has.
 export function silencedWarningProblems(texts, { files, names } = SHOWN) {
   return texts.flatMap(({ file, text }) => {
@@ -357,6 +436,35 @@ export function heapSorts(file, text) {
   return codeWithoutCommentsOrTexts(text).split('\n').flatMap((line, at) => {
     const [, sort] = /\b(?:std|ranges)::((?:partial_)?sort(?:_copy|_heap)?|nth_element|(?:make|push|pop)_heap|priority_queue)\b/u.exec(line) ?? []
     return sort && !(file === byCompiler && line.trim() === 'std::ranges::sort(Out, {}, Key);') ? [`${file}:${at + 1} sorts with ${sort}: use stable_sort, of which gcc says nothing`] : []
+  })
+}
+
+// Where the `mark` first stands outside every bracket, from `start` on; -1 when it does nowhere. The two colons of a name are no mark.
+function placeOutside(text, mark, start = 0) {
+  let depth = 0
+  for (let at = start; at < text.length; at += 1) {
+    if ('([{'.includes(text[at])) {
+      depth += 1
+    } else if (')]}'.includes(text[at])) {
+      depth -= 1
+    } else if (text.startsWith('::', at)) {
+      at += 1
+    } else if (depth === 0 && text[at] === mark) {
+      return at
+    }
+  }
+  return -1
+}
+
+// A choice between a list a function gives and a view of one (`c ? IdsIn(x) : Detail::ListOf(&One, 1)`) is a view, and the list is gone before
+// anything goes over it: memory that was let go of is read (1051). The compilers and analyzers say nothing of it.
+export function viewsOfListsGone(file, text) {
+  const isView = (part) => /^\s*(?:Strata::)?(?:Detail::(?:ListOf|IdsIn)\(|TListView<|std::span<)/u.test(part)
+  return codeWithoutCommentsOrTexts(text).split('\n').flatMap((line, at) => {
+    const [, over] = /^\s*for \([^:]*(?:::[^:]*)* : (.*)\)\s*\{?$/u.exec(line) ?? /\b(?:TListView|span)<[^=;]*> \w+ = (.*);$/u.exec(line) ?? []
+    const asked = over ? placeOutside(over, '?') : -1
+    const other = asked < 0 ? -1 : placeOutside(over, ':', asked + 1)
+    return other >= 0 && isView(over.slice(asked + 1, other)) !== isView(over.slice(other + 1)) ? [`${file}:${at + 1} chooses between a list and a view of one: the list is gone before it is read. Give it a name first`] : []
   })
 }
 

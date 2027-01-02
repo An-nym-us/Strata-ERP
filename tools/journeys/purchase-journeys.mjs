@@ -11,9 +11,10 @@ import { pressing } from './stock-package-journeys.mjs'
 const VENDOR = `document.querySelector('.form-body .rel input')`
 const PRODUCT = `[...document.querySelectorAll('.lines tbody tr')].at(-1)?.querySelector('.rel input')`
 
-// What a buyer does with their hands on the form of an order.
-function handsOf({ page, until }) {
-  const choose = async (box, name, list) => {
+// Types a record's name into `box` (code that finds it) and takes the one of that name offered within `list`.
+export const choosing =
+  ({ page, until }) =>
+  async (box, name, list) => {
     await until(`a box to say ${name} in`, () => page.run(`!!${box}`))
     await page.run(`(() => { const box = ${box}; box.focus(); box.value = ${valueInCode(name)}; box.dispatchEvent(new Event('input', { bubbles: true })) })()`)
     const found = `[...document.querySelectorAll('${list} .rel-item')].find((one) => one.textContent.includes(${valueInCode(name)}))`
@@ -21,6 +22,10 @@ function handsOf({ page, until }) {
     await page.run(`${found}.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`)
     await page.settle()
   }
+
+// What a buyer does with their hands on the form of an order.
+export function handsOf({ page, until }) {
+  const choose = choosing({ page, until })
   const chooseVendor = (name) => choose(VENDOR, name, '.form-body')
   const addLine = async (product) => {
     const linesNow = () => page.run(`document.querySelectorAll('.lines tbody tr').length`)
@@ -182,6 +187,43 @@ async function putInOrder({ page, bossPage, who, boss, ask, until, wait }, { bul
   await readWholeText({ page: bossPage, until, wait }, `[...document.querySelectorAll('.record-row td')].find((one) => one.textContent.startsWith('A seller with'))`, 'at its end')
 }
 
+// Two requests to one vendor, ticked in the list, become one.
+async function mergeTwo({ page, boss, ask, until }, { vendor, product }) {
+  page.at('merging two requests')
+  const request = async (quantity) => (await ask(boss, '/models/purchase.order/create', { values: { partner_id: vendor, partner_ref: 'Walked merge', order_line: [[0, 0, { product_id: product, product_qty: quantity, price_unit: 9 }]] } })).id
+  const both = [await request(2), await request(3)]
+  const names = (await ask(boss, '/models/purchase.order/read', { ids: both, fields: ['name'] })).records.map((one) => one.name)
+  await page.go('/a/purchase.order?v=list')
+  const row = (name) => `[...document.querySelectorAll('tbody tr')].find((one) => one.textContent.includes(${valueInCode(name)}))`
+  await until('both requests in the list', () => page.run(`!!${row(names[0])} && !!${row(names[1])}`))
+  await page.run(`${row(names[0])}.querySelector('td.check input').click()`)
+  await page.run(`${row(names[1])}.querySelector('td.check input').click()`)
+  await pressing(page, until)('Merge', '.cp .btn')
+  await until('the question', () => page.count('.dialog .btn'))
+  await page.look('.dialog')
+  await page.run(`[...document.querySelectorAll('.dialog .btn')].at(-1).click()`)
+  const states = async () => (await ask(boss, '/models/purchase.order/read', { ids: both, fields: ['state'] })).records.map((one) => one.state).toSorted().join(' ')
+  await until('one request to be left', async () => (await states()) === 'cancel draft')
+}
+
+// Reminders switched on: the vendor's days stand on the order, and once the vendor confirmed there is nothing to press any more.
+async function remindOne({ page, boss, ask, until }, { vendor, product }) {
+  page.at('reminding a vendor')
+  await ask(boss, '/models/res.config.settings/call/set_values', { args: [{ group_send_reminder: true }] })
+  await ask(boss, '/models/res.partner/write', { ids: [vendor], values: { receipt_reminder_email: true, reminder_date_before_receipt: 2, email: 'seller@walked.example' } })
+  const { id } = await ask(boss, '/models/purchase.order/create', { values: { partner_id: vendor, order_line: [[0, 0, { product_id: product, product_qty: 1, price_unit: 9 }]] } })
+  await ask(boss, '/models/purchase.order/call/button_confirm', { ids: [id] })
+  await page.reload() // the switch gave the buyer a role
+  await page.go(`/a/purchase.order/${id}`)
+  await page.look('.form-body')
+  await until('the reminder on the order', () => page.run(`document.querySelector('.form-body').textContent.includes('Receipt Reminder')`))
+  await until('the button to remind by hand', () => page.run(`[...document.querySelectorAll('.form-page .btn')].some((one) => one.textContent.trim() === 'Send Reminder')`))
+  await pressing(page, until)('Acknowledge', '.form-page .btn')
+  await until('the vendor to have confirmed', async () => (await ask(boss, '/models/purchase.order/read', { ids: [id], fields: ['acknowledged'] })).records[0].acknowledged)
+  await until('nothing left to remind of', () => page.run(`![...document.querySelectorAll('.form-page .btn')].some((one) => ['Send Reminder', 'Acknowledge'].includes(one.textContent.trim()))`))
+  await page.look('.form-body')
+}
+
 export async function buyGoods({ page: bossPage, boss, ask, until, wait, people }) {
   const buyer = people.find((one) => /^Purchase . User/u.test(one.name))
   if (!buyer) {
@@ -198,13 +240,16 @@ export async function buyGoods({ page: bossPage, boss, ask, until, wait, people 
   await make('product.supplierinfo', { partner_id: vendor, product_id: product, price: 12.5, min_qty: 5, delay: 3 })
   await make('product.supplierinfo', { partner_id: vendor, product_id: bulb, price: 24, uom_id: dozen.id })
   await make('product.supplierinfo', { partner_id: second, product_id: bulb, price: 30, uom_id: dozen.id })
-  await make('stock.warehouse.orderpoint', { product_id: product, product_min_qty: 10, product_max_qty: 20 })
+  // By hand, or the server's own job orders the lamps meanwhile and its order is taken for the buyer's.
+  await make('stock.warehouse.orderpoint', { product_id: product, trigger: 'manual', product_min_qty: 10, product_max_qty: 20 })
   await page.reload()
 
   const given = { page, boss, who, ask, until }
   const order = await orderOne(given, { vendor, product })
   await askByTheDozen(given, dozen.id)
   await putInOrder({ ...given, bossPage, wait }, { bulb, lamp: product })
+  await mergeTwo(given, { vendor, product })
+  await remindOne(given, { vendor, product })
   await onPhone(page, 390, () =>
     inTurn([['an order', `/a/purchase.order/${order}`], ['the orders', '/a/purchase.order?v=list'], ['the board of orders', '/a/purchase.order?v=kanban'], ['the prices of vendors', '/a/product.supplierinfo?v=list'], ['what runs short', '/a/stock.warehouse.orderpoint?v=list']], async ([name, address]) => {
       page.at(`${name} on a phone`)
@@ -212,4 +257,34 @@ export async function buyGoods({ page: bossPage, boss, ask, until, wait, people 
       await page.go(address)
       await lookOver(page, until, '.page .cp')
     }))
+}
+
+// What customers take in a day gives a reordering rule its limits: thirty lamps in thirty days are one a day, and with twice as
+// many expected the rule keeps twice as many.
+export async function suggestLimits({ page, boss, ask, until }) {
+  page.at('the limits of a reordering rule, suggested')
+  const create = async (model, values) => (await ask(boss, `/models/${model}/create`, { values })).id
+  const goods = await create('product.product', { name: 'Wanted lamp', is_storable: true })
+  const customer = await create('res.partner', { name: 'Walked taker' })
+  const order = await create('sale.order', { partner_id: customer, line_ids: [[0, 0, { product_id: goods, product_uom_qty: 30, price: 1 }]] })
+  await ask(boss, '/models/sale.order/call/confirm', { ids: [order] })
+  const [{ warehouse_id: house }] = (await ask(boss, '/models/sale.order/read', { ids: [order], fields: ['warehouse_id'] })).records
+  const rule = await create('stock.warehouse.orderpoint', { product_id: goods, warehouse_id: house.id ?? house, trigger: 'manual', product_min_qty: 5, product_max_qty: 8 })
+  const press = pressing(page, until)
+
+  await page.go(`/a/stock.warehouse.orderpoint/${rule}`)
+  await page.look('.form-body')
+  await press('Suggest Limits')
+  await until('the window', () => page.count('.dialog .f-input'))
+  await page.look('.dialog')
+  const percent = `[...document.querySelectorAll('.dialog .f-label')].find((one) => one.textContent.trim() === 'Percent').nextElementSibling.querySelector('input')`
+  await page.run(`(() => { const box = ${percent}; box.focus(); box.value = '200'; box.dispatchEvent(new Event('input', { bubbles: true })); box.dispatchEvent(new Event('change', { bubbles: true })); box.blur() })()`)
+  await page.settle()
+  await page.look('.dialog')
+  await press('Save', '.dialog .btn')
+  await until('the window to be closed', () => page.run(`!document.querySelector('.dialog')`))
+  const [kept] = (await ask(boss, '/models/stock.warehouse.orderpoint/read', { ids: [rule], fields: ['product_min_qty', 'product_max_qty'] })).records
+  if (kept.product_min_qty !== 10 || kept.product_max_qty !== 16) {
+    page.wrong(`twice the demand makes 5 and 8 into ${kept.product_min_qty} and ${kept.product_max_qty}, not 10 and 16`)
+  }
 }

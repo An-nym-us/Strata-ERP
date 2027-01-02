@@ -9,7 +9,7 @@ import { and, or, single, textSearch } from '../src/shared/domain.js'
 import { formatValue, sameValue, toServer } from '../src/shared/format.js'
 import { broughtBy, levelOf, roleLines, withLevel, withRole } from '../src/people/roles.js'
 import { evaluate, holds } from '../src/views/pyexpr.js'
-import { fieldNames, listColumns, offered, searchParts } from '../src/views/views.js'
+import { alwaysThere, columnsInUse, domainOf, fieldNames, firstOrder, linkOptions, listColumns, offered, offeredBy, placeholderField, readNames, searchParts } from '../src/views/views.js'
 import { findAll, parseXml } from '../src/views/xml.js'
 
 test('a view is read into a tree', () => {
@@ -141,10 +141,30 @@ test('what a list and a search panel take from their views', () => {
       ['total', 'Total', 'Sum'],
     ],
   )
+  const measured = listColumns(parseXml('<list><field name="name" width="120px"/><field name="total" width="80" avg="Mean"/><field name="secret"/></list>'), fields)
+  assert.deepEqual(measured.map((column) => [column.width, column.avg]), [[120, undefined], [80, 'Mean'], [0, undefined]])
   const lines = parseXml(`<list><field name="name"/><field name="total" column_invisible="parent.state != 'done'"/></list>`)
   assert.deepEqual(listColumns(lines, fields, { parent: { state: 'done' } }).map((column) => column.name), ['name', 'total'])
   assert.deepEqual(listColumns(lines, fields, { parent: { state: 'draft' } }).map((column) => column.name), ['name'])
   assert.deepEqual(fieldNames(list), ['name', 'partner_id', 'secret', 'total'])
+  // What a condition names is asked for though no field of the view shows it, and what a list inside asks of its record.
+  const asking = parseXml(
+    `<form><button name="go" invisible="state != 'draft' or total &gt; 3"/><field name="line_ids" context="{'house': house_id, 'state': 'x'}">` +
+      `<list decoration-danger="late"><field name="name" readonly="parent.locked and done"/></list></field><p readonly="it's unreadable"/></form>`,
+  )
+  assert.deepEqual(fieldNames(asking), ['line_ids', 'state', 'total', 'house_id', 'locked'])
+  // What a field's model lets be chosen counts where the view says nothing of it, and what that names is asked for as well.
+  const choosing = parseXml('<form><field name="uom_id"/><field name="place_id" domain="[(\'house\', \'=\', house_id)]"/></form>')
+  const chosen = { uom_id: { domain: "[('kind', '=', kind_id)]" }, place_id: { domain: "[('id', '=', other_id)]" } }
+  assert.deepEqual(fieldNames(choosing, chosen), ['uom_id', 'place_id', 'kind_id', 'house_id'])
+  assert.deepEqual([domainOf({}, chosen.uom_id), domainOf({ domain: '[]' }, chosen.uom_id), domainOf({}, null)], ["[('kind', '=', kind_id)]", '[]', ''])
+  // What a view asks beside it holds as well, whichever of the two has an "or" in it.
+  const limited = { domain: "['|', ('kind', '=', kind_id), ('kind', '=', False)]", and_domain: "[('active', '=', True)]" }
+  assert.deepEqual(offeredBy(limited, null, { kind_id: 4 }), ['|', ['kind', '=', 4], ['kind', '=', false], ['active', '=', true]])
+  assert.deepEqual(offeredBy({ and_domain: "[('active', '=', True)]" }, chosen.uom_id, { kind_id: 5 }), [['kind', '=', 5], ['active', '=', true]])
+  assert.deepEqual([offeredBy({ and_domain: "[('a', '=', 1)]" }, null, {}), offeredBy({ domain: "[('a', '=', 1)]" }, null, {}), offeredBy({}, null, {})], [[['a', '=', 1]], [['a', '=', 1]], []])
+  const marked = parseXml(`<list decoration-muted="secret"><field name="name" decoration-danger="total &lt; 0"/><field name="partner_id" invisible="1"/></list>`)
+  assert.deepEqual(readNames(marked, listColumns(marked, fields), fields), ['name', 'secret', 'total'])
   const search = parseXml(
     `<search><field name="name"/><field name="partner_id"/><field name="total"/>` +
       `<filter name="draft" string="Draft" domain="[('state', '=', 'draft')]" domain-json="[[&quot;state&quot;,&quot;=&quot;,&quot;draft&quot;]]"/>` +
@@ -152,7 +172,10 @@ test('what a list and a search panel take from their views', () => {
       `<filter name="by_who" string="Customer" context="{'group_by': 'partner_id'}" context-json="{&quot;group_by&quot;:&quot;partner_id&quot;}"/></search>`,
   )
   const parts = searchParts(search, fields)
-  assert.deepEqual(parts.textFields, ['name']) // texts only: a number or a link is not searched by typing
+  assert.deepEqual(parts.textFields, ['name']) // texts, not the numbers and links behind them
+  const typed = (inside) => searchParts(parseXml(`<search>${inside}</search>`), fields).textFields
+  assert.deepEqual(typed('<field name="partner_id"/><field name="name"/>'), ['partner_id', 'name']) // the link the view names first is searched by its name
+  assert.deepEqual(typed('<field name="total"/><field name="partner_id"/>'), []) // neither a number nor a link behind it
   assert.deepEqual(parts.filters, [{ name: 'draft', label: 'Draft', domain: [['state', '=', 'draft']], set: 0 }])
   assert.deepEqual(parts.groups, [{ name: 'by_who', label: 'Customer', field: 'partner_id', by: '' }])
 })
@@ -274,13 +297,50 @@ test('roles: a role that comes with a held one says which brings it, and a held 
   assert.deepEqual([...broughtBy(ring, [1]).keys()], [2])
 })
 
-test('a view offers no more than the user may do, and can leave out making, changing and deleting', () => {
+test('a view offers no more than the user may do, and can leave out making, copying, changing and deleting', () => {
   const all = { create: true, write: true, unlink: true }
-  assert.deepEqual(offered(parseXml('<list/>'), all), all)
-  assert.deepEqual(offered(parseXml('<list create="0" delete="false"/>'), all), { create: false, write: true, unlink: false })
-  assert.deepEqual(offered(parseXml('<form edit="False"/>'), all), { create: true, write: false, unlink: true })
-  assert.deepEqual(offered(parseXml('<form create="1" delete="1"/>'), { create: false, write: true, unlink: false }), { create: false, write: true, unlink: false })
-  assert.deepEqual(offered(null, all), all)
+  const everything = { ...all, duplicate: true }
+  assert.deepEqual(offered(parseXml('<list/>'), all), everything)
+  assert.deepEqual(offered(parseXml('<list create="0" delete="false"/>'), all), { create: false, duplicate: false, write: true, unlink: false })
+  assert.deepEqual(offered(parseXml('<form edit="False"/>'), all), { ...everything, write: false })
+  assert.deepEqual(offered(parseXml('<form duplicate="0"/>'), all), { ...everything, duplicate: false })
+  assert.deepEqual(offered(parseXml('<list duplicate="1"/>'), all), everything)
+  assert.deepEqual(offered(parseXml('<form create="1" duplicate="1" delete="1"/>'), { create: false, write: true, unlink: false }), { create: false, duplicate: false, write: true, unlink: false })
+  assert.deepEqual(offered(null, all), everything)
+})
+
+test('what a view says of a link: whether it opens, and how many letters are typed before it is searched', () => {
+  const link = (options) => linkOptions({ options })
+  assert.deepEqual(link(undefined), { opens: true, letters: 0 })
+  assert.deepEqual(link("{'no_open': True, 'search_threshold': 3}"), { opens: false, letters: 3 })
+  assert.deepEqual(link("{'no_open': False, 'no_create': True}"), { opens: true, letters: 0 })
+  assert.deepEqual(link('{'), { opens: true, letters: 0 }) // a view that was kept before it was checked
+})
+
+test('the order a list has at first is written as its headings write theirs', () => {
+  const order = (said) => firstOrder(parseXml(`<list ${said}/>`))
+  assert.deepEqual(['', 'default_order="name"', 'default_order="date DESC,  name asc , id"'].map(order), ['', 'name', 'date desc, name, id'])
+  assert.equal(firstOrder(null), '')
+})
+
+test('the windows a list leads to from above its records are the buttons its header marks as always there', () => {
+  const names = (xml) => alwaysThere(parseXml(xml)).map(({ attrs }) => attrs.name)
+  const button = (name, said) => `<button name="${name}" ${said}/>`
+  assert.deepEqual(names(`<list><header>${button('7', 'type="action" display="always"')}${button('merge', 'type="object"')}${button('8', 'type="action"')}${button('x', 'type="object" display="always"')}</header><field name="a"/></list>`), ['7'])
+  assert.deepEqual([names('<kanban><card/></kanban>'), names('<list><header/></list>'), alwaysThere(null), alwaysThere(undefined)], [[], [], [], []])
+})
+
+test('a column whose cell is empty in every line is left out, and comes with the first line that shows it', () => {
+  const list = parseXml('<list><field name="a"/><field name="day" invisible="not dated"/></list>')
+  const columns = listColumns(list, { a: { name: 'a', label: 'A' }, day: { name: 'day', label: 'Day' } })
+  const names = (rows) => columnsInUse(columns, rows).map((column) => column.name)
+  assert.deepEqual([names([{ dated: false }, { dated: false }]), names([{ dated: false }, { dated: true }]), names([])], [['a'], ['a', 'day'], ['a', 'day']])
+})
+
+test('the field whose text stands in grey in another is read with the record', () => {
+  const form = parseXml(`<form><field name="ref" options="{'placeholder_field': 'code'}"/><field name="note" options="{'no_open': True}"/></form>`)
+  assert.deepEqual(fieldNames(form), ['ref', 'note', 'code'])
+  assert.deepEqual(form.children.map((node) => placeholderField(node.attrs)), ['code', ''])
 })
 
 test('a document field is the same when it says the same', () => {
@@ -373,12 +433,12 @@ test('trail: the address holds the screens a person came through', async () => {
 
 test('trail: what a list shows is kept in the address beside the menu', async () => {
   const { listQuery, listState, sameAddress, sameQuery } = await import('../src/shared/trail.js')
-  const nothing = { text: '', said: '', compare: '', filters: [], group: '', order: '', kind: '', chart: '', table: '', at: '', scale: '', tint: '', rows: '', within: '', withinName: '', custom: '', offset: 0, top: 0, end: false }
+  const nothing = { text: '', said: '', compare: '', filters: [], group: '', order: '', kind: '', chart: '', table: '', at: '', scale: '', tint: '', rows: '', within: '', withinName: '', custom: '', offset: 0, top: 0, range: '', end: false }
   assert.deepEqual(listState({}), nothing)
   assert.deepEqual(listState(undefined), nothing)
-  const shown = { text: 'ada', said: '[{"f":"who","id":5,"l":"Ada"}]', compare: 'year', filters: ['people', 'mine'], group: 'kind', order: 'name desc', kind: 'kanban', chart: 'pie,amount,who,,,', table: 'amount,who,', at: '', scale: '', tint: '', rows: '', within: '[["who","=",5]]', withinName: 'Ada', custom: '[{"domain":[["who","!=",false]],"words":"Who is set"}]', offset: 160, top: 4012, end: false }
+  const shown = { text: 'ada', said: '[{"f":"who","id":5,"l":"Ada"}]', compare: 'year', filters: ['people', 'mine'], group: 'kind', order: 'name desc', kind: 'kanban', chart: 'pie,amount,who,,,', table: 'amount,who,', at: '', scale: '', tint: '', rows: '', within: '[["who","=",5]]', withinName: 'Ada', custom: '[{"domain":[["who","!=",false]],"words":"Who is set"}]', offset: 160, top: 4012, range: '101-500', end: false }
   const query = listQuery({ m: '9', q: 'old', p: '80', a: '7' }, shown)
-  assert.deepEqual(query, { m: '9', q: 'ada', s: '[{"f":"who","id":5,"l":"Ada"}]', j: 'year', f: 'people,mine', g: 'kind', o: 'name desc', v: 'kanban', p: '160', a: '4012', c: 'pie,amount,who,,,', r: 'amount,who,', d: '[["who","=",5]]', dn: 'Ada', u: '[{"domain":[["who","!=",false]],"words":"Who is set"}]' })
+  assert.deepEqual(query, { m: '9', q: 'ada', s: '[{"f":"who","id":5,"l":"Ada"}]', j: 'year', f: 'people,mine', g: 'kind', o: 'name desc', v: 'kanban', p: '160', a: '4012', x: '101-500', c: 'pie,amount,who,,,', r: 'amount,who,', d: '[["who","=",5]]', dn: 'Ada', u: '[{"domain":[["who","!=",false]],"words":"Who is set"}]' })
   assert.deepEqual(listState(query), shown)
   assert.deepEqual(listQuery(query, nothing), { m: '9' }) // nothing empty is written
   // A page that is no page (typed by hand) is the first page; a part given twice is not read.

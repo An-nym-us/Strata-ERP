@@ -14,10 +14,15 @@ namespace Strata::Server
 	// The actions every model has, by name, besides its methods.
 	std::vector<std::string> BuiltIn();
 	bool IsBuiltIn(std::string_view Name);
+	// Whether the action of this name is one of them that changes nothing, so that it may be asked of a database that is only
+	// read from (WorkInRequest). No method is: what an app does in one is not known. Nor is what describes a model, its views and its
+	// fields: a screen keeps those with the mark of when they last changed, which is the main database's.
+	bool OnlyReads(std::string_view Name);
 
 	// Runs an action: one of BuiltIn(), or "call/<method>".
 	// Any action may come with "context": what travels with the work, as in Odoo
-	// ({"active_test": false, "default_partner_id": 7, "date": "2026-01-31"}).
+	// ({"active_test": false, "default_partner_id": 7, "date": "2026-01-31"}). One that changes records may come with "stamps",
+	// the version of each of "ids" it is about: RequireAsRead() in AsRead.h.
 	FJson RunActionInContext(FRequest& ClientRequest, FModelClass* Model, const std::string& Action, const FJson& In);
 
 	// ---- ServerActions.cpp
@@ -32,10 +37,17 @@ namespace Strata::Server
 	FJson DoCount(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// {"ids", "fields"?}: the values of those records, of the fields the person may see; a record they may not read is refused.
+	// With {"stamps": true} also the stamp of each, in the order of the ids, for what is done with them next (AsRead.h).
 	FJson DoRead(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
-	// {"values"}: makes a record and gives its "id"; given a list of values, makes them together, all or none, and gives
-	// their "ids". For whoever may create the model's records.
+	// {}: {"id": ...}, sealed for the person: what one create may bring along as "save_id", so that its record is made once however
+	// often it is asked. For whoever may create the model's records.
+	FJson DoNewId(const FRequest& ClientRequest, FModelClass* Model, const FJson& In);
+
+	// {"values", "save_id"?}: makes a record and gives its "id"; given a list of values, makes them together, all or none, and
+	// gives their "ids". For whoever may create the model's records. Where the record with that "save_id" is there, nothing is
+	// made, whatever the values, and "kept_before": true stands beside its id. {"save_id"} alone only asks whether it is there:
+	// an "id" of null says that it is not.
 	FJson DoCreate(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// The same values for several records, or, as "each", its own for each of them: all of it or nothing.

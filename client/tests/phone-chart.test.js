@@ -30,6 +30,16 @@ test('on a computer bars stand and nothing says how high the drawing is', () => 
   assert.equal(data.datasets[0].maxBarThickness, 44)
 })
 
+test('up to twelve bars are each named, and of more as many as there is room for', () => {
+  device.phone = false
+  const skipsOf = (many) => {
+    const shown = shownAs('bar')
+    shown.xs = Array.from({ length: many }, (_, at) => ({ label: `Customer ${at}`, total: 1 }))
+    return configOf(shown, () => [], null).options.scales.x.ticks.autoSkip
+  }
+  assert.deepEqual([1, 12, 13].map(skipsOf), [false, false, true])
+})
+
 test('on a phone bars lie, with room for more of the name over each, and more of them make the drawing higher', () => {
   device.phone = true
   const { options, data } = configOf(shownAs('bar', { by: {}, stacked: true, parts: 2 }), () => [], null)

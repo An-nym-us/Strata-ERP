@@ -3,12 +3,14 @@
 // said while drawing, so that a test can require it to be nothing (a name the template uses that the component does not
 // give, an error while drawing).
 import { readFileSync } from 'node:fs'
-import { compile, createRenderer } from 'vue'
+import { compile, createRenderer, toRaw } from 'vue'
 
 import './client-loader.mjs' // a part imports the parts it draws
 
-// What a leaving transition reads to make the browser lay the page out again.
-const ownerDocument = { body: { offsetHeight: 0 } }
+// The page every drawn node is on: which of them has the keyboard's focus, and what a leaving transition reads to make the
+// browser lay the page out again.
+const ownerDocument = { activeElement: null, body: { offsetHeight: 0 } }
+const allIn = (node) => (node.children || []).flatMap((child) => [child, ...allIn(child)])
 export const nodeOf = (fields) => ({
   parent: null,
   children: [],
@@ -16,9 +18,15 @@ export const nodeOf = (fields) => ({
     return this.parent ? this.parent.getRootNode() : this
   },
   classList: { add() {}, remove() {} },
-  focus() {},
+  focus(how) {
+    ownerDocument.activeElement = toRaw(this) // a plain object in a ref is wrapped by Vue, as no node of a browser is
+    ownerDocument.hasScrolled = !how?.preventScroll // a browser scrolls to what gets the focus, unless told not to
+  },
   addEventListener() {},
   querySelector: () => null,
+  querySelectorAll(tags) {
+    return allIn(this).filter((node) => tags.split(', ').includes(node.tag))
+  },
   matches: () => false,
   scrollWidth: 0,
   clientWidth: 0,
@@ -32,6 +40,9 @@ function takeOut(node) {
   if (parent) {
     parent.children.splice(parent.children.indexOf(node), 1)
     node.parent = null
+    if ([node, ...allIn(node)].includes(ownerDocument.activeElement)) {
+      ownerDocument.activeElement = ownerDocument.body // what leaves the page loses the focus
+    }
   }
 }
 
@@ -67,6 +78,9 @@ const nodeOps = {
   },
   patchProp(node, name, _before, value) {
     node.given = { ...node.given, [name]: value }
+    if (name === 'value') {
+      node.value = String(value ?? '') // a page keeps it as text
+    }
   },
 }
 

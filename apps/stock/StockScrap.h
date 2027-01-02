@@ -9,6 +9,8 @@ namespace Stock
 {
 	// Scraps the goods of the documents: their buttons and other apps call it (StockScrap.cpp).
 	inline constexpr Strata::TMethod<Strata::FVals()> ValidateScrap{"action_validate"};
+	// Opens a new scrap document of one transfer.
+	inline constexpr Strata::TMethod<Strata::FVals()> ScrapGoods{"action_scrap_goods"};
 } // namespace Stock
 
 // class StockScrapReasonTag(models.Model):
@@ -48,6 +50,7 @@ struct FStockScrap : Strata::TModel<FStockScrap>
 	Strata::FMany2one ProductId = Many2one("product_id", "product.product").String("Product").Required().Index().OnDelete(Strata::Restrict).CheckCompany();
 	Strata::FMany2one UomId = Many2one("uom_id", "uom.uom").String("Unit").Required().OnDelete(Strata::Restrict);
 	Strata::FFloat ScrapQty = Float("scrap_qty").String("Quantity").Digits(Stock::QuantityDigits).Default(1.0).Required().Tracking();
+	Strata::FBoolean HasLots = Boolean("has_lots").String("Has Lots or Serial Numbers").Related("product_id.has_lots").Groups("stock.group_production_lot").Readonly();
 	Strata::FMany2one LotId = Many2one("lot_id", "stock.lot").String("Lot/Serial").Groups("stock.group_production_lot").Domain("[('product_id', '=', product_id)]").OnDelete(Strata::Restrict).CheckCompany();
 	Strata::FMany2one PackageId = Many2one("package_id", "stock.package").String("Package").Groups("stock.group_tracking_lot").OnDelete(Strata::Restrict).CheckCompany();
 	Strata::FMany2one OwnerId = Many2one("owner_id", "res.partner").String("Owner").OnDelete(Strata::Restrict).CheckCompany().Help("Whose goods these are, when they are not the company's own.");
@@ -87,6 +90,16 @@ struct FStockScrap : Strata::TModel<FStockScrap>
 	// Takes the goods out of stock, numbers the document and closes it, all documents or none. It has nothing to ask.
 	STRATA_METHOD("action_validate", ActionValidate)
 	Strata::FVals ActionValidate_Implementation();
+};
+
+// class StockPicking(models.Model):
+//     _inherit = 'stock.picking'
+struct FScrapTransfer : Strata::TExtend<FScrapTransfer, FStockPicking>
+{
+	STRATA_MODEL_CLASS(FScrapTransfer)
+	// Opens a new scrap document of the transfer, from its gear menu.
+	STRATA_METHOD("action_scrap_goods", ScrapGoods)
+	Strata::FVals ScrapGoods_Implementation();
 };
 
 #undef LOCTEXT_NAMESPACE

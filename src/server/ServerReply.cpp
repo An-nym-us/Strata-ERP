@@ -10,6 +10,7 @@
 #include "records/Connections.h"
 #include "server/LongAnswer.h"
 #include "storage/Clashes.h"
+#include "storage/PostgresConnection.h"
 #include "storage/Store.h"
 
 #include <cctype>
@@ -18,6 +19,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace Strata::Server
@@ -64,9 +66,53 @@ namespace Strata::Server
 		return Out;
 	}
 
+	FReply DatabaseAway()
+	{
+		return ComeAgain("the database cannot be reached at the moment: try again in a moment");
+	}
+
+	FReply DatabaseLost()
+	{
+		return Problem(500, Core::ConnectionLost, "connection_lost");
+	}
+
+	FReply NotCarriedOut()
+	{
+		return Problem(500, "the server could not carry out the request");
+	}
+
+	namespace
+	{
+		constexpr const char* NoRoomButKept = "the server has no room at this moment for an answer this long. What was changed is kept: do not send it again. To read what this would have said, ask for that in a moment, or for less at once";
+	}
+
 	FReply NoRoomForAnswer()
 	{
-		return Problem(507, "the server has no room at this moment for an answer this long. What was changed is kept: do not send it again. To read what this would have said, ask for that in a moment, or for less at once");
+		return Problem(507, NoRoomButKept);
+	}
+
+	std::string TextOfDone(const FJson& Json)
+	{
+		try
+		{
+			return Json.dump();
+		}
+		catch (const Core::FMemoryRefused&) // untested: it takes a server whose memory is used up between the work and its answer
+		{
+			return NoRoomButKept;
+		}
+	}
+
+	FReply ReplyOfDone(const FJson& Json)
+	{
+		try
+		{
+			return Reply(Json);
+		}
+		catch (const Core::FMemoryRefused&) // untested: as above
+		{
+			return NoRoomForAnswer();
+		}
 	}
 
 	FReply Problem(int Status, const std::string& Message, std::string_view Kind, const FJson& Details)
@@ -153,7 +199,27 @@ namespace Strata::Server
 			const std::string Asked = Core::PlainText(What, Core::EReader::Log);
 			std::cerr << "strata server: " << Asked << " failed: " << Core::ForLog(Exception) << "\n";
 			Host::NoteForOperator("server", WithoutNumbers(Asked), Asked + " failed: " + Core::PlainText(Exception.what(), Core::EReader::Page));
-			return Problem(500, "the server could not carry out the request");
+			return NotCarriedOut();
+		}
+
+		// A model refused: a missing value, a delete rule, an app's own check. Or nothing is wrong with what was asked, and the same
+		// may do a moment later.
+		FReply Refused(const FError& Exception)
+		{
+			const std::string_view Words = Exception.what();
+			if (Words == Core::NoTurnCame || Words == Core::NoMemoryNow)
+			{
+				return ComeAgain(Exception.what());
+			}
+			if (Core::IsNoConnection(Exception))
+			{ // it restarts, or another computer takes over. No notice: there is nowhere to write it, and the log has said why
+				return DatabaseAway();
+			}
+			if (Words == Core::NoRoomForText)
+			{ // while the work is under way only what reads writes a long text (ListInPieces); all else was kept before its answer
+				return NoRoomForAnswer();
+			}
+			return Problem(422, Exception.what(), "UserError");
 		}
 	} // namespace
 
@@ -187,20 +253,12 @@ namespace Strata::Server
 			return Problem(413, Exception.what());
 		}
 		catch (const FFault& Exception)
-		{ // a bug in an app
-			return Broken(What, Exception);
+		{ // a bug in an app, or the connection to the database broke: no notice, as there is nowhere to write it, and the log has said why
+			return Core::IsConnectionLost(Exception) ? DatabaseLost() : Broken(What, Exception);
 		}
 		catch (const FError& Exception)
-		{ // a model refused: a missing value, a delete rule, an app's own check
-			if (Exception.what() == std::string_view(Core::NoTurnCame) || Exception.what() == std::string_view(Core::NoMemoryNow))
-			{ // nothing is wrong with what was asked: the same may do a moment later
-				return ComeAgain(Exception.what());
-			}
-			if (Exception.what() == std::string_view(Core::NoRoomForText))
-			{ // while the work is under way only what reads writes a long text (ListInPieces); all else was kept before its answer
-				return NoRoomForAnswer();
-			}
-			return Problem(422, Exception.what(), "UserError");
+		{
+			return Refused(Exception);
 		}
 		catch (const FJson::exception&)
 		{
@@ -213,7 +271,7 @@ namespace Strata::Server
 		catch (...)
 		{
 			Host::NoteForOperator("server", WithoutNumbers(What), What + " failed"); // untested: nothing in Strata throws what is no exception
-			return Problem(500, "the server could not carry out the request");
+			return NotCarriedOut();
 		}
 	}
 

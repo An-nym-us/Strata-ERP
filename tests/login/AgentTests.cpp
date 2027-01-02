@@ -207,7 +207,7 @@ namespace
 			const FLoginWorld World;
 			const Server::FHeaders Admin = LogIn("admin", AdminPw);
 			const FMadeAgent All = Made(Admin, AdminPw, FJsonDoc::array({Tick("base", true, true), Tick("sale", true, true)}));
-			CHECK_EQ(ModelsOf(All.Key), (FStrings{"res.company", "res.currency", "res.currency.rate", "res.partner", "res.partner.activity", "res.partner.message", "sale.customer.credit", "sale.order", "sale.order.activity", "sale.order.line", "sale.order.message"}));
+			CHECK_EQ(ModelsOf(All.Key), (FStrings{"product.pricelist", "product.pricelist.item", "res.company", "res.currency", "res.currency.rate", "res.partner", "res.partner.activity", "res.partner.message", "sale.customer.credit", "sale.customer.pricelist", "sale.order", "sale.order.activity", "sale.order.discount", "sale.order.line", "sale.order.message"}));
 			const FJsonDoc Nothing = Use(All.Key, "describe_model", {{"model", "no.such"}});
 			for (const char* Closed : {"res.users", "res.groups", "res.users.apikeys", "res.users.agent", "res.users.agent.app", "res.users.agent.deed", "ir.model.access", "ir.setting", "res.config.settings", "ir.module.module", "ir.cron"})
 			{
@@ -549,7 +549,7 @@ namespace
 			};
 			CHECK_EQ(Holds("base"), (FStrings{"Companies", "Contact", "Currency", "Currency Rate"}));
 			CHECK_EQ(Holds("tdoc"), (FStrings{"Document", "Document Line", "t.mixed"}));
-			CHECK_EQ(Holds("sale"), (FStrings{"Credit limit of a customer in a company", "Sales order", "Sales order line"}));
+			CHECK_EQ(Holds("sale"), (FStrings{"Credit limit of a customer in a company", "Pricelist", "Pricelist of a customer in a company", "Pricelist rule", "Sales order", "Sales order line"}));
 		});
 
 		Run("agents: stopped, it is over at once, and what it was doing is not kept", []
@@ -675,7 +675,7 @@ namespace
 			CHECK_EQ(Change(LogIn("eva", EvaPw), EvaPw, Agent.Id, FJsonDoc::array({Tick("base")})).Status, 404);
 			CHECK_EQ(Change(Sal, SalPw, Until.Body["id"].get<st_id>(), FJsonDoc::array({Tick("base")})).Status, 404);
 			CHECK_EQ(Change(Sal, SalPw, 999999999, FJsonDoc::array({Tick("base")})).Status, 404); // none such: as another's, the password right
-			CHECK_EQ(ModelsOf(Agent.Key), (FStrings{"sale.order", "sale.order.activity", "sale.order.line", "sale.order.message"}));
+			CHECK_EQ(ModelsOf(Agent.Key), (FStrings{"product.pricelist", "product.pricelist.item", "sale.order", "sale.order.activity", "sale.order.discount", "sale.order.line", "sale.order.message"}));
 			CHECK_EQ(Change(Sal, SalPw, Agent.Id, FJsonDoc::array({Tick("base")})).Status, 200);
 			CHECK(Has(Use(Agent.Key, "list_models").dump(), "res.partner") && !Has(Use(Agent.Key, "list_models").dump(), "sale.order"));
 			for (const char* Route : {"change", "stop", "did"})

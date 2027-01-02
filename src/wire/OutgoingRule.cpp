@@ -480,7 +480,7 @@ namespace Strata::Network
 		}
 		if (!Rule.bConnections && !Rule.bOperators)
 		{
-			FailToConnect(ETrouble::Later, Host, Port, "mail_connections is off in the settings file: this server connects to nothing people name");
+			FailToConnect(ETrouble::Later, Host, Port, "mail_connections is off in the settings file, or this is a public demo: this server connects to nothing people name");
 		}
 		const std::vector<FFoundAddress> Found = AddressesOf(Host, Port);
 		if (Found.empty())

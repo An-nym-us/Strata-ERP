@@ -130,7 +130,7 @@ namespace Strata::Server
 			const std::scoped_lock<std::mutex> Lock(Mutex);
 			for (const std::string& One : NotTaken)
 			{
-				if (Said.size() < 50 && Said.insert(One).second) // untested: it is for the log
+				if (Said.size() < 50 && Said.insert(One).second) // untested (without; < as <=): it is for the log
 				{
 					std::cerr << "strata server: a page of an app asked for what no page here may do: " << Core::CutAtLetter(One, 200) << "\n"; // untested: as above
 				}

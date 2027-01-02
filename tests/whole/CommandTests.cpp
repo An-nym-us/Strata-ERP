@@ -1,12 +1,14 @@
 // strata itself, started as a person starts it: the commands that need no database of their own.
 #include "AccessRights.h"
 #include "Harness.h"
+#include "Strata/Abi.h"
 #include "basics/ChildProcess.h"
 #include "basics/Text.h"
 #include "databases/DatabasesWorld.h"
 
 #include "basics/Crypto.h"
 #include "basics/OwnAccount.h"
+#include "basics/Version.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -112,6 +114,48 @@ namespace
 			const Core::FProgramResult Again = New("other");
 			CHECK(Again.Code == 1 && Says(Again, "already exists and is not empty"));
 			CHECK_EQ(ReadTextFile(Folder / "app" / "StockLevels2.cpp"), Source);
+			std::filesystem::remove_all(Folder);
+		});
+		Run("commands: strata says which version it is, and which apps it runs", []
+		{
+			const std::string Said = "strata " + std::string(Core::StrataVersion) + " (apps built for interface " + std::to_string(STRATA_ABI_OLDEST) + " to " + std::to_string(STRATA_ABI_VERSION) + ")";
+			for (const char* Word : {"--version", "version"})
+			{
+				const Core::FProgramResult Result = RunStrata({Word});
+				CHECK(Result.Code == 0 && Result.Lines == FStrings{Said});
+			}
+		});
+		Run("commands: apps check says of each app that stays behind what is the matter, and fails only when it does not run", []
+		{
+			const std::filesystem::path Folder = OwnTempPath("behind_apps");
+			const auto CheckWith = [&](const std::string& Fixture)
+			{
+				std::filesystem::remove_all(Folder);
+				std::filesystem::create_directories(Folder);
+				for (const std::string App : {"contacts", "mail"}) // contacts needs mail
+				{
+					std::filesystem::copy_file(std::filesystem::path(STRATA_APPS_DIR) / (App + STRATA_LIB_EXT), Folder / (App + STRATA_LIB_EXT));
+				}
+				if (!Fixture.empty())
+				{
+					std::filesystem::copy_file(std::filesystem::path(STRATA_FIXTURES_DIR) / (Fixture + STRATA_LIB_EXT), Folder / (Fixture + STRATA_LIB_EXT));
+				}
+				return RunStrata({"apps", "check", Core::Utf8Of(Folder), "--apps-trust-folder"});
+			};
+			const Core::FProgramResult Fine = CheckWith("");
+			CHECK(Fine.Code == 0 && Says(Fine, "no problems"));
+			const Core::FProgramResult Major = CheckWith("stalemajor");
+			CHECK(Major.Code == 1 && Says(Major, "app 'stalemajor' was built against contacts 0.9") && !Says(Major, "no problems"));
+			const Core::FProgramResult Newer = CheckWith("needsnewer");
+			CHECK(Newer.Code == 1 && Says(Newer, "app 'needsnewer' needs contacts 1.5 or newer, below 2.0"));
+			const Core::FProgramResult Oldest = CheckWith("oldabi");
+			CHECK(Oldest.Code == 1 && Says(Oldest, "it has to be rebuilt for this one"));
+			const Core::FProgramResult Headers = CheckWith("staleheaders");
+			CHECK(Headers.Code == 0 && Says(Headers, "they run for now, and may misbehave") && Says(Headers, "app 'staleheaders' was built against contacts 1.0"));
+			for (const auto& Released : std::filesystem::directory_iterator(STRATA_SOURCE_DIR "/tests/released"))
+			{
+				CHECK_EQ(CheckWith("released-" + Released.path().filename().string()).Code, 0); // built for an interface that is still taken
+			}
 			std::filesystem::remove_all(Folder);
 		});
 		Run("commands: apps check fails when the apps folder cannot be mounted", []
@@ -304,6 +348,15 @@ namespace
 			const std::string Hash = Core::Crypto::Sha256Hex(ReadTextFile(Own.Library));
 			const Core::FProgramResult Missing = Allow({"--library", Other + ",none.so"});
 			CHECK(Missing.Code == 1 && Says(Missing, "none.so is in none of the apps folders") && ReadTextFile(Own.List) == Before);
+			// By its path as well, and not by one that leads elsewhere, though the name is there (984).
+			CHECK_EQ(Allow({"--library", Core::Utf8Of(Own.Library)}).Code, 0);
+			CHECK_EQ(Allow({"--library", Core::Utf8Of(Own.Path / "apps" / ".." / "apps" / Name)}).Code, 0);
+			CHECK_EQ(ReadTextFile(Own.List), Before);
+			for (const std::filesystem::path& Elsewhere : {Own.Path / Name, Own.Path / "none" / Name})
+			{
+				const Core::FProgramResult Refused = Allow({"--library", Core::Utf8Of(Elsewhere)});
+				CHECK(Refused.Code == 1 && Says(Refused, "is in none of the apps folders"));
+			}
 			const std::string Release = Core::Utf8Of(Own.Path / "strata.sha256");
 			WriteTextFile(Own.Path / "strata.sha256", std::string(64, 'a') + "  apps/" + Other + "\n");
 			const Core::FProgramResult Wrong = Allow({"--from", Release});

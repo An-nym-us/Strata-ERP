@@ -36,13 +36,13 @@ namespace Strata::Core::Auth
 			}
 			const FValue Expires = One.Get("expiration_date");
 			const FRecordset User = One.Related("user_id");
-			// untested: to the microsecond
+			// untested (<= as <): to the microsecond
 			const bool bOver = !Expires.IsNull() && Expires.AsDatetime().Micros <= At;
 			if (bOver || User.Id() == 1 || !User.Get("active").AsBool() || User.Get("must_change_password").AsBool())
 			{
 				return {};
 			}
-			return FWho{.Uid = User.Id(), .bMustChange = false, .bMustSetUp = false, .bKey = true, .bNoted = false, .Companies = {}};
+			return FWho{.Uid = User.Id(), .bMustChange = false, .bMustSetUp = false, .bKey = true, .bNoted = false, .bJustSaved = false, .Companies = {}};
 		}
 		return {};
 	}

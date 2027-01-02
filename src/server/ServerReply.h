@@ -61,9 +61,18 @@ namespace Strata::Server
 	FReply Problem(int Status, const std::string& Message, std::string_view Kind = "", const FJson& Details = {});
 	// What somebody is told who should ask again in a moment: nothing of what they asked was done.
 	FReply ComeAgain(const std::string& Why);
+	// The same while the database cannot be reached, which is all that is said: why is in the log.
+	FReply DatabaseAway();
+	// What somebody is told where the connection to the database broke: nobody knows whether what they asked was done.
+	FReply DatabaseLost();
+	// What somebody is told where something went wrong that is not theirs to know: the log says what.
+	FReply NotCarriedOut();
 	// What somebody is told whose answer there is no room for. Not "come again": what was asked is done by then, and a
 	// program that sent it again would do it twice.
 	FReply NoRoomForAnswer();
+	// The answer to what is done and kept by now: where there is no room for it, that is said.
+	FReply ReplyOfDone(const FJson& Json);
+	std::string TextOfDone(const FJson& Json);
 	// The same text with each run of digits as one "#": requests for different records are one notice for the operator.
 	std::string WithoutNumbers(std::string_view Text);
 

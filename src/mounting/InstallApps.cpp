@@ -7,6 +7,7 @@
 #include "mounting/AppProblems.h"
 #include "mounting/Apps.h"
 #include "mounting/AppsTurn.h"
+#include "mounting/DeclareHooks.h"
 #include "mounting/Runtime.h"
 #include "storage/Store.h"
 
@@ -101,6 +102,7 @@ namespace Strata::Host
 			RefuseIfOthersChanged(Runtime, Database);
 			std::set<std::string> Want = Database.Installed;
 			const std::set<std::string> Before = Database.Installed;
+			const FGiven Given = Database.Given;
 			const std::shared_ptr<FRegistry> ClassesBefore = Database.ModelRegistry;
 			for (const std::string& Name : Names)
 			{
@@ -118,9 +120,10 @@ namespace Strata::Host
 			}
 			catch (...)
 			{
-				Database.Rebuild(Before); // the app does not stay half installed
+				Database.GoBack(Before, Given, *ClassesBefore); // the app does not stay half installed
 				throw;
 			}
+			AskAfterSetUp(Database, Turn, SetUpOrder(Runtime, Want));
 			AppsChanged::Tell(); // the others look once what changed is in the database (571)
 			return true;
 		}
@@ -203,10 +206,12 @@ namespace Strata::Host
 				What.Before = Same.get();
 				What.bBeforeIsNow = true;
 				SyncApps(Database, Turn, SetUpOrder(Runtime, Before), What);
+				AskAfterSetUp(Database, Turn, SetUpOrder(Runtime, Before));
 				AppsChanged::Tell(); // the others look once what changed is in the database (571)
 				return true;
 			}
 			const std::shared_ptr<FRegistry> ClassesBefore = Database.ModelRegistry;
+			const FGiven Given = Database.Given;
 			What.Before = ClassesBefore.get();
 			try
 			{
@@ -218,9 +223,10 @@ namespace Strata::Host
 				{
 					Runtime.Apps.PutBack(Name, Older);
 				}
-				Database.Rebuild(Before);
+				Database.GoBack(Before, Given, *ClassesBefore);
 				throw;
 			}
+			AskAfterSetUp(Database, Turn, SetUpOrder(Runtime, Database.Installed));
 			AppsChanged::Tell(); // the others look once what changed is in the database (571)
 			return true;
 		}

@@ -76,7 +76,7 @@ namespace Strata::Server::Exchange
 
 		FSaved Saved = FRecordSaver(Env, Model, Values, Problems).SaveAll(Parsed, Rows.Num(), Progress);
 		const bool bKeep = Mode != "test" && !Saved.Ids.empty() && (Mode == "good" || !Problems.AnyFailed());
-		Asked.SavepointEnd(Before, bKeep);
+		Asked.SavepointEnd(Before, bKeep, true);
 		Saved.Ids.resize(bKeep ? std::min<size_t>(Saved.Ids.size(), 1000) : 0); // for a client to show: not the whole list of a large file
 		FJson Out = FJson::object();
 		Out["saved"] = bKeep;

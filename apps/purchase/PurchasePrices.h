@@ -4,6 +4,7 @@
 
 #include "Purchase.h"
 
+#include <string_view>
 #include <vector>
 
 #define LOCTEXT_NAMESPACE "Purchase"
@@ -50,9 +51,16 @@ struct FProductSupplierInfo : Strata::TModel<FProductSupplierInfo>
 	void CheckDays_Implementation();
 	STRATA_ONCHANGE("_onchange_product_id", OnchangeProduct, "product_id")
 	void OnchangeProduct_Implementation();
+	// Where one is chosen the vendor's name alone would tell none of their prices from the others: "Acme (10 Dozen - $ 5.00)", as Odoo.
+	STRATA_METHOD("display_name", NameWithPrice)
+	std::string_view NameWithPrice_Implementation(Strata::FSuper Super);
 	// A price made without a unit is one of the product's own.
 	STRATA_METHOD("create", OnCreate)
 	Strata::FRecordset OnCreate_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+	STRATA_METHOD("_prices_for_order", PricesForOrder)
+	Strata::FRecordset PricesForOrder_Implementation(int64_t Order) noexcept(false);
+	STRATA_METHOD("_order_values", OrderValues)
+	Strata::FVals OrderValues_Implementation(Strata::FVals Values) noexcept(false);
 };
 
 // class ProductProduct(models.Model):
@@ -65,10 +73,23 @@ struct FPurchaseProduct : Strata::TModel<FPurchaseProduct>
 	static constexpr auto _inherit = "product.product";
 
 	Strata::FOne2many SellerIds = One2many("seller_ids", "product.supplierinfo", "product_id").String("Vendors").Groups("purchase.group_purchase_user");
+
+	STRATA_METHOD("_vendor_price", VendorPrice)
+	double VendorPrice_Implementation(Strata::FVals Asked);
 };
 
 namespace Purchase
 {
+	// What another app may say about prices and the orders made at them, as purchase_requisition does for its agreements. Each is
+	// asked as the system or the user who asks for the price, and is not callable from outside.
+	inline constexpr Strata::TMethod<Strata::FRecordset(int64_t)> PricesForOrder{"_prices_for_order"}; // of prices: those that hold for this order; 0: for none
+	inline constexpr Strata::TMethod<Strata::FVals(Strata::FVals)> ValuesOfOrder{"_order_values"};     // of one price: what a request made at it starts with
+	inline constexpr Strata::TMethod<Strata::FRecordset(int64_t)> OrdersForPrice{"_orders_for_price"}; // of requests: those that may take on what is bought at this price
+	inline constexpr Strata::TMethod<std::string_view()> MergeTerms{"_merge_terms"};                   // of one request: only those that say the same are merged
+	// Of a product, what one costs: `vendor` (nothing: whoever is asked first), `quantity`, `unit`, `company`, `currency` and
+	// `day`; 0 where nobody has a price for it.
+	inline constexpr Strata::TMethod<double(Strata::FVals)> VendorPrice{"_vendor_price"};
+
 	// What is asked of the vendors' prices: who sells this product, to this company, on this day, in this quantity.
 	struct FPriceAsked
 	{
@@ -78,6 +99,7 @@ namespace Purchase
 		Strata::FRecordset Vendor; // none: any
 		Strata::FRecordset Company;
 		Strata::FDateValue Day{};
+		st_id Order = 0;      // the order it is for; 0: none yet
 		bool bAnyDay = false; // also those that are over, or have not begun
 	};
 	// The prices that hold on the day, whatever the quantity, the one to take first first. A vendor's contact is sold to at

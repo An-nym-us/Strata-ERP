@@ -7,6 +7,7 @@
 #include "jobs/Jobs.h"
 #include "jobs/RunningJobs.h"
 #include "models/Registry.h"
+#include "swarm/Swarm.h"
 #include <base/models/ir_cron.h>
 #include <base/models/ir_notice.h>
 
@@ -78,15 +79,28 @@ namespace Strata::Core::Jobs
 			return Base::Search(Env["ir.cron.trigger"], Which && FDomain{{.Field = "call_at", .OperatorCode = ST_LE, .Value = Now()}});
 		}
 
+		// Whether whoever works in this transaction plans: the Dom of several servers, which stays it until the transaction ends, or
+		// a script.
+		// review: nothing is asked or changed in such a transaction before this
+		bool IsToPlan(const FSystemEnv& System, const FSwarm* Swarm)
+		{
+			return Swarm == nullptr || Swarm->HoldFirstPlace(Owner(System.Env.Raw())->Store());
+		}
+
 		// Makes the job of one action that is due. The row is kept to this server meanwhile. When it is somebody else's, another
-		// server is planning it, or a person changes it in a save that stays open: it is left for the next look (521).
-		void PlanAction(st_id Id)
+		// server is planning it, or a person changes it in a save that stays open: it is left for the next look (521). False when
+		// this server is a Sub: nothing was done.
+		bool PlanAction(st_id Id, const FSwarm* Swarm)
 		{
 			const FSystemEnv System;
+			if (!IsToPlan(System, Swarm))
+			{
+				return false;
+			}
 			const FRecordset Action = System.Env["ir.cron"].TakeFree(FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Id}});
 			if (Action.IsEmpty())
 			{
-				return;
+				return true;
 			}
 			const bool bTurn = Action.Get("nextcall").AsDatetime().Micros <= Now().Micros; // untested (<= as <): the same microsecond
 			const FRecordset Triggers = TriggersOf(System.Env, FDomain{{.Field = "cron_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Id)}});
@@ -110,6 +124,7 @@ namespace Strata::Core::Jobs
 				Base::Write(Action, System.Env.Vals({{"nextcall", NextTime(Action)}}));
 			}
 			System.Env.Commit();
+			return true;
 		}
 
 	} // namespace
@@ -120,14 +135,18 @@ namespace Strata::Core::Jobs
 		return !TriggersOf(System.Env, FDomain().Limit(1)).IsEmpty();
 	}
 
-	void PlanDueActions(std::string& Problems)
+	bool PlanDueActions(std::string& Problems, const FSwarm* Swarm)
 	{
 		std::vector<st_id> Due;
 		{
 			const FSystemEnv System;
+			if (!IsToPlan(System, Swarm))
+			{
+				return false;
+			}
 			if (System.Env.Setting("database_silent").AsBool())
 			{ // a copy: what it would do, the database it was made of does
-				return;
+				return true;
 			}
 			std::vector<st_id> Asked; // kept until the search is done: a condition only points at its list
 			const FRecordset Asking = TriggersOf(System.Env, FDomain());
@@ -142,13 +161,17 @@ namespace Strata::Core::Jobs
 		{
 			try
 			{
-				PlanAction(Id);
+				if (!PlanAction(Id, Swarm))
+				{
+					return false; // untested: another took the place within this very turn; the next action would be asked for in vain
+				}
 			}
 			catch (const std::exception& Exception)
 			{                                                                               // untested: the database went away in between
 				Problems += (Problems.empty() ? "" : "\n") + std::string(Exception.what()); // untested: as above
 			}
 		}
+		return true;
 	}
 
 } // namespace Strata::Core::Jobs

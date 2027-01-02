@@ -7,7 +7,8 @@
             <form string="Mail Server">
                 <header>
                     <button name="action_sign_in" string="Sign in" type="object" class="oe_highlight" invisible="not provider_id"/>
-                    <button name="test_smtp_connection" string="Try it" type="object"/>
+                    <button name="test_smtp_connection" string="Try it" type="object" help="Connects and logs in. Nothing is sent."/>
+                    <button name="send_test_letter" string="Send a test letter" type="object" help="Sends a letter to your own email address through this server."/>
                 </header>
                 <sheet>
                     <group>
@@ -16,6 +17,7 @@
                             <field name="smtp_host" placeholder="smtp.example.com"/>
                             <field name="smtp_encryption"/>
                             <field name="smtp_port"/>
+                            <p class="muted">Your provider's help pages name them, often under "SMTP". Most take TLS on port 465 or STARTTLS on port 587.</p>
                         </group>
                         <group name="login" string="Login">
                             <field name="provider_id"/>
@@ -23,15 +25,24 @@
                             <field name="smtp_user" placeholder="mail@example.com"/>
                             <field name="has_password" invisible="1"/>
                             <field name="smtp_pass" invisible="provider_id" widget="password" options="{'kept': 'has_password'}"/>
+                            <p class="muted" invisible="provider_id">Many providers ask for an app password here, made in the account there. Both stay empty for a server that takes letters without a login.</p>
+                            <p class="muted" invisible="not provider_id">Save, then press Sign in: you allow it on the provider's own page, and Strata never sees the password.</p>
                         </group>
                         <group name="use" string="Use">
                             <field name="from_filter" placeholder="example.com"/>
                             <field name="for_people"/>
                             <field name="sequence"/>
                             <field name="active"/>
+                            <p class="muted">With several servers a letter goes through the first one, the lowest priority number first, that sends for its sender's address.</p>
+                        </group>
+                        <group name="seen" string="How it goes" invisible="not id">
+                            <field name="last_sent"/>
+                            <field name="last_error" invisible="not last_error"/>
+                            <field name="tested_on"/>
                         </group>
                         <group name="trust" string="Own certificate">
                             <field name="smtp_certificate"/>
+                            <p class="muted">Only for a server that signs its own certificate, as one in your own network may. Leave it empty for a provider's.</p>
                         </group>
                     </group>
                 </sheet>
@@ -50,6 +61,9 @@
                 <field name="smtp_user"/>
                 <field name="from_filter"/>
                 <field name="for_people"/>
+                <field name="last_sent"/>
+                <field name="tested_on"/>
+                <field name="last_error" decoration-danger="last_error"/>
             </list>
         </field>
     </record>
@@ -77,6 +91,7 @@
                             <field name="kind"/>
                             <field name="send_at"/>
                             <field name="tries"/>
+                            <field name="server_id"/>
                         </group>
                     </group>
                     <group>
@@ -92,6 +107,9 @@
         <field name="model">mail.mail</field>
         <field name="arch" type="xml">
             <list create="0">
+                <header>
+                    <button name="retry" string="Try again" type="object"/>
+                </header>
                 <field name="send_at"/>
                 <field name="email_from"/>
                 <field name="email_to"/>
@@ -124,7 +142,8 @@
                     <group>
                         <group name="strata" string="Strata there">
                             <field name="name"/>
-                            <field name="redirect"/>
+                            <field name="redirect" invisible="not redirect"/>
+                            <p class="muted" invisible="redirect">The redirect address is missing: Strata does not know its own address yet. It learns it when an administrator logs in over https at the address everybody uses.</p>
                             <field name="client_id"/>
                             <field name="has_secret" invisible="1"/>
                             <field name="client_secret" widget="password" options="{'kept': 'has_secret'}"/>
@@ -166,16 +185,19 @@
         <field name="name">Mail Providers</field>
         <field name="res_model">mail.provider</field>
         <field name="view_mode">list,form</field>
+        <field name="help" type="html"><p>No providers yet. With one people sign in at Google or Microsoft instead of giving a password here.</p></field>
     </record>
     <record id="action_mail_server" model="ir.actions.act_window">
         <field name="name">Mail Servers</field>
         <field name="res_model">ir.mail_server</field>
         <field name="view_mode">list,form</field>
+        <field name="help" type="html"><p>No mail server yet, so no email goes out. Create one with what your email provider gives: the server's name, its port, a login and a password.</p></field>
     </record>
     <record id="action_mail_mail" model="ir.actions.act_window">
         <field name="name">Emails</field>
         <field name="res_model">mail.mail</field>
         <field name="view_mode">list,form</field>
+        <field name="help" type="html"><p>No emails here. Every email Strata sends stands in this list, with what became of it. Pick those that were not sent to try them again together.</p></field>
     </record>
     <record id="res_users_settings_view_form" model="ir.ui.view">
         <field name="name">res.users.settings.form.mail</field>

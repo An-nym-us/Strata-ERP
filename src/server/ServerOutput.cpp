@@ -216,6 +216,7 @@ namespace Strata::Server
 		{
 			Model = ClientRequest.Env()->ModelRegistry->Get(Core::FindPermanentName(To.Model));
 		}
+		// access: only whether it is there; its name is what a link shows to everybody (DisplayName)
 		// speed: one question per record named; a list of many could ask for all of them at once.
 		if ((Model == nullptr) || FRecordset(ClientRequest.Env()->Raw(), Browse(ClientRequest.Env(), ClientRequest.Env()->Cache(Model), &To.Id, 1)).Sudo().Exists().IsEmpty())
 		{

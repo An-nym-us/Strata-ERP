@@ -264,6 +264,24 @@ export function breaksOf(text) {
   return found.sort((a, b) => a.at - b.at)
 }
 
+// The lines that can be broken in several ways and whose "// untested:" names none of them: the reason is then taken for each,
+// also for the one that leaves out a right or a lock (542). As noticed.mjs reads it: on the line, else on the one above.
+export function marksTooWide(text) {
+  const lines = text.split('\n')
+  const ways = new Map()
+  for (const { line, what } of breaksOf(text)) {
+    ways.set(line, [...(ways.get(line) || []), what])
+  }
+  const bare = (line) => /\/\/ untested: \S/u.test(lines[line - 1]) || /^\s*\/\/ untested: \S/u.test(lines[line - 2] || '')
+  return [...ways].filter(([line, whats]) => whats.length > 1 && bare(line)).map(([line, whats]) => ({ line, whats }))
+}
+
+// The numbers of the lines of code, of those in `lines` (null: of all), that hold nothing `breaks` changes: declarations, texts, calls.
+export function withoutBreak(text, breaks, lines) {
+  const broken = new Set(breaks.map((one) => one.line))
+  return blank(text).split('\n').flatMap((line, at) => (/\w/u.test(line) && !/^\s*#/u.test(line) && (!lines || lines.has(at + 1)) && !broken.has(at + 1) ? [at + 1] : []))
+}
+
 // The source with `breaks` (each with its number `id`) built in, every line where it was. A break
 // is switched on by StrataBreak(id), from the header noticed.mjs puts in front of every file.
 export function withBreaks(text, breaks) {

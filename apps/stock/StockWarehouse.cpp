@@ -192,7 +192,6 @@ namespace
 		Set("out_type_id", Steps.bOutput ? Output : Stock, Customers);
 		Base::Write(Warehouse.Related("in_type_id"), System.Vals({{"return_picking_type_id", Place(Warehouse, "out_type_id")}}));
 		Base::Write(Warehouse.Related("out_type_id"), System.Vals({{"return_picking_type_id", Place(Warehouse, "in_type_id")}}));
-		Base::Write(Warehouse.Related("pack_type_id"), System.Vals({{"package_required", true}}));
 	}
 } // namespace
 
@@ -221,12 +220,10 @@ namespace
 		Stock::KeepRules(Warehouse.Related(RouteField), Kept);
 	}
 
-	// Names the routes after the warehouse and its steps, and gives them their rules, as Odoo since 18: goods received are pushed
-	// on from Input to stock. Goods delivered are pulled from stock by the first step alone, meant for the customer from the
-	// start, and pushed on by each later one once the step before is done.
-	void SetRoutes(const FEnv& System, const FRecordset& Warehouse, const FSteps& Steps)
+	// Names the route of what is received after the warehouse and its steps, and gives it its rules, as Odoo since 18: goods
+	// are pushed on from Input to stock.
+	void SetReceptionRoute(const FEnv& System, const FRecordset& Warehouse, const FSteps& Steps)
 	{
-		const std::string Name = Text(Warehouse.Get("name").AsStr());
 		const char* In = ": Receive in 1 step";
 		if (Steps.bQuality)
 		{
@@ -236,17 +233,7 @@ namespace
 		{
 			In = ": Receive in 2 steps";
 		}
-		const char* Out = ": Deliver in 1 step";
-		if (Steps.bPacking)
-		{
-			Out = ": Deliver in 3 steps";
-		}
-		else if (Steps.bOutput)
-		{
-			Out = ": Deliver in 2 steps";
-		}
-		Base::Write(Warehouse.Related("reception_route_id"), System.Vals({{"name", Name + In}}));
-		Base::Write(Warehouse.Related("delivery_route_id"), System.Vals({{"name", Name + Out}}));
+		Base::Write(Warehouse.Related("reception_route_id"), System.Vals({{"name", Text(Warehouse.Get("name").AsStr()) + In}}));
 		if (Steps.bQuality)
 		{
 			MakeRules(System, Warehouse, "reception_route_id", {{.From = "wh_input_stock_loc_id", .To = "wh_qc_stock_loc_id", .Operation = "qc_type_id", .Action = "push", .Procure = "make_to_order"}, {.From = "wh_qc_stock_loc_id", .To = "lot_stock_id", .Operation = "store_type_id", .Action = "push", .Procure = "make_to_order"}});
@@ -259,6 +246,22 @@ namespace
 		{
 			MakeRules(System, Warehouse, "reception_route_id", {});
 		}
+	}
+
+	// The same for what is delivered: pulled from stock by the first step alone, meant for the customer from the start, and
+	// pushed on by each later one once the step before is done.
+	void SetDeliveryRoute(const FEnv& System, const FRecordset& Warehouse, const FSteps& Steps)
+	{
+		const char* Out = ": Deliver in 1 step";
+		if (Steps.bPacking)
+		{
+			Out = ": Deliver in 3 steps";
+		}
+		else if (Steps.bOutput)
+		{
+			Out = ": Deliver in 2 steps";
+		}
+		Base::Write(Warehouse.Related("delivery_route_id"), System.Vals({{"name", Text(Warehouse.Get("name").AsStr()) + Out}}));
 		const FRuleStep Pick{.From = "lot_stock_id", .To = "@stock.stock_location_customers", .Operation = "pick_type_id", .Action = "pull", .Procure = "make_to_stock"};
 		const FRuleStep Ship{.From = "wh_output_stock_loc_id", .To = "@stock.stock_location_customers", .Operation = "out_type_id", .Action = "push", .Procure = "make_to_order"};
 		if (Steps.bPacking)
@@ -275,14 +278,33 @@ namespace
 		}
 	}
 
+	// Which routes of a warehouse are brought in line with its steps.
+	struct FRoutesToSet
+	{
+		bool bReception = true;
+		bool bDelivery = true;
+	};
+
+	void SetRoutes(const FEnv& System, const FRecordset& Warehouse, const FSteps& Steps, const FRoutesToSet& Which = {})
+	{
+		if (Which.bReception)
+		{
+			SetReceptionRoute(System, Warehouse, Steps);
+		}
+		if (Which.bDelivery)
+		{
+			SetDeliveryRoute(System, Warehouse, Steps);
+		}
+	}
+
 	// Brings everything made for the warehouse in line with its steps and its name; its internal transfers follow the places
-	// there are (Stock::FollowPlaces).
-	void ApplySteps(const FEnv& System, const FRecordset& Warehouse)
+	// there are (Stock::FollowPlaces). A route whose own steps did not change is left as it is, with the rules people gave it.
+	void ApplySteps(const FEnv& System, const FRecordset& Warehouse, const FRoutesToSet& Which = {})
 	{
 		const FSteps Steps(Warehouse);
 		SetActive(System, Warehouse, Steps);
 		SetOperationPlaces(System, Warehouse, Steps);
-		SetRoutes(System, Warehouse, Steps);
+		SetRoutes(System, Warehouse, Steps, Which);
 	}
 
 	// As Odoo's warehouse write of "active": its view place and the places under it, its operation types, its rules and
@@ -355,11 +377,20 @@ bool FStockWarehouse::OnWrite_Implementation(FSuper Super, FVals Vals)
 	StockEngine::RequireSeen(*this);
 	StockEngine::RequireGivenSeen(Env(), Vals, WarehouseLinks);
 	const std::vector<st_id> ViewsBefore = Sudo().Mapped("view_location_id").Ids();
-	const FRecordset Stepping = Sudo().Filtered([&](const FRecordset& One)
-	{ return GivesOther(One, Vals, "reception_steps") || GivesOther(One, Vals, "delivery_steps"); });
+	const auto WithOther = [&](const char* Field)
+	{ return Sudo().Filtered([&](const FRecordset& One)
+	  { return GivesOther(One, Vals, Field); }); };
+	const FRecordset Receiving = WithOther("reception_steps");
+	const FRecordset Delivering = WithOther("delivery_steps");
+	const FRecordset Stepping = Receiving | Delivering;
 	const FRecordset Moving = Stepping.Filtered(Stock::ShowsInternalTransfers);
 	const FRecordset Counting = Vals.Has("code") ? Stock::TypesCountingThemselves(*this) : Env()["stock.picking.type"];
+	const std::vector<Stock::FFormerly> Before = Stock::BeforeWrite(Sudo());
 	const bool bDone = Super(Vals);
+	for (const Stock::FFormerly& One : Before) // before other steps give the routes the names of those
+	{
+		Stock::RenameRoutes(One);
+	}
 	Stock::RenewPrefixes(Counting);   // those made by hand too
 	if (Vals.Has("view_location_id")) // the places under the view it had and the one it has
 	{
@@ -376,15 +407,11 @@ bool FStockWarehouse::OnWrite_Implementation(FSuper Super, FVals Vals)
 		}
 		if (Stepping.Contains(One.Id()))
 		{
-			ApplySteps(System, One);
+			ApplySteps(System, One, {.bReception = Receiving.Contains(One.Id()), .bDelivery = Delivering.Contains(One.Id())});
 			if (Moving.Contains(One.Id()) != Stock::ShowsInternalTransfers(One))
 			{
 				Stock::FollowPlaces(One);
 			}
-		}
-		else if (Vals.Has("name"))
-		{
-			SetRoutes(System, One, FSteps(One));
 		}
 		if (Vals.Has("active")) // after the steps, which would make what they use active again
 		{
@@ -435,6 +462,7 @@ bool FStockRoute::AskLinksOnWrite_Implementation(FSuper Super, FVals Vals)
 bool FStockRoute::KeepRulesOfOthers_Implementation(FSuper Super)
 {
 	StockEngine::RequireSeen(*this);
+	CheckAccess(EPerm::Unlink); // before anything is said of the rules that use it
 	const FEnv System = Env().Sudo();
 	const FEnv User = Env();
 	const FContextScope Archived = System.WithContext({{"active_test", false}});
@@ -465,7 +493,7 @@ void Stock::RenewDeliverySteps(const FRecordset& Warehouse)
 	{
 		return;
 	}
-	SetRoutes(Warehouse.Env(), Warehouse, FSteps(Warehouse));
+	SetRoutes(Warehouse.Env(), Warehouse, FSteps(Warehouse), {.bReception = false});
 	// The steps already made go on as they are: each says it ends where it does, or the forecast counted the goods at every step.
 	constexpr uint32_t AtOnce = 1000;
 	Warehouse.Env()["stock.move"].ForEachBatch(OpenMoves() && FDomain{{.Field = "warehouse_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Warehouse.Id())}, {.Field = "location_final_id", .OperatorCode = ST_NE, .Value = FValue()}}, AtOnce, [](const FRecordset& Moves)

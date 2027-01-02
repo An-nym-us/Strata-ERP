@@ -541,11 +541,14 @@ namespace
 			// As in Odoo: every place of the warehouse counts, the one for rejected goods as well.
 			CHECK_EQ(FCountWorld::Read(World.AsClerk, "product.product", World.Product, "qty_available"), FJsonDoc(7.0));
 			CHECK_EQ(FCountWorld::Read(World.AsClerk, "product.product", World.Product, "virtual_available"), FJsonDoc(7.0));
+			// But nothing takes from there, so nobody is told that it could be sent (975).
+			CHECK_EQ(FCountWorld::Read(World.AsClerk, "product.product", World.Product, "free_qty"), FJsonDoc(5.0));
 
 			// An administrator who finds them sound puts them on the shelf.
 			CHECK_EQ(World.Relocate(FRelocateWorld::Quants(World.Product, Quarantine), {{"dest_location_id", World.Shelf}}), "");
 			CHECK_EQ(World.Stock(World.Product, Quarantine), 0.0);
 			CHECK_EQ(World.Stock(), 7.0);
+			CHECK_EQ(FCountWorld::Read(World.AsClerk, "product.product", World.Product, "free_qty"), FJsonDoc(7.0));
 
 			CHECK(!Has(FLocationWorld::Screen(World.AsClerk, "stock.quant", "list"), "name=\"owner_id\"")); // until goods of others are looked after
 			CHECK_EQ(On(World.AsAdmin, "res.config.settings", "call/set_values", FJsonDoc{{"args", FJsonDoc::array({FJsonDoc{{"group_stock_tracking_owner", true}}})}}).Status, 200);

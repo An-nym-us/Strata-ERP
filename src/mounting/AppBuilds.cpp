@@ -60,6 +60,7 @@ namespace Strata::Core
 				}
 				AddText(List.Text);
 			}
+			void AddFiles(const std::vector<FAppDef::FFile>& Files);
 			void AddConditions(const std::vector<FConstraintDef::FCondition>& Conditions);
 			void AddModel(const FModelDef& Model);
 			void AddRules(const FModelDef& Model);
@@ -161,6 +162,15 @@ namespace Strata::Core
 			return Out;
 		}
 
+		void FBuildText::AddFiles(const std::vector<FAppDef::FFile>& Files)
+		{
+			AddList(Files, [](FBuildText& Out, const FAppDef::FFile& File)
+			{
+				Out.AddText(File.Name);
+				Out.AddText(WithLineFeeds(File.Bytes));
+			});
+		}
+
 	} // namespace
 
 	std::string BuildOf(const FAppDef& App)
@@ -169,11 +179,8 @@ namespace Strata::Core
 		Declared.AddText(App.Summary); // kept in the app's own row (ir.module.module)
 		Declared.AddList(App.Models, [](FBuildText& Out, const FModelDef& Model)
 		{ Out.AddModel(Model); });
-		Declared.AddList(App.Data, [](FBuildText& Out, const FAppDef::FFile& File)
-		{
-			Out.AddText(File.Name);
-			Out.AddText(WithLineFeeds(File.Bytes));
-		});
+		Declared.AddFiles(App.Data);
+		Declared.AddFiles(App.Pictures); // a data file may put one of the pictures into a record
 		return Crypto::Sha256Hex(Declared.Text).substr(0, BuildDigits);
 	}
 

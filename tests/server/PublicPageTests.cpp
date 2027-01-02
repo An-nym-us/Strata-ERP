@@ -14,6 +14,7 @@
 
 #include "basics/Addresses.h"
 #include "basics/MemoryLimits.h"
+#include "mounting/OpenDefinition.h"
 #include "mounting/Runtime.h"
 #include "server/FormBody.h"
 #include "server/HttpEdge.h"
@@ -768,6 +769,7 @@ namespace
 			{
 				Core::FAppDef App;
 				App.Name = "tpagebad";
+				const Core::FOpenDefinition Open(App, Core::FOpenDefinition::EAsked::Code);
 				Api.def_public_route(Core::AppSide<st_appdef>(&App), Prefix.data(), Prefix.size(), Flags, Bytes, Most, Seconds, With);
 				CHECK(App.Error.empty() == (App.Routes.size() == 1));
 				return App.Error.empty() ? "taken" : App.Error;

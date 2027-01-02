@@ -53,4 +53,6 @@ namespace Strata::Core
 	FRuntime& TheRuntime();
 	// Writes the addresses of the host's functions that declare an app where an app finds them.
 	void FillAppApi(st_host_api& Api) noexcept;
+	// And of those that say how models and fields are declared (DeclaredApi.cpp).
+	void FillDeclaredApi(st_host_api& Api) noexcept;
 } // namespace Strata::Core

@@ -108,8 +108,8 @@
                             <field name="count_id" readonly="id"/>
                             <field name="location_id" readonly="id"/>
                             <field name="product_id" readonly="id" domain="[('type', '=', 'consu'), ('is_storable', '=', True)]"/>
-                            <field name="lot_id" groups="stock.group_production_lot" readonly="id" domain="[('product_id', '=', product_id)]" invisible="id and not lot_id"/>
-                            <field name="lot_name" groups="stock.group_production_lot" readonly="id" invisible="id or lot_id"/>
+                            <field name="lot_id" groups="stock.group_production_lot" readonly="id" domain="[('product_id', '=', product_id)]" invisible="not lot_id and (id or not has_lots)"/>
+                            <field name="lot_name" groups="stock.group_production_lot" readonly="id" invisible="id or lot_id or not has_lots"/>
                             <field name="package_id" groups="stock.group_tracking_lot" readonly="id" invisible="id and not package_id"/>
                             <field name="owner_id" groups="stock.group_tracking_owner" readonly="id" invisible="id and not owner_id"/>
                         </group>
@@ -234,6 +234,9 @@
         <field name="model">stock.count</field>
         <field name="arch" type="xml">
             <list>
+                <header>
+                    <button name="%(action_count_lines_mine)d" string="Count Now" type="action" display="always" help="Everything still to be counted, of every count under way."/>
+                </header>
                 <field name="name"/>
                 <field name="state"/>
                 <field name="progress" widget="percentpie"/>
@@ -273,6 +276,9 @@
         <field name="model">stock.count</field>
         <field name="arch" type="xml">
             <kanban records_draggable="0" group_create="0" quick_create="0">
+                <header>
+                    <button name="%(action_count_lines_mine)d" string="Count Now" type="action" display="always" help="Everything still to be counted, of every count under way."/>
+                </header>
                 <field name="state"/>
                 <tiles>
                     <tile string="Being Counted" action="%(action_count_tiles)d" domain="[('state', '=', 'in_progress')]" tone="info"/>
@@ -376,7 +382,7 @@
             <xpath expr="//field[@name='default_code']" position="after">
                 <field name="barcode"/>
             </xpath>
-            <xpath expr="//field[@name='list_price']" position="after">
+            <xpath expr="//group[@name='logistics']" position="inside">
                 <field name="count_value"/>
             </xpath>
             <xpath expr="//div[@name='button_box']" position="inside">
@@ -414,6 +420,5 @@
     </record>
 
     <menuitem id="menu_stock_counts" name="Counts" parent="menu_stock_operations" action="action_counts" sequence="80" groups="stock.group_stock_user"/>
-    <menuitem id="menu_stock_count_now" name="Count Now" parent="menu_stock_operations" action="action_count_lines_mine" sequence="90" groups="stock.group_stock_user"/>
     <menuitem id="menu_stock_count_accuracy" name="Count Accuracy" parent="menu_stock_reporting" action="action_count_accuracy" sequence="60" groups="stock.group_stock_user"/>
 </odoo>

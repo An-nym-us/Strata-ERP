@@ -17,6 +17,7 @@
 
 #include "mounting/AppBuilds.h"
 #include "mounting/AppsTurn.h"
+#include "mounting/OpenDefinition.h"
 #include "mounting/Runtime.h"
 #include "records/Connections.h"
 #include "records/Environment.h"
@@ -410,6 +411,43 @@ namespace
 			CHECK(!Core::IsLeftBehind()); // nor is a server behind a database it has not open
 		});
 
+		Run("apps: another server's change of the classes is seen by their number alone, and what this one changes it knows itself", [&]
+		{
+			const FFolder Folder;
+			Folder.Put("grown-1.0");
+			Look();
+			Begin({"grown"});
+			const auto Database = []() -> Core::FDatabase&
+			{ return Core::TheRuntime().OwningDatabase(); };
+			const auto Stored = [&]
+			{ return Database().Connections.LiveSchema().ClassesNumberNow(); };
+			const auto Known = [&]
+			{ return Database().ModelRegistry->NumberInDatabase(); };
+			std::string Why;
+			const int64_t First = Stored();
+			CHECK_EQ(Known(), First);
+			CHECK(!Core::LookAtStoredApps().bOther);
+
+			// Another server changed what an app declares: the apps are the same, and so are their versions and builds.
+			Core::IStore& Other = Database().Connections.LiveSchema();
+			Other.Begin();
+			const int64_t Second = Other.NewClassesNumber();
+			Other.Commit();
+			CHECK(Core::LookAtStoredApps().bOther);
+			const uint64_t Before = Database().ModelRegistry->SerialNumber();
+			CHECK(Host::FollowStoredApps(Why) && Why.empty());
+			CHECK_EQ(Known(), Second);
+			CHECK_EQ(Stored(), Second); // whoever follows changes nothing itself
+			CHECK(Database().ModelRegistry->SerialNumber() != Before);
+			CHECK(!Core::LookAtStoredApps().bOther);
+
+			CHECK(Host::Uninstall("grown", Why));
+			const int64_t Third = Stored();
+			CHECK(Third != Second);
+			CHECK_EQ(Known(), Third);
+			CHECK(!Core::LookAtStoredApps().bOther);
+		});
+
 		Run("apps: requests are answered while a library turns up, and wait for the list of apps while it is written (479)", [&]
 		{
 			const FFolder Folder;
@@ -491,7 +529,7 @@ namespace
 			Folder.Put("grown-1.0");
 			Look();
 			Begin({"grown"});
-			CHECK_EQ(Create("grown.thing", R"({"name": "one", "note": "typed by hand"})").Status, 200);
+			CHECK_EQ(Create("grown.thing", R"({"name": "one", "note": "typed by hand", "guess": 9})").Status, 200);
 			CHECK_EQ(Create("grown.first", R"({"rest": 1})").Status, 200);
 			CHECK_EQ(Grow(Folder, "grown-1.1"), std::string());
 			CHECK_EQ(Thing("loud"), "one!");                                                                                           // a new stored field is worked out for the records there are
@@ -499,6 +537,7 @@ namespace
 			CHECK_EQ(Thing("mood"), "calm");                                                                                           // it would have kept what an older name held, but nothing was called so
 			CHECK(Post("/api/models/grown.first/search", FJsonDoc{{"fields", {"one"}}}).Body.at("records").at(0).at("one").is_null()); // empty before, under its older name
 			CHECK_EQ(Thing("title"), "one");
+			CHECK_EQ(Thing("estimate"), 9); // somebody's own, under the older name
 			CHECK_EQ(Host::Translate("fr", "Grown", "Thing", "Grown thing"), std::string("Chose grandie"));
 			CHECK(Has(Grow(Folder, "grown-1.2"), "this step fails on purpose"));
 			CHECK_EQ(Thing("note"), "typed by hand");
@@ -908,6 +947,7 @@ namespace
 		{
 			Core::FAppDef App;
 			App.Name = "tthrown";
+			const Core::FOpenDefinition Open(App, Core::FOpenDefinition::EAsked::Code);
 			const st_host_api& Api = Core::FRuntime::AppApi();
 			auto* const Raw = Core::AppSide<st_appdef>(&App);
 			st_modeldef* const Model = Api.def_model(Raw, Core::MakePermanentName("t.thrown"), 0);
@@ -928,6 +968,7 @@ namespace
 			{
 				Core::FAppDef Other;
 				Other.Name = "tkinds";
+				const Core::FOpenDefinition Inner(Other, Core::FOpenDefinition::EAsked::Code);
 				st_modeldef* const Declared = Api.def_model(Core::AppSide<st_appdef>(&Other), Core::MakePermanentName("t.kinds"), 0);
 				Api.def_constraint(Declared, Kind, Core::MakePermanentName("k"), &Field, 1, Over, "", 0);
 				CHECK(Has(Other.Error, Reason));
@@ -936,6 +977,7 @@ namespace
 			// The kinds there are, an index among some records too, are kept.
 			Core::FAppDef Kept;
 			Kept.Name = "tkept";
+			const Core::FOpenDefinition Last(Kept, Core::FOpenDefinition::EAsked::Code);
 			st_modeldef* const KeptModel = Api.def_model(Core::AppSide<st_appdef>(&Kept), Core::MakePermanentName("t.kept"), 0);
 			for (const uint32_t Kind : {uint32_t{ST_C_UNIQUE}, uint32_t{ST_C_UNIQUE_KEY}, uint32_t{ST_C_INDEX}})
 			{

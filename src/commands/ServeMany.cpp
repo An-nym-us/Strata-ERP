@@ -147,7 +147,7 @@ namespace Strata::Commands
 						  << std::flush;
 				return;
 			}
-			const std::string Address = std::string(Options.bEncrypt ? "https" : "http") + "://localhost:" + std::to_string(Port) + "/#/databases" + (Options.bManagerEverywhere ? "" : "?key=" + Manager.Key());
+			const std::string Address = std::string(Options.bEncrypt ? "https" : "http") + "://localhost:" + std::to_string(Port) + Manager.Address();
 			std::string Kept = ".\n  That address is for this start and this computer; it is in " + Core::Utf8Of(File) + " too, which only the account that runs this server may read";
 			try
 			{

@@ -111,10 +111,9 @@ namespace Strata::Core::Crypto
 	// refuses to start rather than keep passwords it could not check again.
 	bool SelfTest(std::string& ErrorText);
 
-	// At most this many Argon2id runs go at once in the process; the others wait their
-	// turn. A run takes 64 MiB at most (a kept text asking for more is refused), so a
-	// crowd of logins takes 256 MiB at most.
-	inline constexpr int Argon2idAtOnce = 4;
+	// At most this many slow hashes (Argon2id, and Odoo's PBKDF2) are worked out at once in the process; the others wait
+	// their turn. One takes 64 MiB at most (a kept text asking for more is refused), so a crowd of logins takes 256 MiB at most.
+	inline constexpr int HashesAtOnce = 4;
 	// The OpenSSL in use, as it says itself: "OpenSSL 3.5.4 30 Sep 2025".
 	std::string LibraryVersion();
 
@@ -122,9 +121,9 @@ namespace Strata::Core::Crypto
 	// its security fixes since are missing. Empty when it did not, or `Version` gives no date.
 	std::string OldLibraryWarning(const std::string& Version, FDateValue Today);
 
-	// The most Argon2id runs seen going at the same time since the last call, which starts
+	// The most slow hashes seen going at the same time since the last call, which starts
 	// the count again. For tests.
-	int Argon2idMostAtOnce() noexcept;
+	int MostHashesAtOnce() noexcept;
 	// How many Argon2id runs began since the last call, which starts the count again. For tests.
 	uint64_t Argon2idRuns() noexcept;
 

@@ -71,7 +71,7 @@ test('clang says each of its names in its place and stops at it elsewhere, and a
       writeFileSync(file, `${code}\n`)
       return spawnSync(clang, ['-fsyntax-only', `-std=${standard}`, '-Weverything', '-Werror', ...options[place], file], { encoding: 'utf8' }).stderr
     }
-    assert.deepEqual(SHOWN.names.filter((one) => one.compiler === 'clang' && one.place !== 'third_party' && !FOR_CLANG[one.name]), [])
+    assert.deepEqual(SHOWN.names.filter((one) => one.compiler === 'clang' && !SHOWN.places[one.place] && !FOR_CLANG[one.name]), [])
     for (const [name, lines] of Object.entries(FOR_CLANG)) {
       for (const place of PLACES) {
         const said = says(...(Array.isArray(lines) ? [lines[0], place, lines[1]] : [lines, place]))
@@ -201,19 +201,23 @@ const FOR_CL = {
   4464: '#include "../two.h"',
   4514: 'inline int Unused(int A) { return A; }',
   4548: 'int Use(int); int Use(int A) { return (A, A == 1, 2); }',
+  4625: 'struct FKept { FKept() = default; ~FKept() = default; FKept(const FKept&) = delete; FKept& operator=(const FKept&) = delete; }; struct FOne { FKept Kept; };',
+  4626: 'struct FOne { const int A = 1; };',
+  4668: '#if NowhereNamed\n#endif\nint Use(); int Use() { return 1; }',
   4710: 'int Outside(int); __declspec(noinline) inline int Apart(int A) { return Outside(A); } int Use(int); int Use(int A) { return Apart(A); }',
   4711: 'int Outside(int); int Within(int); int Within(int A) { return Outside(A); } int Use(int); int Use(int A) { return Within(A); }',
+  4800: 'bool Use(int); bool Use(int A) { return A; }',
   4820: 'struct FOne { char A; int B; };',
   5039: 'extern "C" void Call(void (*)()); void Mine(); void Use(); void Use() { Call(Mine); }',
   5045: 'int Use(const unsigned char*, const unsigned char*, unsigned int, unsigned int); int Use(const unsigned char* A, const unsigned char* B, unsigned int At, unsigned int Size) { return At < Size ? A[B[At] * 512] : 0; }',
+  5219: 'float Use(float, int); float Use(float A, int B) { return A * B; }',
+  5246: 'struct FOne { int A[2]; }; struct FTwo { FOne One; }; int Use(); int Use() { const FTwo Two = {1, 2}; return Two.One.A[1]; }',
   5286: 'enum EOne { A }; enum ETwo { B }; int Use(enum EOne One); int Use(enum EOne One) { enum ETwo Two = One; return Two == B; }', // of C, where the two may meet
 }
 // What stops everywhere: what a type of ours cannot do and the order in which things are worked out, and 4100.
 const NEIGHBOURS = {
   4100: 'int Use(int); int Use(int A) { return 1; }',
   4623: 'struct FOne { int A; FOne(int); }; struct FTwo : FOne { };',
-  4625: 'struct FKept { FKept() = default; ~FKept() = default; FKept(const FKept&) = delete; FKept& operator=(const FKept&) = delete; }; struct FOne { FKept Kept; };',
-  4626: 'struct FOne { const int A = 1; };',
   4866: 'struct FOne { FOne(int); FOne(const FOne&); ~FOne(); int A; }; FOne& operator<<(FOne&, FOne); FOne Make(int); FOne& Where(int); void Use(); void Use() { Where(1) << Make(2); }',
   4868: 'struct FOne { FOne(int); FOne(const FOne&); ~FOne(); int A; }; struct FTwo { FTwo(FOne, FOne); ~FTwo(); }; FOne Make(int); void Take(FTwo); void Use(); void Use() { Take({Make(1), Make(2)}); }',
   5026: 'struct FKept { FKept() = default; ~FKept() = default; FKept(const FKept&) = delete; FKept& operator=(const FKept&) = delete; }; struct FOne { FKept Kept; };',
@@ -304,6 +308,7 @@ test('a target stands in a place only when all of its files do', needs(cmake), (
     const here = root.replaceAll('\\', '/')
     const targets = {
       third_party: ['third_party/pugixml/pugixml.cpp', 'third_party/miniz/miniz.c'],
+      barcodes: ['third_party/zxing/Utf.cpp', 'third_party/zxing/oned/ODCode128Writer.cpp'],
       everywhere: ['src/Cli.cpp'],
       everywhere_mixed: ['third_party/miniz/miniz.c', 'src/Cli.cpp'],
       everywhere_released: ['tests/released/18/App.cpp'],

@@ -8,9 +8,12 @@
 #include "models/Field.h"
 #include "models/ModelClass.h"
 #include "records/Environment.h"
+#include "worlds/LoginWorld.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -40,9 +43,9 @@ namespace Everything
 					return {Now().AddSeconds(NextNumber())};
 				case ST_F_MANY2ONE:
 				{
-					if (Field.Comodel == std::string_view("ir.attachment")) // a file is one record's alone: a new one each time
+					if (Field.Comodel == std::string_view("ir.attachment")) // a file is one record's alone: a new one each time, and a picture by its first bytes, as some fields take nothing else
 					{
-						return FValue::Ref(Base::Create(Env["ir.attachment"], Env.Vals({{"name", "every.png"}, {"ready", true}})).Id());
+						return FValue::Ref(Base::AddFile(Env, "every.png", "\x89PNG\r\n\x1a\n every").Id());
 					}
 					const FRecordset There = Base::Search(Env[Field.Comodel], FDomain().Limit(1).OrderBy("id desc"));
 					return FValue::Ref(There.IsEmpty() ? MakeOne(Env, Field.Comodel, Nth, Depth + 1) : There.Id());
@@ -50,6 +53,27 @@ namespace Everything
 				default:
 					return {Env.Hold("every " + Field.Name + " " + std::to_string(Nth))};
 			}
+		}
+
+		// Whether a rule of the model has one record at the most for the same links, this being the first of them: a new record to
+		// link to has none yet, whatever the others are.
+		bool IsFirstOfUniqueLinks(const Core::FModelClass& Class, const Core::FField& Field)
+		{
+			std::set<std::string> Links;
+			for (const Core::FField& One : Class.Fields)
+			{
+				if (One.Type == ST_F_MANY2ONE)
+				{
+					Links.insert(One.Column);
+				}
+			}
+			return std::ranges::any_of(Class.Rules, [&](const Core::FModelClass::FRule& Rule)
+			{
+				const std::vector<std::string>& Columns = Rule.Store.Columns;
+				const bool bLinksAlone = std::ranges::all_of(Columns, [&](const std::string& Column)
+				{ return Links.contains(Column); });
+				return bLinksAlone && !Rule.Store.bIndexOnly && !Columns.empty() && Columns.front() == Field.Column;
+			});
 		}
 	} // namespace
 
@@ -75,6 +99,9 @@ namespace Everything
 			{.Of = "ir.actions.server", .Field = "value", .Value = "null"},
 			{.Of = "ir.cron", .Field = "model", .Value = "ir.job"}, // one an app made to be scheduled
 			{.Of = "ir.cron", .Field = "method", .Value = "_cron_clear"},
+			{.Of = "ir.mail_server", .Field = "smtp_host", .Value = "mail.every.example"}, // only what may be a server's name
+			{.Of = "fetchmail.server", .Field = "server", .Value = "mail.every.example"},
+			{.Of = "fetchmail.server", .Field = "email", .Value = "office@every.example"},
 		});
 		if (Model == "res.users.twofactor" || Model == "res.groups.limit" || Model == "mail.mailbox" || Model == "stock.user.warehouse") // one for each user: it needs somebody who has none
 		{
@@ -103,15 +130,11 @@ namespace Everything
 			Vals.Set("group_id", FValue::Ref(Env.Ref("base.group_partner_manager").Id()));
 			Vals.Set("company_ids", FValue::Ids({(Company != 0) ? Company : Env.Ref("base.main_company").Id()}));
 		}
-		// One for each pair: it needs a partner of its own.
+		// One for each pair, which no rule of links alone says: it needs a partner of its own.
 		static constexpr auto Paired = FixedMap<std::string_view, std::pair<std::string_view, std::string_view>>({
-			{"helpdesk.tag.assignment", {"tag_id", "helpdesk.tag"}},
-			{"helpdesk.sla.status", {"ticket_id", "helpdesk.ticket"}},
 			{"stock.quant", {"lot_id", "stock.lot"}}, // one for each product, place and lot
 			{"stock.count.line", {"lot_id", "stock.lot"}},
 			{"stock.put.in.pack.line", {"move_line_id", "stock.move.line"}},
-			{"sale.customer.credit", {"partner_id", "res.partner"}},
-			{"stock.contact.places", {"partner_id", "res.partner"}}, // one for each contact and company
 		});
 		if (const auto Pair = Paired.find(Model); Pair != Paired.end())
 		{
@@ -122,7 +145,7 @@ namespace Everything
 		{
 			Vals.Set("model_id", FValue::Ref(Env.Ref("base.model_res_partner").Id()));
 		}
-		if (Model == "stock.move" || Model == "stock.move.line" || Model == "purchase.order.line" || Model == "product.supplierinfo") // in a unit the product can be counted in
+		if (Model == "stock.move" || Model == "stock.move.line" || Model == "purchase.order.line" || Model == "purchase.requisition.line" || Model == "product.supplierinfo") // in a unit the product can be counted in
 		{
 			const FRecordset Product = Env["product.product"].Browse({MakeOne(Env, "product.product", Nth, Depth + 1)});
 			Vals.Set("product_id", FValue::Ref(Product.Id()));
@@ -131,6 +154,10 @@ namespace Everything
 		if (Model == "purchase.order.line") // of a request: one that is placed takes on no other
 		{
 			Vals.Set("order_id", FValue::Ref(MakeOne(Env, "purchase.order", Nth, Depth + 1, Company)));
+		}
+		if (Model == "purchase.requisition.line") // of an agreement of its own company, whose it then is
+		{
+			Vals.Set("requisition_id", FValue::Ref(MakeOne(Env, "purchase.requisition", Nth, Depth + 1, Company)));
 		}
 		if (Model == "stock.warehouse.orderpoint") // of a product tracked in stock that has none yet
 		{
@@ -183,10 +210,6 @@ namespace Everything
 		{
 			Vals.Set("content", FValue(Env.Hold(ParseJson(std::string(Base::Search(Env["website"], FDomain().Limit(1)).Get("content").AsStr()).c_str()).at("footer").at(0).dump())));
 		}
-		if (Model == "website.picture") // a file is taken for what its first bytes say
-		{
-			Vals.Set("picture", FValue::Ref(Base::AddFile(Env, "every.png", "\x89PNG\r\n\x1a\n every").Id()));
-		}
 		for (const FAsks& One : Special)
 		{
 			if (One.Of == Model)
@@ -213,10 +236,29 @@ namespace Everything
 			{
 				continue;
 			}
-			Vals.Set(Name, Needed(Env, {.Name = Name, .Comodel = (Field.Comodel != 0) ? Core::NameToText(Field.Comodel) : "", .Type = Field.Type}, Field.Selection, Nth, Depth));
+			const std::string Linked = (Field.Comodel != 0) ? Core::NameToText(Field.Comodel) : "";
+			Vals.Set(Name, IsFirstOfUniqueLinks(Class, Field) ? FValue::Ref(MakeOne(Env, Linked, Nth, Depth + 1)) : Needed(Env, {.Name = Name, .Comodel = Linked, .Type = Field.Type}, Field.Selection, Nth, Depth));
 		}
 		const Core::FMakingKeysToLogIn AsTheLoginCode; // a login or a key is there as its flow would make it, to be asked of
 		return Base::Create(Env[Model], Vals).Id();
+	}
+
+	void SwitchEverythingOn()
+	{
+		AsSystem([&](FEnv& Env)
+		{
+			for (const FModelFacts& Model : EveryModel())
+			{
+				for (const FModelFacts::FFieldFacts& Field : Model.Fields)
+				{
+					if (Model.Name == "res.config.settings" && Field.Type == ST_F_BOOL)
+					{
+						Env.SetSetting(Field.Name, true);
+					}
+				}
+			}
+			Env.Commit();
+		});
 	}
 
 } // namespace Everything

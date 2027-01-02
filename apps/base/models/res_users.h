@@ -43,8 +43,9 @@ namespace Strata
 		// Those that count in chosen companies only. A copy of the user is held to them too.
 		FOne2many RoleLimitIds = One2many("role_limit_ids", "res.groups.limit", "user_id").String("Roles that count in some companies only").Copy(true);
 		FBoolean Share = Boolean("share").String("Share User").Default(false).Help("External user with limited access, created only for the purpose of sharing data.");
-		// Strata's own: set on base.user_admin, whose first password everyone knows.
-		FBoolean MustChangePassword = Boolean("must_change_password").Default(false).Readonly().Help("The user is asked for a new password at the next login and can do nothing else until then.");
+		// Strata's own: set on base.user_admin, whose first password everyone knows. Only who manages users is told whose password
+		// somebody else knows; everybody hears of their own when they log in.
+		FBoolean MustChangePassword = Boolean("must_change_password").Default(false).Readonly().Groups("base.group_erp_manager").Help("The user is asked for a new password at the next login and can do nothing else until then.");
 		// Strata's own (problem 482): where the links to choose a password go is not for whoever may write contacts to say.
 		// The first address of the user's contact counts when who manages users wrote it; any later one, whoever wrote it, waits
 		// until who manages users confirms it with their own password, and links and notices keep going to the address before
@@ -134,13 +135,15 @@ namespace Strata
 		STRATA_METHOD("write", OnWrite)
 		bool OnWrite_Implementation(FSuper Super, FVals Vals)
 		{
-			RequireMayTick(*this, Vals);
 			// untested (always so; never so): looking after the companies at every change of a user would only take longer
 			const bool bWhere = Vals.Has("company_ids") || Vals.Has("active") || Vals.Has("all_companies");
 			if (!bWhere) // untested (never so): as above
 			{
 				return Super(Vals);
 			}
+			// Before anything of them is read as the system: else what is refused would tell a user they may not see from none (489).
+			CheckAccess(EPerm::Write);
+			RequireMayTick(*this, Vals);
 			bool bDone = false;
 			Env().Atomic([&]
 			{

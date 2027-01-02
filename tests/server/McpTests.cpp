@@ -6,7 +6,9 @@
 #include "Strata/Model.h"
 #include "Strata/Server.h"
 #include "basics/FairTurns.h"
+#include "worlds/DatabaseRelay.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/MadeAgent.h"
 #include "worlds/OfTest.h"
 
 #include <chrono>
@@ -25,7 +27,7 @@ namespace
 	constinit TOfTest<std::function<void(st_id)>> GBeforeWrite; // what the test does just before a reading that was read is changed
 } // namespace
 
-// A reading whose kept value is worked out from one that is worked out on every read.
+// A reading with a value worked out on every read, by a method that works out one to keep along with it.
 struct FMcpReading : TModel<FMcpReading>
 {
 	STRATA_MODEL_CLASS(FMcpReading)
@@ -34,7 +36,7 @@ struct FMcpReading : TModel<FMcpReading>
 	FInteger Base = Integer("base");
 	FText Note = Text("note");
 	FInteger Twice = Integer("twice").Compute("_compute_twice").Depends({"base"});
-	FInteger Kept = Integer("kept").Compute("_compute_kept").Depends({"twice"}).Store();
+	FInteger Kept = Integer("kept").Compute("_compute_twice").Depends({"base"}).Store();
 
 	STRATA_METHOD("write", OnWrite)
 	bool OnWrite_Implementation(FSuper Super, FVals Vals)
@@ -54,15 +56,7 @@ struct FMcpReading : TModel<FMcpReading>
 		for (const FRecordset& One : *this)
 		{
 			One.Set("twice", One.Get("base").AsInt() * 2);
-		}
-	}
-
-	STRATA_METHOD("_compute_kept", ComputeKept)
-	void ComputeKept_Implementation()
-	{
-		for (const FRecordset& One : *this)
-		{
-			One.Set("kept", One.Get("twice").AsInt() * 10);
+			One.Set("kept", One.Get("base").AsInt() * 20);
 		}
 	}
 };
@@ -76,15 +70,6 @@ STRATA_STATIC_APP(AppTmcp, "tmcp", "1.0", "")
 
 namespace
 {
-	// Makes an agent for somebody who is logged in, with only the right to look at one app, or to change its records as well.
-	Server::FHeaders MadeAgent(const Server::FHeaders& Who, const char* Password, const char* App, bool bChange = false)
-	{
-		const FJsonDoc Ticked{{"app", App}, {"look", true}, {"change", bChange}, {"delete", false}};
-		const FRemote Out = AskAs(Who, "POST", "/api/session/agents", {{"name", "Reader"}, {"password", Password}, {"apps", FJsonDoc::array({Ticked})}});
-		CHECK_EQ(Out.Status, 200);
-		return {{"Authorization", "Bearer " + Out.Body["key"].get<std::string>()}};
-	}
-
 	// What a tool answered: its JSON when it went well.
 	FJsonDoc Use(const Server::FHeaders& Key, const char* Tool, const FJsonDoc& Given)
 	{
@@ -116,7 +101,7 @@ namespace
 				Env.Commit();
 			});
 			CHECK_EQ(StoredKept(Id), int64_t{20});
-			PutRaw("tmcp_reading", Id, "base", FValue(int64_t{2})); // the kept value 20 is now out of date
+			PutRaw("tmcp_reading", Id, "base", FValue(int64_t{2})); // behind the back of what looks after values, so 20 stays until somebody works it out
 			const FJsonDoc Got = Use(Agent, "read_records", {{"model", "tmcp.reading"}, {"ids", {Id}}, {"fields", {"twice", "kept"}}});
 			CHECK_EQ(Got["records"][0]["twice"], FJsonDoc(4));
 			CHECK_EQ(Got["records"][0]["kept"], FJsonDoc(40));
@@ -276,6 +261,33 @@ namespace
 			const FJsonDoc Told = Meets(9, Tool);
 			CHECK(Told["isError"] == true && Told["content"][0]["text"] == Words);
 			CHECK(Tries == 3 && Values(Ids) == std::vector<int64_t>({0, -3}));
+		});
+
+		Run("mcp: where the connection to the database breaks as an agent's change is saved it is told that nobody knows, and no refusal is written down", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("in memory there is no connection that could break");
+				return;
+			}
+			FDatabaseRelay Relay;
+			const FLoginWorld World(true, {"sale", "tmcp"});
+			const Server::FHeaders Agent = MadeAgent(LogIn("sal", SalPw), SalPw, "tmcp", true);
+			st_id Reading = 0;
+			AsSystem([&](FEnv& Env)
+			{
+				Reading = Base::Create(Env["tmcp.reading"], Env.Vals({{"base", 1}})).Id();
+				Env.Commit();
+			});
+			for (const EBreak Where : {EBreak::BeforeCommit, EBreak::AfterCommit})
+			{
+				*GBeforeWrite = [&Relay, Where](st_id) noexcept
+				{ Relay.BreakNext(Where); };
+				const FJsonDoc Told = AskAs(Agent, "POST", "/api/mcp", {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", {{"name", "change_records"}, {"arguments", {{"model", "tmcp.reading"}, {"ids", {Reading}}, {"values", {{"base", 2}}}}}}}}).Body.at("result");
+				CHECK(Told.at("isError") == true && Has(Told.dump(), "whether this was done is not known"));
+			}
+			AsSystem([&](FEnv& Env)
+			{ CHECK_EQ(Base::SearchCount(Env["res.users.agent.deed"], FDomain{{.Field = "refused", .OperatorCode = ST_EQ, .Value = true}}), int64_t{0}); });
 		});
 	}
 } // namespace

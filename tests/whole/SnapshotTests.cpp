@@ -6,8 +6,10 @@
 #include "Harness.h"
 #include "Strata/Base.h"
 #include "Strata/Host.h"
+#include "Strata/Server.h"
 #include "access/Access.h"
 #include "basics/Values.h"
+#include "mounting/Runtime.h"
 #include "records/Environment.h"
 
 #include <array>
@@ -23,7 +25,7 @@ using namespace Strata;
 namespace
 {
 	// The apps that are shipped; the snapshots are of a database that has them all.
-	constexpr std::array<const char*, 10> Shipped{{"contacts", "sale", "loyalty", "project", "resource", "helpdesk", "stock", "purchase", "studio", "website"}};
+	constexpr std::array<const char*, 11> Shipped{{"contacts", "sale", "loyalty", "project", "resource", "helpdesk", "stock", "purchase", "purchase_requisition", "studio", "website"}};
 
 	// The external id of a record, or its name in quotes where it has none.
 	std::string IdOf(const FEnv& Env, const FRecordset& Record)
@@ -57,6 +59,55 @@ namespace
 	FRecordset Every(const FEnv& Env, const char* Model)
 	{
 		return Base::Search(Env[Model], FDomain().WithArchived());
+	}
+
+	// What is answered to somebody who is not logged in, one line each: every path of the server that says something else
+	// than 401 to one of the methods, and every route of an app that is installed.
+	std::string AnsweredToAnyone()
+	{
+		std::set<std::string> Lines;
+		for (const std::string& Path : Server::Paths())
+		{
+			std::string Answers;
+			for (const char* Method : {"GET", "POST", "PUT", "DELETE"})
+			{
+				const int Status = Server::Handle(Method, Path, *Method == 'P' ? "{}" : "").Status;
+				Answers += Status == 401 ? "" : " " + std::string(Method) + " " + std::to_string(Status);
+			}
+			// Nothing else is told how it is asked before it is known who asks (382).
+			const bool bMay = Path == "/api/mcp" || Path.starts_with("/api/session");
+			CHECK_EQ(bMay || Answers.empty() ? std::string() : Path + Answers, std::string());
+			if (!Answers.empty())
+			{
+				Lines.insert("anyone  " + Path + " answers" + Answers);
+			}
+		}
+		std::set<std::string> Installed;
+		{
+			auto Handle = Host::NewEnv();
+			const FEnv Env(Handle.get());
+			for (const FRecordset&& App : Base::Search(Env["ir.module.module"], FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "installed"}}))
+			{
+				Installed.insert(std::string(App.Get("name").AsStr()));
+			}
+		}
+		for (const Core::FAppDef* App : Core::TheRuntime().Apps.Mounted())
+		{
+			if (!Installed.contains(App->Name))
+			{ // an app of the tests
+				continue;
+			}
+			for (const Core::FRouteDef& Route : App->Routes)
+			{
+				Lines.insert(std::string(Route.Access == ST_ROUTE_PUBLIC ? "anyone  " : "login   ") + Route.Prefix + " is a route of " + App->Name);
+			}
+		}
+		std::string Out;
+		for (const std::string& Line : Lines)
+		{
+			Out += Line + "\n";
+		}
+		return Out;
 	}
 
 	// Everything that decides who may do what, one line each.
@@ -169,7 +220,8 @@ namespace
 		{
 			for (const Core::FField& Field : Model->Fields)
 			{
-				if (Model->bAbstract || Field.bInherited || !Field.Stored() || Field.Type == ST_F_ONE2MANY)
+				const bool bKept = Field.Type == ST_F_MANY2MANY ? !Field.Computed() : Field.Stored() && Field.Type != ST_F_ONE2MANY; // links have a table of their own
+				if (Model->bAbstract || Field.bInherited || !bKept)
 				{
 					continue;
 				}
@@ -210,9 +262,10 @@ namespace
 		Run("snapshot: who may do what is what was last reviewed", [&]
 		{
 			Begin({Shipped.begin(), Shipped.end()});
+			const std::string Answered = AnsweredToAnyone();
 			auto Handle = Host::NewEnv();
 			const FEnv Env(Handle.get());
-			CompareSnapshot("access", AccessText(Env));
+			CompareSnapshot("access", Answered + AccessText(Env));
 			// The shipped apps give the public user nothing that the sync had to take away (its line above cannot show it).
 			CHECK(Base::Search(Env["ir.notice"], FDomain{{"key", ST_EQ, "base.user_public"}}).IsEmpty());
 		});

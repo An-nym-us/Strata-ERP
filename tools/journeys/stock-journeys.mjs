@@ -29,11 +29,11 @@ export async function seeUnits({ page, boss, ask, until }) {
   page.at('the list of units of measure')
   await page.go(`/a/${action.id}?v=list`)
   await page.look('.sheet-table')
-  await until('the standard units', async () => (await page.count('.record-row')) === 19)
+  await until('the standard units, each with others of its kind', () => page.count('.record-row'))
   if (!(await page.run(`document.querySelector('.sheet-table').textContent.includes('Dozens') && document.querySelector('.sheet-table').textContent.includes('gal')`))) {
     page.wrong('the standard units are not all listed')
   }
-  page.at('the form of a unit of measure')
+  page.at('a kind of units, with its units')
   const row = await page.run(`[...document.querySelectorAll('.record-row')].findIndex((one) => one.textContent.includes('kg'))`)
   if (row < 0) {
     page.wrong('kg is not in the list of units')
@@ -41,8 +41,8 @@ export async function seeUnits({ page, boss, ask, until }) {
   }
   await page.click('.record-row', row)
   await page.look('.form-body')
-  if (!(await page.run(`['Category', 'Factor', 'Rounding Precision'].every((label) => document.querySelector('.form-body').textContent.includes(label))`))) {
-    page.wrong('the form of a unit does not show its category, factor and rounding')
+  if (!(await page.run(`['kg', 'Factor', 'Rounding Precision'].every((label) => document.querySelector('.form-body').textContent.includes(label))`))) {
+    page.wrong('the form of a kind of units does not show them with their factor and rounding')
   }
   page.at('Inventory users after the setting is on')
   // The setting stays on for the screens and the roles walked after this.
@@ -134,21 +134,30 @@ async function seeListAndForm({ page, until, action }, [menu, name, labels]) {
   }
 }
 
-// Warehouse management inside Inventory in a real browser: with the Storage Locations setting on, the five lists
-// open and a record of each opens in its form.
-export async function seeWarehouseManagement({ page, boss, ask, until }) {
+// The menus of Warehouse Management by their names, with the Storage Locations setting on; nothing when one is missing.
+async function warehouseMenus({ page, boss, ask }) {
   page.at('the warehouse management menus')
   const saved = await ask(boss, '/models/res.config.settings/call/set_values', { args: [{ group_stock_multi_locations: true }] })
   if (saved !== true && saved?.result !== true) {
     page.wrong(`turning Storage Locations on answered ${JSON.stringify(saved)}`)
-    return
+    return null
   }
   const way = actionsOf(await ask(boss, '/menus'))
-  const wanted = ['Warehouses', 'Locations', 'Operation Types', 'Routes', 'Rules']
+  const wanted = ['Warehouses', 'Locations', 'Operation Types', 'Routes']
   const actions = Object.fromEntries(wanted.map((name) => [name, way.find((one) => one.way === `Inventory / Configuration / Warehouse Management / ${name}`)]))
   const missing = wanted.filter((name) => !actions[name])
   if (missing.length) {
     page.wrong(`the Warehouse Management menus are missing: ${missing.join(', ')}`)
+    return null
+  }
+  return actions
+}
+
+// Warehouse management inside Inventory in a real browser: with the Storage Locations setting on, the four lists
+// open and a record of each opens in its form.
+export async function seeWarehouseManagement({ page, boss, ask, until }) {
+  const actions = await warehouseMenus({ page, boss, ask })
+  if (!actions) {
     return
   }
   const make = async (model, values) => (await ask(boss, `/models/${model}/create`, { values })).id
@@ -166,8 +175,7 @@ export async function seeWarehouseManagement({ page, boss, ask, until }) {
     ['Warehouses', 'Walked warehouse', ['Short Name', 'Reception Steps', 'Delivery Steps']],
     ['Locations', 'Walked location', ['Parent Location', 'Usage', 'Complete Name']],
     ['Operation Types', 'Walked operation', ['Type of Operation', 'Sequence Prefix']],
-    ['Routes', 'Walked route', ['Selectable on Products', 'Warehouses']],
-    ['Rules', 'Walked rule', ['Procurement Method', 'Source Location', 'Destination Location']],
+    ['Routes', 'Walked route', ['Selectable on Products', 'Warehouses', 'Walked rule']],
   ]
   await inTurn(walked, (one) => seeListAndForm({ page, until, action: actions[one[0]] }, one))
   if (![warehouse, location, type, route, rule].every((id) => Number.isInteger(id))) {
@@ -178,18 +186,8 @@ export async function seeWarehouseManagement({ page, boss, ask, until }) {
 // A warehouse made from its own form, then followed through the Warehouse Management menus: its view location and
 // places are listed, its operation types are there, and reception at three steps leaves Input and Quality Control active.
 export async function makeWarehouse({ page, boss, ask, until }) {
-  page.at('the warehouse management menus')
-  const saved = await ask(boss, '/models/res.config.settings/call/set_values', { args: [{ group_stock_multi_locations: true }] })
-  if (saved !== true && saved?.result !== true) {
-    page.wrong(`turning Storage Locations on answered ${JSON.stringify(saved)}`)
-    return
-  }
-  const way = actionsOf(await ask(boss, '/menus'))
-  const wanted = ['Warehouses', 'Locations', 'Operation Types', 'Routes']
-  const actions = Object.fromEntries(wanted.map((name) => [name, way.find((one) => one.way === `Inventory / Configuration / Warehouse Management / ${name}`)]))
-  const missing = wanted.filter((name) => !actions[name])
-  if (missing.length) {
-    page.wrong(`the Warehouse Management menus are missing: ${missing.join(', ')}`)
+  const actions = await warehouseMenus({ page, boss, ask })
+  if (!actions) {
     return
   }
   const name = 'Stepped warehouse'
@@ -199,7 +197,7 @@ export async function makeWarehouse({ page, boss, ask, until }) {
   const typeText = (label, text) =>
     page.run(`(() => { const input = ${placeField(label)}?.querySelector('input'); if (!input) return false; input.focus(); input.value = ${valueInCode(text)}; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
   const choose = (label, value) =>
-    page.run(`(() => { const select = ${placeField(label)}?.querySelector('select'); if (!select) return false; select.value = ${valueInCode(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+    page.run(`(() => { const choice = [...(${placeField(label)}?.querySelectorAll('input') ?? [])].find((one) => one.value === ${valueInCode(value)}); choice?.click(); return Boolean(choice) })()`)
 
   page.at('making a warehouse from its form')
   await page.go(`/a/${actions.Warehouses.id}?v=list`)

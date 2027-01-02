@@ -77,6 +77,20 @@ namespace Strata
 			return Sent;
 		}
 
+		// Whether a job, under sudo, is for an account its printer has no more: no station takes it.
+		bool IsOfOtherAccount(const FRecordset& Job)
+		{
+			return Job.Related("account_id").Id() != Job.Related("printer_id").Related("station_user_id").Id();
+		}
+
+		void RefuseWhilePrinting(const FRecordset& Job)
+		{
+			if (!Job.Get("station").IsNull() && Job.Get("claimed_until").AsDatetime().Micros > SecondsFromNow(Job, 0).Micros)
+			{
+				throw FError(FLocText("Base", "PrinterPrintsIt", "It is being printed at this moment."));
+			}
+		}
+
 		// These jobs under sudo; refused unless this station has them. One whose time is over and that nobody else took is still
 		// its own: it did print it. Asked as the user first, so that one kept from them is answered for as one that is not there.
 		// The printer is locked before anything is asked of its jobs, here as in ClaimJob and Queue: always the printer first and
@@ -184,13 +198,34 @@ namespace Strata
 		return EndClaim(NoName, true);
 	}
 
+	void FIrPrinterJob::ComputeOfOtherAccount_Implementation()
+	{
+		for (const FIrPrinterJob& Job : *this)
+		{
+			Job.OfOtherAccount = IsOfOtherAccount(Job.Sudo()); // access: that the account is another one is told, not which
+		}
+	}
+
 	bool FIrPrinterJob::PrintAgain_Implementation()
 	{
 		for (const FRecordset&& Job : SentOrManaged(*this))
 		{
-			if (Job.Get("aside").AsBool())
+			const bool bAside = Job.Get("aside").AsBool();
+			if (bAside)
 			{
 				RefuseWhenFull(Job.Related("printer_id"), Job.Related("create_uid").Id());
+			}
+			if (IsOfOtherAccount(Job))
+			{
+				if (Job.Related("create_uid").Id() != Env().Uid())
+				{
+					throw FAccessError(FLocText("Base", "PrinterOtherAccount", "The printer has another account since this was sent: only its sender lets that one have it."));
+				}
+				RefuseWhilePrinting(Job);
+				Base::Write(Job, Job.Env().Vals({{"account_id", FValue::Ref(Job.Related("printer_id").Related("station_user_id").Id())}, {"station", FValue()}, {"claimed_until", FValue()}, {"waits_since", Now()}}));
+			}
+			if (bAside)
+			{
 				Base::Write(Job, Job.Env().Vals({{"aside", false}, {"waits_since", Now()}}));
 			}
 		}
@@ -202,10 +237,7 @@ namespace Strata
 		const FRecordset Sent = SentOrManaged(*this);
 		for (const FRecordset&& Job : Sent)
 		{
-			if (!Job.Get("station").IsNull() && Job.Get("claimed_until").AsDatetime().Micros > SecondsFromNow(Sent, 0).Micros)
-			{
-				throw FError(FLocText("Base", "PrinterPrintsIt", "It is being printed at this moment."));
-			}
+			RefuseWhilePrinting(Job);
 		}
 		Base::Unlink(Sent);
 		return true;

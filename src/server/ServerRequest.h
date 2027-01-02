@@ -11,6 +11,7 @@
 #include <Strata/Sdk.h>
 
 #include <atomic>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
@@ -34,7 +35,8 @@ namespace Strata::Server
 	class FRequest
 	{
 	public:
-		explicit FRequest(const Core::Auth::FWho& Who);
+		// `bOnlyReads`: asked of a database that is only read from where there is one. WorkInRequest() alone says so.
+		explicit FRequest(const Core::Auth::FWho& Who, bool bOnlyReads = false);
 		// The work of a background job, where what is long is sent: only the limit on jobs counts (Jobs::LimitWork).
 		void LimitAsJob();
 		~FRequest();
@@ -46,6 +48,11 @@ namespace Strata::Server
 		[[nodiscard]] Core::FEnv* Env() const noexcept
 		{
 			return OwnEnv;
+		}
+		// Whether it is asked of a database that is only read from, which may not have what was saved a moment ago.
+		[[nodiscard]] bool IsAtReader() const noexcept
+		{
+			return bAtReader;
 		}
 		// The environment of the request this thread is answering, or none: what tells whether a model or a
 		// field is there for the person asking (Core::KnowsModel, Core::FieldShown).
@@ -167,6 +174,7 @@ namespace Strata::Server
 		Core::FRequestNamesScope RequestNames{}; // what the request names that no code knows; before all that may hold such a name
 		Host::FEnvPtr Handle;
 		Core::FEnv* OwnEnv;
+		const bool bAtReader;
 		size_t Commands = 0, Links = 0, ValuesFor = 1;
 		uint8_t RightsAtStart = 0; // over access (Core::RightsOverAccess), before anything was changed
 		bool bForm = false;
@@ -179,6 +187,16 @@ namespace Strata::Server
 		FNames Names{}; // display names looked up so far
 		std::set<std::string> ManyRead{};
 	};
+
+	// Does `Work`, which keeps its own changes, in a request of `Who`'s. Work that only reads is asked of a database that is only
+	// read from where there is one, and whatever goes wrong there is done once more on the main one, from the beginning. Whoever
+	// saved something a moment ago is answered by the main one alone: the other may not have it yet (Live::MayBeMissing). A browser
+	// says so itself with a cookie, also to a server that has not heard of it; of everybody else each server knows only its own.
+	void WorkInRequest(const Core::Auth::FWho& Who, bool bOnlyReads, const std::function<void(FRequest&)>& Work);
+	// Does `Work` of this environment. Where it is to be done again although an app kept a part of it by itself, that is said instead.
+	void NeverKeepTwice(const Core::FEnv& Env, const std::function<void()>& Work);
+	// How often work was done once more on the main database since the program began; for tests.
+	int64_t TimesDoneOnMain() noexcept;
 
 	// The language a request asks for with {"context": {"lang": "fr"}}, for the routes that are not about one model.
 	class FSpoken

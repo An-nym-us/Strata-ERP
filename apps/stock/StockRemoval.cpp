@@ -25,28 +25,33 @@ namespace StockEngine
 			const FRecordset Strategy = One.Related("removal_strategy_id");
 			return Strategy.IsEmpty() ? std::string() : std::string(Strategy.Get("method").AsStr());
 		}
-		// As Odoo's _get_removal_strategy: the one of the product's own category (not of those above it), else of the
-		// place taken from or the nearest above it that has one, else first in, first out. Read as the system: the same
-		// order for everyone, whoever may read the places above.
-		std::string RemovalMethodFor(const FRecordset& Move)
+	} // namespace
+
+	// As Odoo's _get_removal_strategy: the one of the product's own category (not of those above it), else of the
+	// place taken from or the nearest above it that has one, else first in, first out. Read as the system: the same
+	// order for everyone, whoever may read the places above.
+	std::string RemovalMethodFor(const FRecordset& Move)
+	{
+		const FRecordset System = Move.Sudo();
+		std::string Method = MethodNamedBy(System.Related("product_id").Related("categ_id"));
+		for (FRecordset Place = System.Related("location_id"); Method.empty() && !Place.IsEmpty(); Place = Place.Related("location_id"))
 		{
-			const FRecordset System = Move.Sudo();
-			std::string Method = MethodNamedBy(System.Related("product_id").Related("categ_id"));
-			for (FRecordset Place = System.Related("location_id"); Method.empty() && !Place.IsEmpty(); Place = Place.Related("location_id"))
-			{
-				Method = MethodNamedBy(Place);
-			}
-			return Method.empty() ? "fifo" : Method;
+			Method = MethodNamedBy(Place);
 		}
-		// The database's order for a method; quants without a removal date come after those with one.
-		std::string_view StoredOrderOf(const std::string& Method) noexcept
+		return Method.empty() ? "fifo" : Method;
+	}
+	// The database's order for a method; quants without a removal date come after those with one.
+	std::string_view StoredOrderOf(const std::string& Method) noexcept
+	{
+		if (Method == "lifo")
 		{
-			if (Method == "lifo")
-			{
-				return "in_date desc, id desc";
-			}
-			return Method == "fefo" ? "removal_date, in_date, id" : "in_date, id";
+			return "in_date desc, id desc";
 		}
+		return Method == "fefo" ? "removal_date, in_date, id" : "in_date, id";
+	}
+
+	namespace
+	{
 
 		// What each package has free of what may be taken, the fullest first; packages alike by id.
 		std::vector<std::pair<double, st_id>> FullestPackages(const std::vector<FRecordset>& Quants)
@@ -74,11 +79,17 @@ namespace StockEngine
 		}
 		// The place of each package in the order: the fullest first until they hold enough, which opens the fewest; the last
 		// of those is changed for the one that holds the least beyond what is still needed. The rest follow, the fullest
-		// first, for when somebody else keeps one of these.
-		// review: Odoo searches every mix of packages and counts a loose piece as a package; here loose stock comes last
+		// first, for when somebody else keeps one of these. Loose stock (package 0) stands before a package that would be opened
+		// for a part of it, when there is enough of it for that part; else it comes last.
+		// review: Odoo searches every mix of packages and counts a loose piece as a package, so it may find one that comes out even
 		std::map<st_id, size_t> PackagesToOpen(const std::vector<FRecordset>& Quants, double Wanted)
 		{
 			std::vector<std::pair<double, st_id>> Packages = FullestPackages(Quants);
+			double FreeUnpacked = 0;
+			for (const FRecordset& Quant : Quants)
+			{
+				FreeUnpacked += IdIn(Quant, "package_id") == 0 ? std::max(FreeIn(Quant), 0.0) : 0;
+			}
 			double Needed = Wanted;
 			for (size_t Index = 0; Index < Packages.size() && Needed >= QuantityStep / 2; ++Index)
 			{
@@ -91,6 +102,11 @@ namespace StockEngine
 					}
 					const auto First = std::next(Packages.begin(), NumberAs<std::ptrdiff_t>(Index));
 					const auto Chosen = std::next(Packages.begin(), NumberAs<std::ptrdiff_t>(Least));
+					if (Chosen->first >= Needed + (QuantityStep / 2) && FreeUnpacked >= Needed - (QuantityStep / 2))
+					{
+						Packages.emplace(First, Needed, st_id{0});
+						break;
+					}
 					std::rotate(First, Chosen, std::next(Chosen));
 				}
 				Needed -= Packages.at(Index).first;
@@ -100,6 +116,7 @@ namespace StockEngine
 			{
 				PlaceOf.emplace(Package, PlaceOf.size());
 			}
+			PlaceOf.emplace(0, PlaceOf.size()); // where it has no place yet
 			return PlaceOf;
 		}
 	} // namespace
@@ -114,6 +131,10 @@ namespace StockEngine
 		{
 			Quants.push_back(Quant);
 		}
+		return InRemovalOrder(Method, Quants, Wanted);
+	}
+	std::vector<FRecordset> InRemovalOrder(const std::string& Method, const std::vector<FRecordset>& Quants, double Wanted)
+	{
 		const std::map<st_id, size_t> PackageOrder = Method == "least_packages" ? PackagesToOpen(Quants, Wanted) : std::map<st_id, size_t>{};
 		const auto KeyOf = [&](const FRecordset& Quant)
 		{

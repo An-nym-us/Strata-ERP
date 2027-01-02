@@ -1,7 +1,9 @@
 # Runs the fuzz programs (tests/fuzz): every reader of outside text gets inputs grown from its seeds,
 # under AddressSanitizer, at most 10 seconds and 2 GB per input, of 64 KB at most (a megabyte in a run of hours).
 #
-#   tools\fuzz.ps1 -Seconds 30          every target once for 30 seconds, side by side; fails on a find (test.ps1 -Fuzz)
+#   tools\fuzz.ps1 -Seconds 30          every target once for 30 seconds, side by side; fails on a find (test.ps1 -Fuzz). A slow
+#                                       one gets longer turns until it has tried 100 inputs nobody kept before: a busy
+#                                       computer takes longer, and "nothing found" is never said of almost nothing (541)
 #   tools\fuzz.ps1 -Hours 8             keeps them running for hours on 8 threads; a target that finds something starts again
 #   tools\fuzz.ps1 -Hours 8 -Jobs 4     on fewer threads: the targets take turns
 #
@@ -65,12 +67,16 @@ $running = @()
 $found = @()
 $findCount = @{} # how many times each target found something in this run
 $ran = @{}       # the targets that had a turn
+$tried = @{}     # how many inputs each made and tried, beside those it started from
+$turns = @{}     # how many turns each had
+$least = 100     # fewer than this is no answer
+$mostTurns = 10
 while ($true) {
     while ($running.Count -lt $Jobs -and $queue.Count -gt 0) {
         # A long run restarts each target at least every hour, so what it grew is merged and a find is looked at;
         # every 10 minutes at most when there are fewer threads than targets, so they all get turns.
         $turn = if ($Jobs -lt $targets.Count) { [Math]::Max(60, [Math]::Min(600, $Hours * 3600 * $Jobs / $targets.Count)) } else { 3600 }
-        $for = if ($deadline) { [int][Math]::Min($turn, ($deadline - (Get-Date)).TotalSeconds) } else { $Seconds }
+        $for = if ($deadline) { [int][Math]::Min($turn, ($deadline - (Get-Date)).TotalSeconds) } else { [int][Math]::Min([Math]::Max($Seconds, 600), $Seconds * [Math]::Pow(2, [int]$turns[$queue.Peek()])) }
         if ($for -lt 5) { $queue.Clear(); break }
         $running += Start-Target $queue.Dequeue() $for
     }
@@ -83,7 +89,11 @@ while ($true) {
         $run.Process.WaitForExit()
         $text = Get-Content $run.Log -ErrorAction SilentlyContinue
         $units = ($text | Select-String -Pattern "stat::number_of_executed_units: (\d+)" | Select-Object -Last 1)
-        $done = if ($units) { "$($units.Matches[0].Groups[1].Value) inputs" } else { "no count" }
+        $kept = ($text | Select-String -Pattern "^#(\d+)\s+INITED" | Select-Object -First 1)
+        $new = if ($units -and $kept) { [Math]::Max(0, [long]$units.Matches[0].Groups[1].Value - [long]$kept.Matches[0].Groups[1].Value) } else { 0 }
+        $tried[$run.Key] = [long]$tried[$run.Key] + $new
+        $turns[$run.Key] = 1 + [int]$turns[$run.Key]
+        $done = if ($units) { "$($units.Matches[0].Groups[1].Value) inputs, $new of them new" } else { "no count" }
         if ($run.Process.ExitCode -ne 0) {
             $found += $run.Key
             $findCount[$run.Key] = 1 + [int]$findCount[$run.Key]
@@ -92,6 +102,9 @@ while ($true) {
             Write-Host "FIND in $($run.Key) ($done): $($why -join ' | ')"
             if ($saved) { Write-Host "  saved: $($saved.Matches[0].Groups[1].Value.Trim())" }
             Write-Host "  log: $($run.Log)"
+        } elseif (-not $deadline -and $tried[$run.Key] -lt $least -and $turns[$run.Key] -lt $mostTurns) {
+            Write-Host "fuzz $($run.Key): $done, too few yet: once more, for longer"
+            $queue.Enqueue($run.Key)
         } else {
             Write-Host "fuzz $($run.Key): $done, nothing found"
         }
@@ -105,7 +118,12 @@ if ($found.Count -gt 0) {
 }
 $missed = @($targets | Where-Object { -not $ran[$_] })
 if ($missed.Count -gt 0) {
-    Write-Host "fuzz: nothing found, but no turn was left for $($missed -join ', ') (more time or threads)"
-    exit 0
+    Write-Host "fuzz: error: no turn was left for $($missed -join ', ') (more time or threads)"
+    exit 1
 }
-Write-Host "fuzz: $($targets.Count) targets, nothing found"
+$few = @($targets | Where-Object { [long]$tried[$_] -lt $least })
+if ($few.Count -gt 0) {
+    Write-Host "fuzz: error: too few inputs tried to say anything of $(($few | ForEach-Object { "$_ ($([long]$tried[$_]))" }) -join ', ')"
+    exit 1
+}
+Write-Host "fuzz: $($targets.Count) targets, nothing found, each in $least new inputs at the least"

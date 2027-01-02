@@ -3,6 +3,7 @@
 
 #include "models/ModelClass.h"
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -21,6 +22,7 @@ namespace Strata::Core
 	struct FAppNote
 	{
 		std::string App, Text;
+		bool bGoes = false; // it runs now and will not with a later Strata: somebody has to see to it before then
 	};
 	// Whether a definition adds to a model that may not be there (a class with _optional): it is then left out.
 	bool IsOptional(const FModelDef& Definition);
@@ -48,10 +50,20 @@ namespace Strata::Core
 			}
 		};
 
+		FRegistry() = default;
+		FRegistry(const FRegistry&) = delete;
+		FRegistry& operator=(const FRegistry&) = delete;
+		FRegistry(FRegistry&&) = delete;
+		FRegistry& operator=(FRegistry&&) = delete;
+		~FRegistry() = default;
+
 		// ---- how it is made: each app, those it needs before it, then all of it once ----
 
 		// Takes an app's models and what it adds to others'; throws Strata::FError.
 		void AddApp(const FAppDef& App);
+		// Takes what one of those apps declared in records of the database, once every app is taken: `Parts` lives as long as
+		// this does, and is none of AllApps(). FitDeclared (Declared.h) says what may be in it.
+		void AddDeclared(std::shared_ptr<const FAppDef> Parts);
 		// Works out what the models are made of: their inheritance, methods, fields, links, rules and settings.
 		void Setup();
 		// From now on the apps' services and event subscribers are found here: only in classes that come into use, not in
@@ -77,10 +89,30 @@ namespace Strata::Core
 		}
 		// The table of a model that has to be there, as those of the base app are; throws Strata::FError where it is not.
 		const std::string& TableOf(const char* Name) const;
+		// Which classes these are: no others of this program have the number, or had it.
+		[[nodiscard]] uint64_t SerialNumber() const noexcept
+		{
+			return Serial;
+		}
+		// Which of the classes the database was ever worked with these are (IStore::ClassesNumber); 0 for some that are only
+		// made to be looked at.
+		[[nodiscard]] int64_t NumberInDatabase() const noexcept
+		{
+			return InDatabase.load();
+		}
+		void NoteNumberInDatabase(int64_t Number) noexcept
+		{
+			InDatabase.store(Number);
+		}
 		// The apps it is made of, in the order they are set up.
 		[[nodiscard]] const std::vector<const FAppDef*>& AllApps() const noexcept
 		{
 			return Apps;
+		}
+		// What those apps declared in records of the database, app by app.
+		[[nodiscard]] const std::vector<std::shared_ptr<const FAppDef>>& AllFromRecords() const noexcept
+		{
+			return FromRecords;
 		}
 		// What was left out of an installed app without anything being wrong: the part of it that adds to a model no app defines.
 		[[nodiscard]] const std::vector<FAppNote>& AllNotes() const noexcept
@@ -128,11 +160,15 @@ namespace Strata::Core
 		}
 
 	private:
+		static uint64_t NextSerialNumber() noexcept;
+		uint64_t Serial = NextSerialNumber();
+		std::atomic<int64_t> InDatabase{0};
 		std::shared_ptr<const FRegistry> Successor{};
 		std::shared_ptr<void> ServicesGone{};
 		std::vector<std::unique_ptr<FModelClass>> Models{};
 		std::unordered_map<st_name, FModelClass*> ByName{};
 		std::vector<const FAppDef*> Apps{};
+		std::vector<std::shared_ptr<const FAppDef>> FromRecords{};
 		std::vector<FAppNote> Notes{};
 		std::deque<FModelDef> Made{};            // the definitions of MakeOwnTables
 		std::vector<const FModelDef*> Waiting{}; // optional ones, until the model they add to is made, if it ever is
@@ -149,9 +185,8 @@ namespace Strata::Core
 		[[nodiscard]] std::vector<FNode> BasesOf(const FModelDef& Definition, const FModelClass& Model, const std::string& App) const;
 		void MakeOwnTables(FInheritance& Inheritance);
 		void SetupSettings();
+		void WarnOfDeprecated();
 	};
 	// The classes of these apps, set up and not in use yet.
 	std::shared_ptr<FRegistry> MakeRegistry(const std::set<std::string>& Apps);
-	// The tables and columns the database has for the one set of classes and not for the other.
-	FStoredParts PartsOnlyIn(const FRegistry& With, const FRegistry& Without);
 } // namespace Strata::Core

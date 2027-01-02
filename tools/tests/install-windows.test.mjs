@@ -758,7 +758,9 @@ foreach ($Name in 'other\\deep', 'data\\filestore\\shop\\ab') { [void][IO.Direct
 foreach ($Name in 'other\\keep', 'data\\strata.conf', 'data\\filestore\\shop\\ab\\file') { [IO.File]::WriteAllText("$Root\\$Name", 'x') }
 cmd /c mklink /J "$Closed\\link" "$Root\\other" | Out-Null
 $Rules = (Get-Acl "$Root\\other").Sddl
-icacls $Closed /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' /Q | Out-Null
+$Only = New-Object Security.AccessControl.DirectorySecurity # the system's alone, whatever entries the temporary folder gave it
+$Only.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)', 'Access')
+[IO.Directory]::SetAccessControl($Closed, $Only)
 $Shut = Refusal { [IO.Directory]::GetFileSystemEntries($Closed) }
 Remove-ServiceFolder "$Root\\data"
 Answer @{ shut = $Shut; gone = -not [IO.Directory]::Exists("$Root\\data"); kept = [IO.File]::Exists("$Root\\other\\keep"); same = ((Get-Acl "$Root\\other").Sddl -ceq $Rules) }`)

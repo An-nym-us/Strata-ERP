@@ -93,19 +93,29 @@ namespace
 			CHECK(Server.Start("127.0.0.1", 0, ErrorText) && Server.Port() > 0);
 			Server.Stop();
 		});
-		Run("passwords: at most four Argon2id runs go at once, the others wait (ROADMAP problem 1)", []
+		Run("passwords: at most four hashes are worked out at once, ours or Odoo's, the others wait (ROADMAP problem 1)", []
 		{
-			Crypto::Argon2idMostAtOnce(); // the count starts again
+			const std::string Salt = "0123456789abcdef";
+			const std::string Odoo = "$pbkdf2-sha512$200000$" + Crypto::ToBase64(Salt, Crypto::EBase64::Passlib) + "$" + Crypto::ToBase64(Crypto::Pbkdf2Sha512("correct horse", Salt, 200000, 64), Crypto::EBase64::Passlib);
+			Crypto::MostHashesAtOnce(); // the count starts again
 			std::atomic<int> Failed{0};
 			std::vector<std::thread> Logins;
-			Logins.reserve(12);
-			for (int Index = 0; Index < 12; ++Index)
+			Logins.reserve(24);
+			for (int Index = 0; Index < 24; ++Index)
 			{
-				Logins.emplace_back([&Failed]
+				Logins.emplace_back([&Failed, &Odoo, Index]
 				{
 					try
 					{
-						Crypto::HashPassword("correct horse");
+						bool bReplace = false;
+						if (Index % 2 == 0)
+						{
+							Crypto::HashPassword("correct horse");
+						}
+						else if (!Crypto::CheckPassword("correct horse", Odoo, bReplace))
+						{
+							++Failed;
+						}
 					}
 					catch (const std::exception&)
 					{
@@ -118,7 +128,7 @@ namespace
 				Login.join();
 			}
 			CHECK_EQ(Failed.load(), 0);
-			CHECK_EQ(Crypto::Argon2idMostAtOnce(), Crypto::Argon2idAtOnce); // never more, and the four turns are used
+			CHECK_EQ(Crypto::MostHashesAtOnce(), Crypto::HashesAtOnce); // never more, and the four turns are used
 		});
 		Run("passwords: a kept text asking for more than 64 MiB is refused, so four turns hold 256 MiB at most", []
 		{
@@ -177,6 +187,11 @@ namespace
 			CHECK(Crypto::CheckPassword("correct horse", Odoo, bReplace));
 			CHECK(bReplace);
 			CHECK(!Crypto::CheckPassword("correct horse!", Odoo, bReplace));
+			// Rounds are data too: right texts for the password, at four times Odoo's own and one more (565).
+			const auto WithRounds = [](uint32_t Rounds)
+			{ return "$pbkdf2-sha512$" + std::to_string(Rounds) + "$" + Crypto::ToBase64("saltsalt", Crypto::EBase64::Passlib) + "$" + Crypto::ToBase64(Crypto::Pbkdf2Sha512("right", "saltsalt", Rounds, 64), Crypto::EBase64::Passlib); };
+			CHECK(Crypto::CheckPassword("right", WithRounds(2'400'000), bReplace));
+			CHECK(!Crypto::CheckPassword("right", WithRounds(2'400'001), bReplace));
 		});
 		Run("base64: each kind reads back what it wrote, and refuses the other kinds' letters", []
 		{

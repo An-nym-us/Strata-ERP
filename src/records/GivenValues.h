@@ -4,8 +4,10 @@
 
 #include "records/OutdatedValues.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -21,8 +23,9 @@ namespace Strata::Core
 	class FCarriedValue
 	{
 	public:
-		FCarriedValue(FCarriedValue*& InInnermost, const FModelClass* InModel, uint32_t InSlot) noexcept
-			: Innermost(InInnermost), Around(InInnermost), Model(InModel), Slot(InSlot)
+		// `InAside`: how many columns of the field the context has put aside (FCache::TimesAside), as the values are in the one in use.
+		FCarriedValue(FCarriedValue*& InInnermost, const FModelClass* InModel, uint32_t InSlot, size_t InAside) noexcept
+			: Innermost(InInnermost), Around(InInnermost), Model(InModel), Slot(InSlot), Aside(InAside)
 		{
 			Innermost = this;
 		}
@@ -35,18 +38,18 @@ namespace Strata::Core
 		FCarriedValue& operator=(const FCarriedValue&) = delete;
 		FCarriedValue& operator=(FCarriedValue&&) = delete;
 
-		// Whether this or one around it holds the field: it is noted there that it is to be read anew.
-		static bool PutOff(FCarriedValue* Newest, const FModelClass* Model, uint32_t Slot) noexcept
+		// Which column of the field is held by this or by one around it, where it is noted that it is to be read anew.
+		static std::optional<size_t> PutOff(FCarriedValue* Newest, const FModelClass* Model, uint32_t Slot) noexcept
 		{
 			for (FCarriedValue* One = Newest; One != nullptr; One = One->Around)
 			{
 				if (One->Model == Model && One->Slot == Slot)
 				{
 					One->bOutdated = true;
-					return true;
+					return One->Aside;
 				}
 			}
-			return false;
+			return std::nullopt;
 		}
 		[[nodiscard]] bool IsOutdated() const noexcept
 		{
@@ -58,6 +61,7 @@ namespace Strata::Core
 		FCarriedValue* Around;
 		const FModelClass* Model;
 		uint32_t Slot;
+		size_t Aside;
 		bool bOutdated = false;
 	};
 

@@ -95,6 +95,11 @@ msgid "Strata ended unexpectedly at {0}: {1}. {2} The report is kept as {3} in t
 msgstr ""
 
 #: Print.cpp
+msgctxt "Base,TooManyLabels"
+msgid "Between 1 and {0} labels are printed at once, and these are {1}."
+msgstr ""
+
+#: Print.cpp
 msgctxt "Base,TooManyPrinted"
 msgid "Choose between 1 and {0} records to print at once."
 msgstr ""
@@ -329,6 +334,16 @@ msgctxt "Server,NoticeCapitals"
 msgid "Searches in this database miss words with accented letters when capitals differ: PostgreSQL made it without a language, so it knows capitals of A to Z only. Nothing is lost. A new database that knows them all, with a backup of this one brought back into it, finds them (README.md, \"A database that knows accented letters\")."
 msgstr ""
 
+#: DeclareHooks.cpp
+msgctxt "Base,DeclaredLeftOut"
+msgid "What was made in this database for '{0}' is left out where it does not fit, and what it holds is kept:"
+msgstr ""
+
+#: DeclareHooks.cpp
+msgctxt "Base,DeclaredUnread"
+msgid "The fields and models made in this database with the app '{0}' could not be read. What they hold is kept; the server's log says why."
+msgstr ""
+
 #: LeftOutOfViews.cpp
 msgctxt "Base,ViewChangeLeftOut"
 msgid "The view '{0}' has changes that no longer fit and are left out of the screen:"
@@ -364,6 +379,11 @@ msgctxt "Server,NoticeAcmeFailed"
 msgid "No certificate could be had from {0}: {1}. Strata asks again later, after a longer wait each time."
 msgstr ""
 
+#: DeprecatedUse.cpp
+msgctxt "Server,NoticeDeprecated"
+msgid "A program that uses this server asks for something a later version no longer has: {0}."
+msgstr ""
+
 #: ServerActions.cpp
 msgctxt "Server,ChangedMeanwhile"
 msgid "Somebody else saved this record since it was shown here."
@@ -387,6 +407,96 @@ msgstr ""
 #: ServerRequest.cpp
 msgctxt "Access,LosesOwnAccess"
 msgid "After this you can no longer change roles and access yourself: a role of yours forbids it. Save anyway only if someone else can undo it."
+msgstr ""
+
+#: ServerViewEditor.cpp
+msgctxt "Server,ViewHasFaults"
+msgid "Nothing was saved: something in these changes is wrong."
+msgstr ""
+
+#: ServerViewEditor.cpp
+msgctxt "Server,ViewChangedMeanwhile"
+msgid "Somebody else changed this screen since you opened it."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlNotClosed"
+msgid "An element is opened and never closed."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlCrossed"
+msgid "This closes an element that is not the one opened last."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlBadAttribute"
+msgid "An attribute is not written as name=\"value\"."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlBadStart"
+msgid "An element does not begin as <name ...>. A < in a text is written &lt;."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlBadEnd"
+msgid "The end of an element is not written as </name>."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlBadComment"
+msgid "A comment is not closed with -->."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlNoElement"
+msgid "There is no element in the text."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlUnread"
+msgid "The XML cannot be read from here on."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlNoSuchElement"
+msgid "<{0}> cannot be in a screen: it would run, load or draw something by itself."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlWholeView"
+msgid "This is a whole <{0}>. Write what changes in the one there is: <xpath expr=\"...\" position=\"after\">."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlNoSuchAttribute"
+msgid "The attribute '{0}' cannot be in a screen: no scripts, styles or addresses are written in one."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlRunningAddress"
+msgid "An address that runs something cannot be in a screen."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlTwice"
+msgid "<{0}> has the attribute '{1}' twice."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlTooLong"
+msgid "The changes are longer than {0} characters."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlControl"
+msgid "There is a sign here that no text has."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlTooMuch"
+msgid "The changes are too much for one screen: {0}."
 msgstr ""
 
 #: model base
@@ -1770,6 +1880,11 @@ msgid "Trusted Until"
 msgstr ""
 
 #: model res.users.session
+msgctxt "res.users.session,field.wrong_codes"
+msgid "Wrong Codes"
+msgstr ""
+
+#: model res.users.session
 msgctxt "res.users.session,field.passkey_id"
 msgid "Passkey"
 msgstr ""
@@ -2131,7 +2246,7 @@ msgstr ""
 
 #: model res.users.agent
 msgctxt "res.users.agent,field.app_ids"
-msgid "App Ids"
+msgid "Apps"
 msgstr ""
 
 #: model res.users.agent
@@ -2231,7 +2346,7 @@ msgstr ""
 
 #: model res.users.agent.deed
 msgctxt "res.users.agent.deed,field.record_ids"
-msgid "Record Ids"
+msgid "Records"
 msgstr ""
 
 #: model res.users.agent.deed
@@ -2516,7 +2631,17 @@ msgstr ""
 
 #: model ir.model.data
 msgctxt "ir.model.data,help.noupdate"
-msgid "Set on ids given from code (FIrModelData::Assign). A record a data file made follows its file on every upgrade."
+msgid "Set on ids given from code (FIrModelData::Assign). A record a data file made follows its file on every upgrade, until somebody changes it."
+msgstr ""
+
+#: model ir.model.data
+msgctxt "ir.model.data,field.changed"
+msgid "Changed by People"
+msgstr ""
+
+#: model ir.model.data
+msgctxt "ir.model.data,help.changed"
+msgid "Set on a record of a data file that somebody has changed since: upgrades leave it as it is."
 msgstr ""
 
 #: model ir.model.data
@@ -3661,7 +3786,7 @@ msgstr ""
 
 #: model ir.job
 msgctxt "ir.job,field.record_ids"
-msgid "Record Ids"
+msgid "Record"
 msgstr ""
 
 #: model ir.job
@@ -3799,6 +3924,46 @@ msgctxt "ir.deletion.record,field.res_id"
 msgid "Record ID"
 msgstr ""
 
+#: model ir.follow
+msgctxt "ir.follow,model"
+msgid "Followed Model"
+msgstr ""
+
+#: model ir.follow
+msgctxt "ir.follow,rule.model_res_model_unique"
+msgid "This model is followed already."
+msgstr ""
+
+#: model ir.follow
+msgctxt "ir.follow,field.model"
+msgid "Told"
+msgstr ""
+
+#: model ir.follow
+msgctxt "ir.follow,field.res_model"
+msgid "Model"
+msgstr ""
+
+#: model ir.follow
+msgctxt "ir.follow,field.field_names"
+msgid "Fields"
+msgstr ""
+
+#: model ir.follow
+msgctxt "ir.follow,field.made"
+msgid "When one is made"
+msgstr ""
+
+#: model ir.follow
+msgctxt "ir.follow,field.deleted"
+msgid "When one is deleted"
+msgstr ""
+
+#: model ir.follower
+msgctxt "ir.follower,model"
+msgid "Told of Changes"
+msgstr ""
+
 #: model ir.filters
 msgctxt "ir.filters,model"
 msgid "Filters"
@@ -3881,7 +4046,7 @@ msgstr ""
 
 #: model ir.filters
 msgctxt "ir.filters,help.user_ids"
-msgid "People of your companies who may see everything the filter looks at."
+msgid "People of your companies. Who may not see everything the filter looks at does not receive it."
 msgstr ""
 
 #: model ir.filters
@@ -4416,6 +4581,51 @@ msgstr ""
 
 #: model ir.ui.view
 msgctxt "ir.ui.view,field.write_uid"
+msgid "Last Updated by"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,model"
+msgid "Change of a Screen"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.view_id"
+msgid "Screen"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.model"
+msgid "Model"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.type"
+msgid "View Type"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.arch"
+msgid "Changes"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.create_date"
+msgid "Created on"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.write_date"
+msgid "Last Updated on"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.create_uid"
+msgid "Created by"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.write_uid"
 msgid "Last Updated by"
 msgstr ""
 
@@ -5080,6 +5290,16 @@ msgid "It waited when this database was copied or backed up, and the database it
 msgstr ""
 
 #: model ir.printer.job
+msgctxt "ir.printer.job,field.of_other_account"
+msgid "For the account before"
+msgstr ""
+
+#: model ir.printer.job
+msgctxt "ir.printer.job,help.of_other_account"
+msgid "The printer has another account since this was sent, and does not print it. Its sender has it printed there with Print again."
+msgstr ""
+
+#: model ir.printer.job
 msgctxt "ir.printer.job,field.create_date"
 msgid "Created on"
 msgstr ""
@@ -5132,6 +5352,16 @@ msgstr ""
 #: model ir.notice
 msgctxt "ir.notice,selection.kind.view"
 msgid "Change of a screen"
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,selection.kind.deprecated"
+msgid "Goes in a later version"
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,selection.kind.declared"
+msgid "Made in this database"
 msgstr ""
 
 #: model ir.notice
@@ -5424,6 +5654,21 @@ msgctxt "res.company,view.Archived"
 msgid "Archived"
 msgstr ""
 
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,base.action_res_company_background"
+msgid "Home Screen Pictures"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,base.action_ir_printer"
+msgid "Printers"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,base.action_ir_printer_job"
+msgid "Documents to Print"
+msgstr ""
+
 #: model res.config.settings
 msgctxt "res.config.settings,view.Settings"
 msgid "Settings"
@@ -5480,6 +5725,21 @@ msgid "Home screen"
 msgstr ""
 
 #: model res.config.settings
+msgctxt "res.config.settings,view.Pictures to choose from"
+msgid "Pictures to choose from"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,view.What this company and its people can put behind their home screen."
+msgid "What this company and its people can put behind their home screen."
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,view.Home Screen Pictures"
+msgid "Home Screen Pictures"
+msgstr ""
+
+#: model res.config.settings
 msgctxt "res.config.settings,view.Everyone gets the same background and nobody may pick their own. That is boring and no fun. Do it anyway?"
 msgid "Everyone gets the same background and nobody may pick their own. That is boring and no fun. Do it anyway?"
 msgstr ""
@@ -5487,6 +5747,26 @@ msgstr ""
 #: model res.config.settings
 msgctxt "res.config.settings,view.Dates and numbers"
 msgid "Dates and numbers"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,view.Printers"
+msgid "Printers"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,view.Where documents can be sent to be printed at once, by which account's machine, and who may print there."
+msgid "Where documents can be sent to be printed at once, by which account's machine, and who may print there."
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,view.Documents to Print"
+msgid "Documents to Print"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,view.What was sent to a printer and is not printed yet."
+msgid "What was sent to a printer and is not printed yet."
 msgstr ""
 
 #: model res.users.settings
@@ -5614,11 +5894,6 @@ msgctxt "res.company.background,view.Home Screen Picture"
 msgid "Home Screen Picture"
 msgstr ""
 
-#: model ir.actions.act_window
-msgctxt "ir.actions.act_window,base.action_res_company_background"
-msgid "Home Screen Pictures"
-msgstr ""
-
 #: model ir.printer
 msgctxt "ir.printer,view.Printer"
 msgid "Printer"
@@ -5634,11 +5909,6 @@ msgctxt "ir.printer,view.Log in there with the printing account and open Print S
 msgid "Log in there with the printing account and open Print Station (the address ending in #/print-station) in Chrome or Edge started with --kiosk-printing: what is sent prints at once, without a window."
 msgstr ""
 
-#: model ir.actions.act_window
-msgctxt "ir.actions.act_window,base.action_ir_printer"
-msgid "Printers"
-msgstr ""
-
 #: model ir.printer.job
 msgctxt "ir.printer.job,view.Print again"
 msgid "Print again"
@@ -5652,11 +5922,6 @@ msgstr ""
 #: model ir.printer.job
 msgctxt "ir.printer.job,view.Sent on"
 msgid "Sent on"
-msgstr ""
-
-#: model ir.actions.act_window
-msgctxt "ir.actions.act_window,base.action_ir_printer_job"
-msgid "Documents to Print"
 msgstr ""
 
 #: model ir.notice
@@ -5712,21 +5977,6 @@ msgstr ""
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,base.menu_action_country"
 msgid "Countries"
-msgstr ""
-
-#: model ir.ui.menu
-msgctxt "ir.ui.menu,base.menu_action_res_company_background"
-msgid "Home Screen Pictures"
-msgstr ""
-
-#: model ir.ui.menu
-msgctxt "ir.ui.menu,base.menu_action_printers"
-msgid "Printers"
-msgstr ""
-
-#: model ir.ui.menu
-msgctxt "ir.ui.menu,base.menu_action_printer_jobs"
-msgid "Documents to Print"
 msgstr ""
 
 #: model ir.ui.menu

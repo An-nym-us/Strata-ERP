@@ -7,6 +7,7 @@
 #include "mail/Mail.h"
 #include "mail/MailPermission.h"
 #include "mail/MailServer.h"
+#include "mail/MailWords.h"
 #include "mail/wire/Connection.h"
 #include "mail/wire/Smtp.h"
 #include "mail/wire/Web.h"
@@ -225,6 +226,10 @@ std::string FMailPermission::Begin(const FRecordset& Provider, std::string_view 
 	{
 		throw FError(FLocText::Format(LOCTEXT("NotRegistered", "Strata is not registered with {0} yet. Whoever looks after the settings does that under Settings, Mail Providers."), At.Get("name").AsStr()));
 	}
+	if (RedirectOf(At).empty())
+	{ // the provider would have nowhere to send the person back to
+		throw FError(LOCTEXT("NoAddressOfOurs", "Strata does not know its own address yet, which the provider sends you back to. It learns it when an administrator logs in over https at the address everybody uses."));
+	}
 	if (const std::string Wrong = Cast<FMailProvider>(At).WrongAddresses(); !Wrong.empty())
 	{ // one kept from before this was asked
 		throw FError(Wrong);
@@ -303,7 +308,7 @@ FMailPermission::FGiven FMailPermission::Ask(Wire::FFormValues Values) const
 		throw Wire::FWireError(Wire::ETrouble::Login, bKnown ? FLocText::Format(LOCTEXT("Withdrawn", "{0} gives no permission any more: sign in again. It said: {1}"), Provider.Get("name").AsStr(), Wrong) : FLocText::Format(LOCTEXT("WithdrawnSilently", "{0} gives no permission any more: sign in again."), Provider.Get("name").AsStr()));
 	}
 	const auto Lasts = Given.find("expires_in");
-	const int64_t Seconds = Lasts != Given.end() && Lasts->is_number_integer() ? std::clamp<int64_t>(Lasts->get<int64_t>(), 0, 86400) : 3600;
+	const int64_t Seconds = Lasts != Given.end() ? std::clamp<int64_t>(Strata::WholeNumberIn(*Lasts).value_or(3600), 0, 86400) : 3600;
 	return {.Permission = Permission, .Next = TextIn(Given, "refresh_token"), .Address = AddressIn(TextIn(Given, "id_token")), .Seconds = Seconds};
 }
 

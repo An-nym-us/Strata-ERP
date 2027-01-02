@@ -11,7 +11,7 @@ const { session } = await import('../src/server/api.js')
 const { state } = await import('../src/shared/store.js')
 const { DAY, timesOf } = await import('../src/calendar/timeline.js')
 
-const parts = { start: 'begin', stop: 'end', before: 'waits', after: 'next', done: 'over', type: 'date' }
+const PARTS = { start: 'begin', stop: 'end', before: 'waits', after: 'next', done: 'over', type: 'date' }
 const fields = { name: { type: 'char' }, begin: { type: 'date' }, end: { type: 'date' }, room: { type: 'char' }, over: { type: 'boolean' }, waits: { type: 'many2many' } }
 const day = (at) => `2026-03-${String(at).padStart(2, '0')}`
 const record = (id, begin, end, waits = [], next = [], over = false) => ({ id, name: `task ${id}`, begin: day(begin), end: day(end), waits, next, over })
@@ -31,8 +31,9 @@ beforeEach(() => {
   }
 })
 
-// A chart of a month, a day 10 pixels wide, with these records on screen.
-function chart(records, { refuse = false } = {}) {
+// A chart of a month, a day 10 pixels wide, with these records on screen; `more`: what its view says besides.
+function chart(records, { refuse = false, more = {} } = {}) {
+  const parts = { ...PARTS, ...more }
   const data = reactive({ events: records.map((one) => ({ id: one.id, record: one, ...timesOf(one, parts) })), open: null })
   const puts = []
   const times = {
@@ -133,6 +134,19 @@ test('an end that is pulled takes along what waits; a start does not; neither go
   pointer('pointercancel', 0, 0)
 })
 
+test('a bar shorter than one step is made no longer by pulling an end inwards, or hardly at all', () => {
+  const short = { ...record(1, 4, 4), begin: '2026-03-04 15:00:00', end: '2026-03-04 17:00:00' }
+  const { moves, rows, bar, event } = chart([short], { more: { type: 'datetime' } })
+  const { start, stop } = event(1)
+  for (const [how, to] of [['end', 102], ['end', 90], ['start', 98], ['start', 110]]) {
+    moves.pick(press(100, 50), bar(1), rows[0], how)
+    pointer('pointermove', 150, 50)
+    pointer('pointermove', to, 50)
+    assert.deepEqual({ ...moves.moving.get(1) }, { start, stop }, `${how} ${to}`)
+    pointer('pointercancel', 0, 0)
+  }
+})
+
 test('a drag the server refuses: the bars go back, and nothing is offered to take back', async () => {
   const { moves, puts, rows, bar } = chart([record(1, 2, 3, [], [2]), record(2, 6, 8, [1])], { refuse: true })
   state.message = null
@@ -185,6 +199,26 @@ test('the keys: steps add up, rest before they are saved, and Escape takes them 
   assert.deepEqual(saved(puts[0]), { 1: [undefined, day(6)], 2: [day(7), day(9)] }) // its start is not written
   await moves.settle() // the bar lost the focus later: nothing more to save
   assert.equal(puts.length, 1)
+})
+
+test('the keys and a drag of moments go by the step the view names; whole days stay whole', () => {
+  const hourly = { ...record(1, 2, 3), begin: '2026-03-02T08:00:00', end: '2026-03-02T09:00:00' }
+  const steps = { month: DAY / 2 }
+  const moved = (one, more) => {
+    const { moves, bar, event, rows } = chart([one], { more })
+    const from = event(1).start
+    moves.key({ key: 'ArrowRight', shiftKey: true }, bar(1))
+    const byKey = moves.moving.get(1).start - from
+    moves.giveUp()
+    moves.pick(press(100, 50), bar(1), rows[0])
+    pointer('pointermove', 106, 50) // six tenths of a day
+    const byDrag = moves.moving.get(1).start - from
+    pointer('pointerup', 106, 50)
+    return [byKey / DAY, byDrag / DAY]
+  }
+  assert.deepEqual(moved(hourly, { type: 'datetime' }), [1, 1])
+  assert.deepEqual(moved(hourly, { type: 'datetime', steps }), [0.5, 0.5])
+  assert.deepEqual(moved(record(1, 2, 3), { steps }), [1, 1])
 })
 
 test('the keys: held at what it waits for, one step the other way moves it at once', () => {

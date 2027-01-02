@@ -90,6 +90,13 @@ namespace Strata::Core
 		{
 			Text -= Names.erase(Sql) * Sql.size();
 		}
+		// Every name the server knows, to close them.
+		[[nodiscard]] std::vector<std::string> AllNames() const
+		{
+			std::vector<std::string> Out;
+			std::ranges::transform(Names, std::back_inserter(Out), &std::pair<const std::string, std::string>::second);
+			return Out;
+		}
 		void Clear() noexcept
 		{
 			Names.clear();

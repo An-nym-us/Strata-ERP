@@ -1,6 +1,7 @@
 // Documents that put things right, in a real browser (tools/journeys/journeys.mjs): a return, a scrap and a correction.
 import { valueInCode } from '../lib.mjs'
 import { actionsOf } from './journeys.mjs'
+import { pressing } from './stock-package-journeys.mjs'
 import { handsOf, typeInLine } from './stock-transfer-journeys.mjs'
 
 // ---- documents that put things right ----
@@ -68,15 +69,19 @@ export async function putRight({ page: bossPage, boss, ask, until, people }) {
   await has('after the return', 6, 6)
 
   page.at('scrapping goods of a receipt')
-  await startFromTransfer(page, until, transfer, 'Scrap')
-  const chosen = `document.querySelector('.form-body .rel input')`
+  await page.go(`/a/stock.picking/${transfer}`)
+  const actions = '.gear:not(.print-record) .btn' // the printer beside it is a menu too
+  await until('the actions of the transfer', () => page.count(actions))
+  await page.click(actions)
+  await pressing(page, until)('Scrap', '.gear .sp-item')
+  const chosen = `document.querySelector('.dialog .form-body .rel input')`
   await until('the product to choose', () => page.run(`!!${chosen}`))
   await page.run(`(() => { const box = ${chosen}; box.focus(); box.value = 'Walked goods put right'; box.dispatchEvent(new Event('input', { bubbles: true })) })()`)
-  const offered = `[...document.querySelectorAll('.form-body .rel-item')].find((one) => one.textContent.includes('Walked goods put right'))`
+  const offered = `[...document.querySelectorAll('.dialog .rel-item')].find((one) => one.textContent.includes('Walked goods put right'))`
   await until('the product to be found', () => page.run(`!!${offered}`))
   await page.run(`${offered}.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`)
-  await save(page)
-  await hands.press('Validate')
+  await pressing(page, until)('Validate', '.dialog button')
+  await until('the scrap to be done', async () => (await ask(who, '/models/stock.scrap/search', { domain: [['picking_id', '=', transfer], ['state', '=', 'done']], fields: ['name'] })).records.length === 1)
   await has('after one was scrapped', 5, 5)
 
   // A clerk is offered no correction; an administrator makes one.

@@ -8,7 +8,7 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { session } from '../server/api.js'
 import { answerUnsaved, unsavedQuestion } from '../forms/leaving.js'
 import { oneAtATime } from '../shared/one-at-a-time.js'
-import { answer, attempt, begin, chooseTheme, logOut, menuRoute, notify, setLanguage, startPasswordChange, state } from '../shared/store.js'
+import { answer, attempt, begin, chooseTheme, logOut, menuRoute, notify, setLanguage, startPasswordChange, state, viewNews } from '../shared/store.js'
 import { device } from '../shared/device.js'
 import { recordRoute } from '../chatter/inbox.js'
 import { keepFollowing } from '../server/live.js'
@@ -17,12 +17,14 @@ import { t } from '../shared/texts.js'
 import BarJobs from '../jobs/BarJobs.vue'
 import BarNotices from '../chatter/BarNotices.vue'
 import BugMenu from '../debug/BugMenu.vue'
+import AboutBox from './AboutBox.vue'
 import CompanyPicker from './CompanyPicker.vue'
 import MenuEntry from './MenuEntry.vue'
 import MenuList from './MenuList.vue'
 import { openOwnScreen, screensInBar } from './app-screens.js'
 import { useFitting } from './fitting.js'
 import DebugPanel from '../debug/DebugPanel.vue'
+import ViewEditor from '../debug/ViewEditor.vue'
 import ActionWindow from './ActionWindow.vue'
 import JobWindow from '../jobs/JobWindow.vue'
 import LoginScreen from '../people/LoginScreen.vue'
@@ -30,8 +32,9 @@ import PasswordScreen from '../people/PasswordScreen.vue'
 import PasswordLink from '../people/PasswordLink.vue'
 import TwoFactorFirst from '../people/TwoFactorFirst.vue'
 import { bugEntries } from '../debug/debug-menu.js'
-import { debugMode, leaveDebugMode } from '../debug/debug-mode.js'
+import { debugMode, leaveDebugMode, screenChanges } from '../debug/debug-mode.js'
 import { bugScreen, recordOnScreen } from '../debug/debug-screen.js'
+import { useScreenEditor } from '../debug/screen-editor.js'
 import { focus } from '../shared/focus.js'
 import AppIcon from '../shared/AppIcon.vue'
 import BarDrop from './BarDrop.vue'
@@ -47,9 +50,9 @@ export default {
   directives: { focus },
 
   components: {
-    ActionWindow, AppIcon, BarDrop, BarJobs, BarNotices, BugMenu, CompanyPicker, DebugPanel,
+    AboutBox, ActionWindow, AppIcon, BarDrop, BarJobs, BarNotices, BugMenu, CompanyPicker, DebugPanel,
     DialogBox, FaceMark, FileViewer, JobWindow, LoginScreen, MenuEntry, MenuList, PasswordLink,
-    PasswordScreen, RouterLink, RouterView, TwoFactorFirst, WholeText,
+    PasswordScreen, RouterLink, RouterView, TwoFactorFirst, ViewEditor, WholeText,
   },
 
   setup(_props, { expose }) {
@@ -62,7 +65,7 @@ export default {
       const target = menuRoute(menu, root.value.id)
       return Boolean(target) && String(target.params.action) === String(route.params.action)
     }
-    const following = keepFollowing()
+    const following = keepFollowing(viewNews)
     // Whoever runs the server comes to the databases screen first: nobody logs in there, and an app
     // screen reached from it later begins the session then.
     const beginOnce = oneAtATime(async () => {
@@ -88,14 +91,19 @@ export default {
       }
       stop()
       if (brought.refused) {
-        notify(t('The mail provider did not sign you in. Start again from your mailbox.')) // the application's own words, never the address's
+        await router.push(brought.from)
+        notify(t('The mail provider did not sign you in. Press the button once more to try again.')) // the application's own words, never the address's
         return
       }
-      await attempt(async () => {
+      const done = await attempt(async () => {
         const { told, model, id } = await finishSignIn(brought)
         await router.push(model ? recordRoute(model, id) : { name: 'preferences' })
         notify(told, 'ok', null, null, 6)
+        return true
       })
+      if (!done) {
+        await router.push(brought.from) // why not stands in the message bar
+      }
     })
     // The choice shows the language the screens are in: it goes back when the person stayed or the server refused.
     const chooseLanguage = async ({ target }) => {
@@ -152,12 +160,15 @@ export default {
         actionId: bugScreen.actionId,
         record: recordOnScreen(),
         isAdmin: admin.value,
+        changes: screenChanges.on,
       }).map((entry) => ({ ...entry, label: t(entry.label), part: t(entry.part) }))
     })
     const debugEntry = ref(null) // { key, label, admin, screen }: the bug-menu entry whose sheet is open
+    const { editor, editorPart, editScreen, editSearch, showChanges } = useScreenEditor()
+    const RUNS = { leave: leaveDebugMode, edit: editScreen, editsearch: editSearch, changes: () => showChanges(!screenChanges.on) }
     const pickBugEntry = (key) => {
-      if (key === 'leave') {
-        leaveDebugMode()
+      if (RUNS[key]) {
+        RUNS[key]()
         return
       }
       const found = bugMenuEntries.value.find((entry) => entry.key === key)
@@ -178,11 +189,12 @@ export default {
         },
       }
     }
+    const aboutOpen = ref(false)
     const ownScreens = computed(screensInBar)
     const closeDebugPanel = () => {
       debugEntry.value = null
     }
-    return { APPS, ownScreens, openOwnScreen, state, session, root, bar, entries, fitting, problem, onHome, screen, isCurrent, chooseLanguage, switchTheme, leave, account, preferences, startPasswordChange, answerUnsaved, unsavedQuestion, answer, device, menuOpen, debugMode, bugMenuEntries, debugEntry, pickBugEntry, closeDebugPanel, t }
+    return { APPS, aboutOpen, ownScreens, openOwnScreen, state, session, root, bar, entries, fitting, problem, onHome, screen, isCurrent, chooseLanguage, switchTheme, leave, account, preferences, startPasswordChange, answerUnsaved, unsavedQuestion, answer, device, menuOpen, debugMode, bugMenuEntries, debugEntry, pickBugEntry, closeDebugPanel, admin, editor, editorPart, screenChanges, showChanges, t }
   },
 }
 </script>
@@ -195,7 +207,7 @@ export default {
     <PasswordLink v-else-if="screen === 'link'" />
     <TwoFactorFirst v-else />
   </div>
-  <div v-else class="shell" :class="{'on-home': onHome}">
+  <div v-else class="shell" :class="{'on-home': onHome, 'with-editor': editor}">
     <div v-if="session.pending" class="bar-progress" aria-hidden="true" />
     <header ref="bar" class="bar">
       <RouterLink class="bar-apps" :to="APPS" :title="t('Apps')" :aria-label="t('Apps')">
@@ -241,6 +253,7 @@ export default {
         <button class="bar-drop-item" type="button" @click="account">{{ t('My account') }}</button>
         <button v-if="device.phone" class="bar-drop-item" type="button" @click="switchTheme">{{ session.theme === 'dark' ? t('Switch to light') : t('Switch to dark') }}</button>
         <button class="bar-drop-item" type="button" @click="startPasswordChange">{{ t('Change password') }}</button>
+        <button class="bar-drop-item" type="button" @click="aboutOpen = true">{{ t('About Strata') }}</button>
         <button class="bar-drop-item" type="button" @click="leave">{{ t('Log out') }}</button>
       </BarDrop>
     </header>
@@ -258,11 +271,15 @@ export default {
         <button v-focus class="btn primary" type="button" @click="answerUnsaved('save')">{{ t('Save') }}</button>
       </template>
     </DialogBox>
+    <AboutBox v-if="aboutOpen" @close="aboutOpen = false" />
     <ActionWindow v-if="state.window" :key="state.window.key" :shown="state.window" />
     <JobWindow v-if="state.job" :id="state.job" :key="state.job" />
     <transition name="fade"><FileViewer v-if="state.viewing" /></transition>
     <WholeText v-if="!device.phone" />
     <div v-if="state.message" class="message" :class="state.message.kind" role="status" @click="state.message = null">{{ state.message.text }}<button v-if="state.message.also" class="message-undo" type="button" @click.stop="answer('also')">{{ state.message.also.label }}</button><button v-if="state.message.undo" class="message-undo" type="button" @click.stop="answer('undo')">{{ t('Undo') }}</button></div>
+    <p v-if="!screenChanges.on && admin" class="screen-note"><span>{{ t('The screens as the apps have them. Everybody else sees them as they were changed here.') }}</span><button class="btn" type="button" @click="showChanges(true)">{{ t('Show the changes') }}</button></p>
+    <p v-else-if="state.trial" class="screen-note trial"><span>{{ t('Tried, not saved: nobody else sees this screen so.') }}</span></p>
+    <ViewEditor v-if="editor" ref="editorPart" :key="editor.key" :screen="editor.screen" :broken="editor.broken" @close="editor = null" />
     <main class="page" :data-slide="state.slide">
       <div v-if="problem" class="empty"><p class="empty-title">{{ problem }}</p></div>
       <div v-else-if="!state.ready" class="empty">{{ t('Cooking...') }}</div>

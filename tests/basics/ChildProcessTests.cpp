@@ -406,8 +406,8 @@ namespace
 			}
 			Words.emplace_back("leave");
 			const Core::FProgramResult Result = Core::RunToEnd(Core::OwnProgram(), Words, {{"STRATA_TEST_WORD", "a/secret café"}}, "hello", GoOn);
-			CHECK(Result.Code == 7 && Result.Lines.size() == 100 && Result.Lines.front() == "word 103");
-			CHECK(Result.Lines.at(98) == "found a/secret café" && Result.Lines.at(99) == "heard hello");
+			CHECK(Result.Code == 7 && Result.Lines.size() == 200 && Result.Lines.front() == "word 3");
+			CHECK(Result.Lines.at(198) == "found a/secret café" && Result.Lines.at(199) == "heard hello");
 			CHECK(Core::EnvironmentValue("STRATA_TEST_WORD").empty()); // in its own alone
 			// A line longer than 64 KiB is cut, where a letter begins (S49): "heard " and 65,529 x's, then an é across the cut.
 			const std::string Long = std::string(65529, 'x') + "\xC3\xA9" + std::string(100000, 'y');

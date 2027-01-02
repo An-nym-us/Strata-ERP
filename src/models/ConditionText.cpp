@@ -7,7 +7,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata::Core
@@ -73,6 +75,18 @@ namespace Strata::Core
 		}
 
 	} // namespace
+
+	std::optional<st_op> OperatorNamed(std::string_view Text) noexcept
+	{
+		for (const auto& [Name, Known] : OpNames)
+		{
+			if (Text == Name)
+			{
+				return Known;
+			}
+		}
+		return std::nullopt;
+	}
 
 	// A rule's conditions, written as Odoo's domain_force text. The conditions after an "any" are its list.
 	std::string DomainText(const std::vector<FConstraintDef::FCondition>& Conditions)

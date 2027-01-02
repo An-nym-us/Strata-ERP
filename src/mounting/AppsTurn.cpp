@@ -67,7 +67,7 @@ namespace Strata::Core
 	FAppsTurn::FAppsTurn(FConnections& Connections)
 		: Holder(Connections.Take(TablesThen))
 	{
-		Connections.Begin(Holder, TablesThen); // a connection the database server dropped meanwhile is made again
+		Connections.Begin(Holder, TablesThen, EClassesShare::Beside); // a connection the database server dropped meanwhile is made again
 		const std::string Key = TurnKey(*Holder);
 		const FClock::time_point Began = FClock::now();
 		FClock::time_point SayAt = Began + FirstSaidAfter;
@@ -87,7 +87,7 @@ namespace Strata::Core
 			}
 			// untested: without the pause it only asks the database more often
 			std::this_thread::sleep_for(TriedAgainAfter);
-			Connections.Begin(Holder, TablesThen);
+			Connections.Begin(Holder, TablesThen, EClassesShare::Beside);
 		}
 		Holder->LiftTimeLimits(); // the work takes as long as it takes, and the turn lasts as long
 	}
@@ -121,7 +121,8 @@ namespace Strata::Core
 
 	bool OtherAppsStored(const FRuntime& Runtime, const FDatabase& Database, const FStoredApps& Stored)
 	{
-		bool bOther = AppsToRun(Stored, Database.Off) != Database.Installed;
+		// The number says every change made by a server that knows of it; the rest is for one of an older build, or made by hand.
+		bool bOther = Stored.ClassesNumber != RequirePointed(Database.ModelRegistry.get()).NumberInDatabase() || AppsToRun(Stored, Database.Off) != Database.Installed;
 		for (const std::string& Name : Database.Installed)
 		{
 			// Newer in the database: another server upgraded it (older: this server is to upgrade it). Every app installed

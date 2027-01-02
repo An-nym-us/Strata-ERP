@@ -15,23 +15,24 @@ const KEPT = 4000 // records held of one search: those farthest from where one l
 // `positioned` says whether `base` is its true place in the search (not when it was found from the end without
 // a whole count: `base` is then only its own window's start). `ends` says its last line is the search's last
 // record, `more` that records follow the window, `before` that records stand before it.
-export function newStretch({ domain, order, base = 0, total = 0, at = 0, records = [], first = 0, positioned = true, ends = false, more = false, before = false }) {
-  return reactive({ domain: markRaw(domain), order, base, total, first, more, ends, before, positioned, loaded: new Map(records.map((record, index) => [at + index, record])), ids: null, asking: markRaw({ ids: null, chunks: new Set() }) })
+// `upTo`: the place it ends before, where only a part of the search is shown (ranges.js).
+export function newStretch({ domain, order, base = 0, total = 0, at = 0, records = [], first = 0, positioned = true, ends = false, more = false, before = false, upTo = Infinity }) {
+  return reactive({ domain: markRaw(domain), order, base, total, first, more, ends, before, positioned, upTo, loaded: new Map(records.map((record, index) => [at + index, record])), ids: null, asking: markRaw({ ids: null, chunks: new Set() }) })
 }
 
-export const lengthOf = (stretch) => Math.min(Math.max(0, stretch.total - stretch.base), MOST)
+export const lengthOf = (stretch) => Math.min(Math.max(0, Math.min(stretch.total, stretch.upTo) - stretch.base), MOST)
 
 // `ask` is the view's (live.js): the records it reads are followed.
 export function stretchReader(ask, model, names) {
   // The ids of all its records. How many there are is then known too, as far as one can scroll.
   const readIds = (stretch) => {
     stretch.asking.ids ||= (async () => {
-      const whereFrom = { domain: stretch.domain, limit: MOST, order: stretch.order }
+      const whereFrom = { domain: stretch.domain, limit: Math.min(MOST, stretch.upTo - stretch.base), order: stretch.order }
       // asked once: the order stands still while one scrolls
       let found = stretch.first ? await api.model(model, 'search', { ...whereFrom, from: stretch.first }) : null
       if (!found || found.ids.length === 0) { // the first record is gone: counted to, as far down as it stood
-        // Past what one can scroll, or from a place not counted, there is no offset to fall back on.
-        found = stretch.positioned && stretch.base <= MOST
+        // Past what one can scroll, or from a place not counted, there is no offset to fall back on, unless the person asked by the place.
+        found = stretch.positioned && (stretch.base <= MOST || stretch.upTo < Infinity)
           ? await api.model(model, 'search', { ...whereFrom, offset: stretch.base }) // asked once: as above
           : { ids: [], more: false }
       }

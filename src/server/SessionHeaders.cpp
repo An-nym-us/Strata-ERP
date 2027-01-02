@@ -2,9 +2,11 @@
 #include "server/SessionHeaders.h"
 #include "access/PublicDemo.h"
 #include "basics/Values.h"
+#include "live/ChangeLog.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -15,8 +17,9 @@ namespace Strata::Server::Session
 	{
 		constexpr const char* SessionName = "session_id";
 		constexpr const char* DeviceName = "strata_device";
-		constexpr const char* ManagerKeyName = "strata_manager"; // client/src/databases/manager-key.js writes it
+		constexpr const char* ManagerKeyName = "strata_manager";
 		constexpr const char* ManagerName = "strata_manager_device";
+		constexpr const char* JustSavedName = "strata_just_saved";
 	} // namespace
 
 	std::string FSentHeaders::Of(const char* Name) const
@@ -63,6 +66,11 @@ namespace Strata::Server::Session
 		return CookieOf(ManagerKeyName);
 	}
 
+	std::string FSentHeaders::ManagerKeyCookie(const std::string& Key) const
+	{
+		return Cookie(ManagerKeyName, Key, "/", std::nullopt);
+	}
+
 	std::string FSentHeaders::SessionCookie(const std::string& Token, int64_t Seconds) const
 	{
 		return Cookie(SessionName, Token, "/api", Seconds);
@@ -83,9 +91,19 @@ namespace Strata::Server::Session
 		return Cookie(ManagerName, Token, "/api/databases", Seconds);
 	}
 
+	bool FSentHeaders::HasJustSaved() const
+	{
+		return !CookieOf(JustSavedName).empty();
+	}
+
+	std::string FSentHeaders::JustSavedCookie() const
+	{
+		return Cookie(JustSavedName, "1", "/api", Live::MayBeMissing.count());
+	}
+
 	std::string FSentHeaders::CookieName(const char* Name) const
 	{
-		return (IsEncrypted() ? "__Secure-" : "") + std::string(Name);
+		return (IsEncrypted() ? "__Host-" : "") + std::string(Name);
 	}
 
 	// The value of one of the server's cookies in the request's Cookie header.
@@ -93,6 +111,7 @@ namespace Strata::Server::Session
 	{
 		const std::string All = Of("cookie");
 		const std::string Name = CookieName(Wanted);
+		std::optional<std::string> Found;
 		for (size_t At = 0; At < All.size();)
 		{
 			size_t End = All.find(';', At);
@@ -104,17 +123,21 @@ namespace Strata::Server::Session
 			}
 			if (Pair.size() > Name.size() && Pair.starts_with(Name) && Pair.at(Name.size()) == '=')
 			{
+				if (Found)
+				{
+					return {};
+				}
 				const std::string_view Value = Pair.substr(Name.size() + 1);
-				return Value.size() > LongestSecret ? std::string() : std::string(Value);
+				Found = Value.size() > LongestSecret ? std::string() : std::string(Value);
 			}
 			At = End + 1;
 		}
-		return {};
+		return Found.value_or(std::string());
 	}
 
-	std::string FSentHeaders::Cookie(const char* Name, const std::string& Value, const char* Path, int64_t Seconds) const
+	std::string FSentHeaders::Cookie(const char* Name, const std::string& Value, const char* Path, std::optional<int64_t> Seconds) const
 	{
-		return CookieName(Name) + "=" + Value + "; Path=" + Path + "; Max-Age=" + std::to_string(Seconds) + "; HttpOnly; SameSite=Strict" + (IsEncrypted() ? "; Secure" : "");
+		return CookieName(Name) + "=" + Value + "; Path=" + (IsEncrypted() ? "/" : Path) + (Seconds ? "; Max-Age=" + std::to_string(*Seconds) : "") + "; HttpOnly; SameSite=Strict" + (IsEncrypted() ? "; Secure" : "");
 	}
 
 } // namespace Strata::Server::Session

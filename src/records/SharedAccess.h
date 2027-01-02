@@ -17,6 +17,7 @@ namespace Strata::Core
 	struct FAccessPlan;
 	struct FSettings;
 	struct FDeletionsUnderWay;
+	struct FFollowedNames;
 
 	class FSharedAccess
 	{
@@ -71,6 +72,16 @@ namespace Strata::Core
 			const std::scoped_lock<std::mutex> Lock(Mutex);
 			LatestDeletions = std::move(Deletions); // untested: without it everyone reads them for themselves, which only takes longer
 		}
+		std::shared_ptr<const FFollowedNames> Followed() const
+		{
+			const std::scoped_lock<std::mutex> Lock(Mutex);
+			return LatestFollowed;
+		}
+		void KeepFollowed(std::shared_ptr<const FFollowedNames> Names)
+		{
+			const std::scoped_lock<std::mutex> Lock(Mutex);
+			LatestFollowed = std::move(Names); // untested: as above
+		}
 
 	private:
 		std::atomic<uint64_t> Changes{1};
@@ -78,6 +89,7 @@ namespace Strata::Core
 		std::unordered_map<st_id, std::shared_ptr<const FAccessPlan>> Plans{}; // by user
 		std::shared_ptr<const FSettings> LatestSettings{};
 		std::shared_ptr<const FDeletionsUnderWay> LatestDeletions{};
+		std::shared_ptr<const FFollowedNames> LatestFollowed{};
 	};
 
 } // namespace Strata::Core

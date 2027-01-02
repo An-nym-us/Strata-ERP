@@ -8,6 +8,7 @@
 #include "access/PublicDemo.h"
 #include "access/RoleRights.h"
 #include "basics/Values.h"
+#include "basics/Text.h"
 #include "models/Field.h"
 #include "records/Environment.h"
 #include "settings/Settings.h"
@@ -22,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata::Core
@@ -124,6 +126,17 @@ namespace Strata::Core
 		{ return PassesRoles(Strata::FEnv(&Env->SudoAbi), Rights, Roles); });
 	}
 
+	bool KeepsOutUnknown(FEnv* Env, const std::vector<std::string>& Roles)
+	{
+		// access: whether a role is there at all is asked as the system, and nobody is told
+		const Strata::FEnv SystemEnv(&RequirePointed(Env).SudoAbi);
+		return !Env->bAsSystem && std::ranges::any_of(Roles, [&](const std::string& Entry)
+		{
+			const std::string Name(Trimmed(std::string_view(Entry).substr(Entry.starts_with('!') ? 1 : 0)));
+			return Entry.starts_with('!') && !SwitchFor(Env, Name) && SystemEnv.Ref(Name, false).Model() != "res.groups";
+		});
+	}
+
 	uint8_t RightsOverAccess(FEnv* Env)
 	{
 		const Strata::FEnv Api(RequirePointed(Env).Raw());
@@ -189,6 +202,22 @@ namespace Strata::Core
 		}
 		return HoldsAtWork(Env, [&](const FRights& Rights)
 		{ return Rights.Shows(Model, Field); }, true);
+	}
+
+	std::vector<std::pair<std::string, std::string>> ChoicesShown(FEnv* Env, const FModelClass* Model, const FField& Field)
+	{
+		std::vector<std::pair<std::string, std::string>> Out;
+		const bool bModels = (Field.ModelsWith != 0U) || Field.Type == ST_F_REFERENCE;
+		for (const auto& [Value, Label] : Field.Selection)
+		{
+			const FModelClass* const Target = bModels ? RequirePointed(Env).ModelRegistry->Get(FindPermanentName(Value)) : nullptr;
+			if (bModels && ((Target == nullptr) || !IsOperationAllowed(Env, Target, ST_PERM_READ)))
+			{
+				continue;
+			}
+			Out.emplace_back(Value, (Field.ModelsWith != 0U) && (Target != nullptr) ? DeclaredText(Target, "model", Target->Description) : DeclaredText(Model, "selection." + NameToText(Field.Name) + "." + Value, Label));
+		}
+		return Out;
 	}
 
 	bool HasGroup(FEnv* Env, std::string_view Xmlid)

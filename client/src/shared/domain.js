@@ -1,7 +1,7 @@
 // Search conditions, written as Odoo and the server write them: a list where
 // conditions side by side must all hold, and '|', '&', '!' stand before what
 // they apply to.
-import { faceOf, valueOfFace } from '../server/moments.js'
+import { faceOf, toServerText, valueOfFace } from '../server/moments.js'
 
 // The lists among these that hold something. A condition is always a list: anything else
 // (a number, a text, an object) is refused rather than read letter by letter.
@@ -87,11 +87,15 @@ function setPart(wall, part) {
 }
 
 // 'today', 'now', 'today +7d', 'now -2H', 'today =1d -1m' (when last month began): the moments Odoo 19 lets a condition
-// name, worked out on the person's clock, one step after the other. Anything else is null.
+// name, worked out on the person's clock, one step after the other. Anything else is null, and so is what ends in a year
+// that is not written with four digits.
 export function relativeMoment(text, type, now = Date.now()) {
   const match = /^(today|now)((?:\s*(?:[+-]\s*\d+[HdwmyM]|=\d+[dm]|=monday))*)$/u.exec(String(text))
   if (!match) {
     return null
+  }
+  if (text === 'now' && type === 'datetime') {
+    return toServerText(now) // not by the clock on the wall, which shows an hour twice when it is set back
   }
   const wall = new Date(faceOf(now)) // its UTC parts are what the person's clock shows
   if (match[1] === 'today') {
@@ -111,17 +115,30 @@ export function relativeMoment(text, type, now = Date.now()) {
       wall.setUTCDate(wall.getUTCDate() + (by * UNIT[unit]))
     }
   }
-  return valueOfFace(wall.getTime(), type)
+  const year = wall.getUTCFullYear()
+  return year >= 1000 && year <= 9999 ? valueOfFace(wall.getTime(), type) : null
 }
 
-// Conditions with the moments they name ('today') worked out, for the fields that are dates.
-export function dated(domain, fields, now) {
+// Conditions with the moments they name ('today') worked out. `kindOf` says what a condition is asked of: 'date', 'datetime',
+// or '' where its value is to stay as it is.
+function withMoments(domain, kindOf, now) {
   return domain.map((item) => {
-    const field = Array.isArray(item) && item.length === 3 && Object.hasOwn(fields, item[0]) ? fields[item[0]] : null
-    const moment = field && (field.type === 'date' || field.type === 'datetime') ? relativeMoment(item[2], field.type, now) : null
+    const kind = Array.isArray(item) && item.length === 3 ? kindOf(item) : ''
+    const moment = kind ? relativeMoment(item[2], kind, now) : null
     return moment === null ? item : [item[0], item[1], moment]
   })
 }
+
+const MOMENTS = ['date', 'datetime']
+const COMPARING = ['=', '!=', '<', '<=', '>', '>=']
+
+// The same for the fields that are dates.
+export const dated = (domain, fields, now) => withMoments(domain, ([name]) => (Object.hasOwn(fields, name) && MOMENTS.includes(fields[name].type) ? fields[name].type : ''), now)
+
+// The same where the fields are not at hand, as those of the records a link leads to: a text that is compared is taken for
+// the day it names. The server reads a day for a field that holds moments too, as midnight in UTC, but no moment for one that
+// holds days.
+export const datedAsDays = (domain) => withMoments(domain, ([, operator]) => (COMPARING.includes(operator) ? 'date' : ''))
 
 // The conditions of one group of a grouping: `value` as the server gave it, `by` the part of a
 // date grouped by ('month'), whose value is when it starts. For a moment (`type` datetime) that is

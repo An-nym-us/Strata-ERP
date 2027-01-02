@@ -5,7 +5,6 @@
 #include "StockSteps.h"
 #include "StockBrought.h"
 #include "StockChain.h"
-#include "StockPackageParts.h"
 #include "Strata/Base.h"
 #include "Strata/Model.h"
 #include "stock/StockEngineParts.h"
@@ -79,21 +78,6 @@ namespace
 		return Quantity;
 	}
 
-	// Splits the lines off their move into one of their own, no draft any more: the move asks for so much less.
-	FRecordset SplitLinesOff(const FRecordset& Move, const FRecordset& Lines, const FVals& Extra, bool bSameAfter)
-	{
-		const FEnv Env = Move.Env();
-		const FRecordset Part = SplitOff(Move, QuantityOf(Lines), Extra, bSameAfter);
-		Base::Write(Part, Env.Vals({{"state", "confirmed"}}));
-		FVals Values = Env.Vals({{"move_id", FValue::Ref(Part.Id())}});
-		if (Extra.Has("location_dest_id"))
-		{
-			Values.Set("location_dest_id", Extra.Get("location_dest_id"));
-		}
-		Base::Write(Lines, Values); // its hook has both moves and their transfer follow
-		return Part;
-	}
-
 	// Refuses a line that takes goods from a place where they wait for their order, when they are not held for its move:
 	// they are another order's. What is lost or found by a count, or scrapped, is so whoever it was for.
 	void RequireOwnGoods(const FRecordset& Line)
@@ -109,9 +93,22 @@ namespace
 
 namespace StockEngine
 {
+	FRecordset SplitLinesOff(const FRecordset& Move, const FRecordset& Lines, const FVals& Extra, bool bSameAfter)
+	{
+		const FEnv Env = Move.Env();
+		const FRecordset Part = SplitOff(Move, QuantityOf(Lines), Extra, bSameAfter);
+		Base::Write(Part, Env.Vals({{"state", "confirmed"}}));
+		FVals Values = Env.Vals({{"move_id", FValue::Ref(Part.Id())}});
+		if (Extra.Has("location_dest_id"))
+		{
+			Values.Set("location_dest_id", Extra.Get("location_dest_id"));
+		}
+		Base::Write(Lines, Values); // its hook has both moves and their transfer follow
+		return Part;
+	}
+
 	void RequireStepRules(const FRecordset& Lines)
 	{
-		const bool bPackages = UsesPackages(Lines.Env());
 		for (const FRecordset&& Line : Lines)
 		{
 			// The rules of a step are for its way on: a pick taken back starts where goods wait for their order.
@@ -123,19 +120,10 @@ namespace StockEngine
 				throw FError(FLocText::Format(LOCTEXT("PickFromShelves", "A pick takes goods off the shelves: what lies at \"{0}\" was picked already."), NameForUser(Line.Env(), Line.Sudo().Related("location_id"))));
 			}
 			RequireOwnGoods(Line);
-			if (Step == "inspect" && Line.Get("inspection_result").IsNull())
-			{
-				throw FError(LOCTEXT("NotInspected", "Say of each line whether its goods are accepted or rejected."));
-			}
 			// access: a setting of the line's own operation type, for the refusal alone
 			if (!bBack && ValueIn(Line.Sudo().Related("move_id").Related("picking_type_id"), "package_required").AsBool() && Line.Get("result_package_id").IsNull())
 			{
 				throw FError(FLocText::Format(LOCTEXT("NotPacked", "Put \"{0}\" into a package: everything leaves this step in one."), NameForUser(Line.Env(), Line.Sudo().Related("product_id"))));
-			}
-			// From the shelves, where a warehouse picks and ships in one step, a package may be opened; so may one nobody is shown.
-			if (bPackages && Step == "ship" && bWaiting && !Line.Get("package_id").IsNull() && IdIn(Line, "result_package_id") != IdIn(Line, "package_id"))
-			{
-				throw FError(FLocText::Format(LOCTEXT("ShipWholePackages", "Package \"{0}\" is not opened at the door: ship it whole, or take it back to be packed again."), NameForUser(Line.Env(), Line.Sudo().Related("package_id"))));
 			}
 		}
 	}
@@ -363,16 +351,6 @@ FVals FStepsPicking::ActionNextTransfer_Implementation()
 	}
 	Opened.Set("res_ids", FValue::Ids(Next));
 	return Opened;
-}
-
-bool FStepsPicking::ActionAcceptAll_Implementation()
-{
-	RequireMayChangeTransfers(*this);
-	const FRecordset Lines = AllLinked(Unfinished(AllLinked(*this, "move_ids")), "move_line_ids");
-	Base::Write(Lines.Filtered([](const FRecordset& Line)
-	{ return Line.Get("inspection_result").IsNull(); }),
-	            Env().Vals({{"inspection_result", "accepted"}}));
-	return true; // untested (return false): the screens read the record again whatever a button answers
 }
 
 #undef LOCTEXT_NAMESPACE

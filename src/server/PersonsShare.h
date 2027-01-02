@@ -107,6 +107,11 @@ namespace Strata::Server
 	inline constexpr int MostSessionOfOne = 6;
 	Core::FFairTurns& SessionTurns();
 
+	// How many looks (POST /api/live) are answered at the same moment, so that what people do themselves never waits behind a
+	// crowd of screens that only look: as many as the computer has cores, since a look waits for the database most of its time,
+	// and a quarter of them for one person. One too many is told to come again.
+	Core::FFairTurns& LookTurns();
+
 	// How many large bodies (uploads) are read from one person at a time, as each holds a thread for as long as it takes to
 	// arrive; a browser sends six at once. As many more of theirs wait for these, GSharePatienceMs at the most.
 	inline constexpr int MostReadOfOne = 8;

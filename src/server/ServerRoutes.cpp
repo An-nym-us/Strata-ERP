@@ -2,6 +2,8 @@
 #include "server/ServerRoutes.h"
 #include "Strata/Sdk.h"
 #include "Strata/Server.h"
+#include "basics/Asker.h"
+#include "basics/HeldMemory.h"
 #include "login/Auth.h"
 #include "models/ModelClass.h"
 #include "server/ServerActions.h"
@@ -20,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,7 +49,7 @@ namespace Strata::Server
 
 	TListView<const FKnownPath> KnownPaths()
 	{
-		static constexpr auto Names = std::to_array<FKnownPath>({{.First = "actions", .Rest = {"/<id>"}}, {.First = "certificate", .Rest = {"", "/forget"}}, {.First = "debug", .Rest = {"/screen", "/record", "/view"}}, {.First = "apps", .Rest = {"", "/look", "/<app>/install", "/<app>/upgrade", "/<app>/what_goes", "/<app>/uninstall", "/<app>/run_anyway"}}, {.First = "files", .Rest = {"", "/<id>", "/<id>/<what>"}}, {.First = "live", .Rest = {""}}, {.First = "mcp", .Rest = {""}}, {.First = "menus", .Rest = {""}}, {.First = "models", .Rest = {"", "/<model>", "/<model>/call/<method>"}}, {.First = "rpc", .Rest = {"", "/atomic"}}, {.First = "screens", .Rest = {""}}, {.First = "sheets", .Rest = {"/read", "/write"}}});
+		static constexpr auto Names = std::to_array<FKnownPath>({{.First = "actions", .Rest = {"/<id>"}}, {.First = "certificate", .Rest = {"", "/forget"}}, {.First = "debug", .Rest = {"/screen", "/record", "/view", "/view/try", "/view/save"}}, {.First = "apps", .Rest = {"", "/look", "/<app>/install", "/<app>/upgrade", "/<app>/what_goes", "/<app>/changes", "/<app>/uninstall", "/<app>/kept", "/<app>/delete_kept", "/<app>/run_anyway"}}, {.First = "files", .Rest = {"", "/<id>", "/<id>/<what>"}}, {.First = "live", .Rest = {""}}, {.First = "mcp", .Rest = {""}}, {.First = "menus", .Rest = {""}}, {.First = "models", .Rest = {"", "/<model>", "/<model>/call/<method>"}}, {.First = "rpc", .Rest = {"", "/atomic"}}, {.First = "screens", .Rest = {""}}, {.First = "sheets", .Rest = {"/read", "/write"}}});
 		return Detail::ListOf(Names.data(), Names.size());
 	}
 
@@ -133,34 +136,42 @@ namespace Strata::Server
 					return *Followed;
 				}
 			}
-			FRequest ClientRequest(Who);
-			if (Parts.at(1) != "models")
-			{
-				RefuseRequest(404, NoSuchPath(Parts.at(1)));
-			}
-
-			FModelClass* Model = FindModel(ClientRequest, Parts.at(2));
 			const std::string& Action = Parts.at(3);
-			const bool bCall = Action == "call" && Parts.size() == 5;
-			const bool bPlainAction = Parts.size() == 4 && IsBuiltIn(Action);
-			if (!bCall && !bPlainAction)
+			const bool bOnlyReads = bPost && Parts.size() == 4 && OnlyReads(Action);
+			FJson Out;
+			WorkInRequest(Who, bOnlyReads, [&](FRequest& ClientRequest)
 			{
-				RefuseRequest(404, "a model has search, search_read, count, read, create, write, unlink, copy, default_get, fields_get, get_views, linked_counts, name_search, onchange, check_save, exists, read_group, resequence, export, import, print and call/<method>; there is no '" + NameForMessage(Action) + "'");
-			}
-			if (!bPost)
-			{
-				RefuseRequest(405, "use POST for '" + Action + "'");
-			}
+				if (Parts.at(1) != "models")
+				{
+					RefuseRequest(404, NoSuchPath(Parts.at(1)));
+				}
 
-			const FJson In = ParseBody(Body);
-			const FJson Out = RunActionInContext(ClientRequest, Model, bCall ? "call/" + Parts.at(4) : Action, In); // a call takes a context like any action
-			ClientRequest.KeepChanges();
-			return Reply(Out);
+				FModelClass* Model = FindModel(ClientRequest, Parts.at(2));
+				const bool bCall = Action == "call" && Parts.size() == 5;
+				const bool bPlainAction = Parts.size() == 4 && IsBuiltIn(Action);
+				if (!bCall && !bPlainAction)
+				{
+					RefuseRequest(404, "a model has search, search_read, count, read, create, write, unlink, copy, default_get, fields_get, get_views, linked_counts, name_search, new_id, onchange, check_save, exists, read_group, resequence, export, import, print and call/<method>; there is no '" + NameForMessage(Action) + "'");
+				}
+				if (!bPost)
+				{
+					RefuseRequest(405, "use POST for '" + Action + "'");
+				}
+
+				const FJson In = ParseBody(Body);
+				const std::string Asked = bCall ? "call/" + Parts.at(4) : Action; // a call takes a context like any action
+				{
+					const Core::FAskedFor Reading(AskerOfReading(Asked));
+					Out = RunActionInContext(ClientRequest, Model, Asked, In);
+				}
+				ClientRequest.KeepChanges();
+			});
+			return bOnlyReads ? Reply(Out) : ReplyOfDone(Out);
 		}
 
 	} // namespace
 
-	FReply Route(const Core::Auth::FWho& Who, const std::string& Method, const std::string& Path, const std::string& Body)
+	FReply Route(const Core::Auth::FWho& Who, const std::string& Method, const std::string& Path, const std::string& Body, int64_t Asker)
 	{
 		const std::vector<std::string> Parts = SplitPath(Path);
 		const bool bGet = Method == "GET";
@@ -170,7 +181,7 @@ namespace Strata::Server
 			RefuseRequest(405, "use GET or POST");
 		}
 		// A path missing from KnownPaths() is never reached, so no path can be left off the list the tests walk.
-		// untested: the code below says the same of every path that is in neither
+		// untested (never so; without; >= as >): the code below says the same of every path that is in neither
 		if (Parts.size() >= 2 && !IsKnownPath(Parts.at(1)))
 		{
 			RefuseRequest(404, NoSuchPath(Parts.at(1))); // untested: as above
@@ -185,7 +196,7 @@ namespace Strata::Server
 			{
 				RefuseRequest(405, "use POST to ask what is different");
 			}
-			return AnswerLive(Who, Body);
+			return AnswerLive(Who, Body, Asker);
 		}
 
 		if ((Parts.size() == 2 && (Parts.at(1) == "menus" || Parts.at(1) == "screens" || Parts.at(1) == "apps")) || (Parts.size() == 3 && Parts.at(1) == "actions"))

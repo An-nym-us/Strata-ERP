@@ -3,9 +3,11 @@
 #pragma once
 
 #include "storage/PostgresQuery.h"
+#include "storage/PostgresSavepoints.h"
 
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -21,6 +23,31 @@ namespace Strata::Core
 		using FError::FError;
 		[[nodiscard]] const char* what() const noexcept override;
 	};
+	// What is said where a connection could not be made.
+	inline constexpr const char* NoConnection = "could not connect to PostgreSQL: the server's log says why";
+	// Whether it is that PostgreSQL could not be reached. An error that comes through a method of a model has its words left and no
+	// longer its type.
+	bool IsNoConnection(const FError& Problem) noexcept;
+
+	// What is said where a connection broke while it was in use.
+	inline constexpr const char* ConnectionLost = "the connection to the database was lost: whether this was done is not known";
+	// A connection broke while it was in use, maybe with a COMMIT that was carried out; what libpq said is in the log alone. Not
+	// answered as FNoConnection is, after which nothing was done: a program that asked again would do it twice.
+	struct FConnectionLost : FFault
+	{
+		FConnectionLost();
+		[[nodiscard]] const char* what() const noexcept override;
+	};
+	// Whether it is that: by its words, which are always the same and are left where the type is not (IsNoConnection).
+	bool IsConnectionLost(const FError& Problem) noexcept;
+
+	// How long the computer PostgreSQL runs on may be silent before a connection to it is taken for broken. `Short` is for what
+	// people wait for; `Long` for what makes, copies, restores and removes whole databases, which a short silence is not to end.
+	enum class ESilence : uint8_t
+	{
+		Short,
+		Long
+	};
 
 	// How many connections to PostgreSQL this program holds open now, any database's: what the monitor hub is told.
 	int64_t PostgresConnectionsOpen() noexcept;
@@ -28,20 +55,29 @@ namespace Strata::Core
 	class FPostgresConnection
 	{
 	public:
-		// `bFirst`: the connection that opens the database; it creates what Strata itself needs.
-		FPostgresConnection(const std::string& Settings, const std::string& Schema, bool bFirst);
+		// `bFirst`: the connection that opens the database; it creates what Strata itself needs. `bReads`: one to a database that
+		// is only read from; it refuses every change, whatever PostgreSQL would let it do there, waits no longer than a second for
+		// what others hold, and is done with once an answer took too long (GiveUpReadingAfter): the main one can be asked instead.
+		FPostgresConnection(const std::string& Settings, const std::string& Schema, bool bFirst, bool bReads = false);
 
 		// One that looks at the server from outside any Strata: nothing is made ready in the database it is connected to, and
 		// nothing there can stand in for PostgreSQL's own.
-		explicit FPostgresConnection(const std::string& Settings);
+		explicit FPostgresConnection(const std::string& Settings, ESilence Silence = ESilence::Long, bool bReads = false);
 		FPostgresConnection(const FPostgresConnection&) = delete;
 		FPostgresConnection& operator=(const FPostgresConnection&) = delete;
 		FPostgresConnection(FPostgresConnection&&) = delete;
 		FPostgresConnection& operator=(FPostgresConnection&&) = delete;
 		~FPostgresConnection() = default;
 
-		// Begins a transaction, and asks in the same message what changes the database had noted until then.
+		// Begins a transaction that nobody changes the classes under, and asks in the same message what changes the database had
+		// noted until then and which classes it is worked with.
 		void Begin();
+		// Begins one that is told neither and holds nobody off who would change the classes.
+		void BeginBeside();
+		[[nodiscard]] int64_t ClassesNumber() const noexcept
+		{
+			return Classes;
+		}
 		// What Begin() was told: the numbers of the transactions that changed a watched table, as one text.
 		[[nodiscard]] const std::string& ChangesNoted() const noexcept
 		{
@@ -52,10 +88,11 @@ namespace Strata::Core
 		{
 			return PQtransactionStatus(Handle.get()) == PQTRANS_INERROR;
 		}
-		// Still connected, and in no transaction.
+		// Still connected, in no transaction, and nothing was stopped on it: a stop that comes late would meet the next statement. One that
+		// was silent for too long still has an answer coming.
 		[[nodiscard]] bool IsIdle() const noexcept
 		{
-			return PQstatus(Handle.get()) == CONNECTION_OK && PQtransactionStatus(Handle.get()) == PQTRANS_IDLE;
+			return !bStopped && PQstatus(Handle.get()) == CONNECTION_OK && PQtransactionStatus(Handle.get()) == PQTRANS_IDLE;
 		}
 
 		// Until the transaction that is open ends, no time limit set for the server, the database or the user ends it, a
@@ -69,6 +106,8 @@ namespace Strata::Core
 		// Each distinct statement is prepared once on the server and then reused. With `bBinary` the
 		// answer comes in binary form, which ValueAt() and IdAt() read as well as text, and faster.
 		FQueryResult RunPrepared(FSqlView Sql, const FParams& Params, const char* Doing, bool bBinary = false);
+		// Every statement is prepared anew from here on: one that answered in a column's former type is refused by the server.
+		void ForgetPrepared();
 		// Something that stops the statement under way on this connection when called, from any thread, also once the
 		// connection is gone; what was asked then fails.
 		[[nodiscard]] std::function<void()> Stopper() const;
@@ -80,7 +119,17 @@ namespace Strata::Core
 		// One that may fail: whether it did is for the caller to see in the answer, or not to care about.
 		FQueryResult TryStatement(FSqlView Sql)
 		{
-			return FQueryResult(PQexec(Handle.get(), std::string(Sql.Text()).c_str()));
+			SendSavepoints();
+			return WholeAnswer(PQsendQuery(Handle.get(), std::string(Sql.Text()).c_str()));
+		}
+		// Savepoints inside the transaction that is open. PostgreSQL hears of one with the first statement after it.
+		void Savepoint(const std::string& Name);
+		void RollbackTo(const std::string& Name);
+		void Release(const std::string& Name);
+		// The transaction ends, and every savepoint with it.
+		void ForgetSavepoints() noexcept
+		{
+			Savepoints.Forget();
 		}
 		// Sends a COPY ... FROM STDIN and the data it loads.
 		void CopyIn(FSqlView Sql, const std::string& Data, const char* Doing);
@@ -95,11 +144,35 @@ namespace Strata::Core
 
 	private:
 		void RefuseSchemasOthersMayWrite();
+		void PrepareTables(); // those that belong to no model
 		void PrepareFunctions();
-		void PrepareNoted();
+		FQueryResult BeginAsking(std::initializer_list<const char*> First, FSqlView Question);
+		FQueryResult LastOfPipeline();
+		// Before anything else is sent.
+		void SendSavepoints()
+		{
+			if (!Savepoints.IsEmpty())
+			{
+				TellSavepoints();
+			}
+		}
+		void TellSavepoints();
+		// The next part of the answer to what was sent; null after the last, and from one that was silent for too long.
+		FQueryResult NextAnswer();
+		// The last part, once all of them came: what libpq's PQexec gives. Null when it did not come, or nothing was sent (`Sent` 0).
+		FQueryResult WholeAnswer(int Sent);
+		// Sends a statement and its values; 1 when it went out.
+		int SendWithParams(FSqlView Sql, const FParams& Params, const char* Doing, bool bBinary);
 		const std::string& PreparedName(FSqlView Sql, const char* Doing);
-		// Throws unless the statement went well.
+		// Waits until more of the answer is there. Stops the statement when whoever asked for it has left meanwhile (1049), and gives
+		// up on a database that is only read from once it was silent for too long (GiveUpReadingAfter).
+		void WaitForAnswer();
+		// Tells the server that nobody waits for the statement under way any more. One that hangs is not waited for longer than a second.
+		void StopStatement();
+		// Throws unless the statement went well; without a result it did not.
 		void Check(const PGresult* Result, const char* Doing) const;
+		// Whether a statement failed as the connection broke, by the code PostgreSQL gave for it, null when it gave none.
+		[[nodiscard]] bool IsBroken(const char* SqlState) const noexcept;
 		// What libpq says went wrong, on one line, for the log.
 		[[nodiscard]] std::string Message() const;
 
@@ -113,8 +186,13 @@ namespace Strata::Core
 			}
 		};
 		std::unique_ptr<PGconn, FCloseConnection> Handle;
+		const bool bOnlyReads;
+		bool bTooSilent = false; // an answer took too long: nothing is asked or waited for here any more
 		FPreparedStatements Prepared{};
 		std::string Noted{};
+		int64_t Classes = 0;   // 0: this transaction was not told
+		bool bStopped = false; // a statement was stopped for want of anybody waiting for it
+		FWaitingSavepoints Savepoints{};
 	};
 
 } // namespace Strata::Core

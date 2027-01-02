@@ -197,12 +197,16 @@
 
 button.bar-link,
 button.bar-drop-item {
-  width: 100%;
   border: 0;
   background: none;
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+/* As wide as its list; one in the bar itself (Studio) is as wide as its words. */
+button.bar-drop-item {
+  width: 100%;
 }
 
 /* The login and new-password screens: one card in the middle of the page. */

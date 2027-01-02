@@ -26,8 +26,11 @@ export class ApiError extends Error {
     this.code = code
     this.kind = kind // what the client is to do about it ("LosesOwnAccess": ask the person, then save anyway)
     this.details = details // what the server said about the refusal ("ChangedMeanwhile": theirs, by)
+    this.unanswered = false // no answer of Strata's came, or only that there is none now (503): whether what was asked was done is not known
+    this.mayBeDone = false // the same of a change the person asked for: they are told so until they have seen it (`attempt` in store.js)
   }
 }
+const unanswered = (message) => Object.assign(new ApiError(message, 0), { unanswered: true })
 
 // What a refusal means for the session: it is over (the login screen comes back), or the
 // server wants a new password before anything else.
@@ -53,16 +56,32 @@ function headersOf(body, byItself) {
   }
 }
 
-// The error a refusal is thrown as, once the session knows of it.
-function errorOf(status, data) {
+// The error a refusal is thrown as, once the session knows of it. `asker`: who was logged in when it was asked. An answer that comes
+// once somebody else is, or the same person anew, says nothing about their login.
+function errorOf(status, data, asker) {
   const error = (data && data.error) || {}
-  noteRefusal(status, error.code || '')
-  return new ApiError(error.message || `The server answered ${status}`, status, error.code || '', error.name || '', error.details || null)
+  if (session.user === asker) {
+    noteRefusal(status, error.code || '')
+  }
+  const refusal = new ApiError(error.message || `The server answered ${status}`, status, error.code || '', error.name || '', error.details || null)
+  // A 503 says that nothing can be answered now, whoever says it. What stands before a server answers for one that is away, each with
+  // a status of its own (502, 522, ...); Strata's own say why. One of these is that the connection to the database was lost, after
+  // which the server does not know either whether it was done.
+  return Object.assign(refusal, { unanswered: status === 503 || (status >= 500 && (error.name === 'connection_lost' || !error.message)) })
+}
+
+// What was asked last counts: an answer nobody waits for any more is no trouble to tell anybody of (`attempt` in store.js).
+export const OVERTAKEN = 'overtaken'
+function refuseOvertaken(signal) {
+  if (signal && signal.aborted && signal.reason?.name !== 'TimeoutError') { // after a while without an answer there is none
+    throw new ApiError('Something else was asked meanwhile.', 0, OVERTAKEN)
+  }
 }
 
 // `quiet`: asked for by nobody in particular (once a minute), so the bar shows no line for it. `byItself`: and the window asked
-// it, not the person, so their login does not last longer for it.
-async function send(method, path, body, quiet = false, byItself = false) {
+// it, not the person, so their login does not last longer for it. `signal` (AbortSignal): the answer is not waited for once it says so.
+async function send(method, path, body, quiet = false, byItself = false, signal = undefined) {
+  const asker = session.user
   let response
   let data = null
   session.pending += quiet ? 0 : 1
@@ -72,20 +91,26 @@ async function send(method, path, body, quiet = false, byItself = false) {
         method,
         headers: headersOf(body, byItself),
         body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
+        signal,
       })
     } catch {
-      throw new ApiError('The server cannot be reached. Is "strata serve" running?', 0)
+      refuseOvertaken(signal)
+      throw unanswered('The server cannot be reached. Is "strata serve" running?')
     }
     try {
       data = await response.json()
     } catch {
-      // an answer without JSON: the status says what happened
+      refuseOvertaken(signal)
+      if (response.ok) {
+        throw unanswered('The answer of the server was cut off.')
+      }
+      // a refusal without JSON: the status says what happened
     }
   } finally {
     session.pending -= quiet ? 0 : 1
   }
   if (!response.ok) {
-    throw errorOf(response.status, data)
+    throw errorOf(response.status, data, asker)
   }
   return data
 }
@@ -94,11 +119,16 @@ async function send(method, path, body, quiet = false, byItself = false) {
 function spoken(body = {}) {
   return session.lang ? { ...body, context: { ...(body.context || {}), lang: session.lang } } : body
 }
-// With the time zone as well, for what counts by days: they begin when they do where the person is.
+// With the time zone as well, for what counts by days or writes a moment out: both go by the clock where the person is.
 const there = (body) => ({ ...body, context: { ...(body.context || {}), tz: zoneName() } })
 
 // The body a question to a model is sent with.
-const bodyOf = (action, body) => spoken(['read_group', 'export', 'import'].includes(action) ? there(body) : body)
+const bodyOf = (action, body) => spoken(['read_group', 'export', 'import', 'print'].includes(action) ? there(body) : body)
+
+const CHANGES = /^(?:call\/|copy$|create$|import$|resequence$|run_action$|unlink$|write$)/u // the actions that may change something
+
+// The problem, which says whether one of these actions may have been done all the same.
+const notedOf = (problem, actions) => Object.assign(problem, { mayBeDone: problem.unanswered && problem.status !== 503 && actions.some((action) => CHANGES.test(action)) })
 
 export const api = {
   whoami: () => send('GET', '/session'),
@@ -162,13 +192,21 @@ export const api = {
   action: (id) => (session.lang ? send('POST', `/actions/${id}`, spoken()) : send('GET', `/actions/${id}`)),
   // search, count, read, create, write, unlink, default_get, name_search,
   // onchange, read_group, get_views, export, import, and `call/<method>`.
-  model: (model, action, body, quiet) => send('POST', `/models/${encodeURIComponent(model)}/${action}`, bodyOf(action, body), quiet, quiet),
+  model: async (model, action, body, quiet, signal) => {
+    try {
+      return await send('POST', `/models/${encodeURIComponent(model)}/${action}`, bodyOf(action, body), quiet, quiet, signal)
+    } catch (problem) {
+      throw quiet ? problem : notedOf(problem, [action])
+    }
+  },
   // What a model is: its fields for this person, and `name_field`, the one its records are called by, where they may see it.
   describe: (model) => send('GET', `/models/${encodeURIComponent(model)}`, undefined, true),
   bodyOf,
   // Several calls, each [model, action, body], in one transaction: all of them are kept, or none. Gives their answers in order.
   together: async (calls) => {
-    const said = await send('POST', '/rpc/atomic', calls.map(([model, action, body], id) => ({ jsonrpc: '2.0', id, method: `${model}.${action}`, params: bodyOf(action, body) })))
+    const said = await send('POST', '/rpc/atomic', calls.map(([model, action, body], id) => ({ jsonrpc: '2.0', id, method: `${model}.${action}`, params: bodyOf(action, body) }))).catch((problem) => {
+      throw notedOf(problem, calls.map(([, action]) => action))
+    })
     const answers = [].concat(said) // a refusal of the whole is no list
     const failed = answers.filter((one) => one.error)
     if (failed.length) {
@@ -177,6 +215,10 @@ export const api = {
     }
     return answers.map((one) => one.result)
   },
+  // A screen's XML and what was changed of it, for who may change views (debug/view-editing.js). `screen`: { model, view_type, view_id }.
+  screenXml: (screen) => send('POST', '/debug/view', spoken(screen)),
+  tryScreenXml: (screen, arch) => send('POST', '/debug/view/try', spoken({ ...screen, arch }), true),
+  saveScreenXml: (screen, arch, version) => send('POST', '/debug/view/save', spoken({ ...screen, arch, version })),
   // What is different now on the screens that are open (live.js).
   live: (body) => send('POST', '/live', body, true),
   // The apps of the server, for administrators; what changes them ('look', 'sale/install') answers the new list.

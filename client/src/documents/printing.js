@@ -5,7 +5,12 @@ import { saveFile } from '../shared/exchange.js'
 import { attempt, offerUndo } from '../shared/store.js'
 import { t } from '../shared/texts.js'
 
-export const print = (model, ids, document) => attempt(async () => saveFile(await api.model(model, 'print', { ids, document })))
+// Whether they were.
+export const print = (model, ids, document) =>
+  attempt(async () => {
+    saveFile(await api.model(model, 'print', { ids, document }))
+    return true
+  })
 
 // A record's document as a file nobody has yet: { id, name, kind, size }, as a file just added is.
 export const printedFile = (model, id, document) => api.model(model, 'print', { ids: [id], document, keep: true })

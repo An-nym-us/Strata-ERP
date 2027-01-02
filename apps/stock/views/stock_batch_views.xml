@@ -55,7 +55,7 @@
                 <field name="batch_id" optional="hide" readonly="1"/>
                 <field name="walk_name" readonly="1"/>
                 <field name="product_id" readonly="1"/>
-                <field name="lot_id" groups="stock.group_production_lot" readonly="1"/>
+                <field name="lot_id" groups="stock.group_production_lot" readonly="1" invisible="not lot_id"/>
                 <field name="past_date" groups="stock.group_production_lot" readonly="1"/>
                 <field name="package_id" groups="stock.group_tracking_lot" readonly="1"/>
                 <field name="slots" readonly="1"/>
@@ -87,6 +87,30 @@
         <field name="view_mode">list</field>
         <field name="domain">[('line_id', '=', active_id)]</field>
     </record>
+    <!-- What the transfers of a round take at one stop: where somebody took the goods from another shelf, they say so here. -->
+    <record id="view_picking_batch_stop_lines" model="ir.ui.view">
+        <field name="name">stock.move.line.batch.stop.list</field>
+        <field name="model">stock.move.line</field>
+        <field name="priority">95</field>
+        <field name="arch" type="xml">
+            <list editable="bottom" create="0" delete="0">
+                <field name="picking_id" readonly="1"/>
+                <field name="product_id" readonly="1"/>
+                <field name="location_id" domain="[('usage', '=', 'internal')]"/>
+                <field name="lot_id" groups="stock.group_production_lot"/>
+                <field name="package_id" groups="stock.group_tracking_lot"/>
+                <field name="quantity"/>
+                <field name="uom_id" readonly="1"/>
+                <field name="picked"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_picking_batch_stop_lines" model="ir.actions.act_window">
+        <field name="name">Lines Taken Here</field>
+        <field name="res_model">stock.move.line</field>
+        <field name="view_mode">list</field>
+        <field name="view_id" ref="view_picking_batch_stop_lines"/>
+    </record>
     <record id="view_picking_batch_line_form" model="ir.ui.view">
         <field name="name">stock.picking.batch.line.form</field>
         <field name="model">stock.picking.batch.line</field>
@@ -96,6 +120,7 @@
                     <button name="action_pick_all" string="All picked" type="object" class="btn-primary" invisible="pick_state == 'picked' or changed" help="All that is asked for here is in the slots."/>
                     <button name="action_pick_none" string="Put back" type="object" invisible="pick_state == 'to_pick'" help="Nothing of this is on the cart."/>
                     <button name="%(action_picking_batch_line_slots)d" string="Share out by slot" type="action" help="Say yourself who goes short."/>
+                    <button name="action_stop_lines" string="Another Shelf" type="object" groups="stock.group_stock_multi_locations" invisible="pick_state == 'picked'" help="The goods are taken from another place than this one."/>
                     <field name="pick_state" widget="statusbar"/>
                 </header>
                 <sheet>
@@ -182,6 +207,7 @@
                 <separator/>
                 <filter name="to_do" string="To Do" domain="[('state', 'in', ['draft', 'in_progress'])]"/>
                 <filter name="in_progress" string="In Progress" domain="[('state', '=', 'in_progress')]"/>
+                <filter name="waves" string="Waves" domain="[('is_wave', '=', True)]"/>
                 <filter name="done" string="Done" domain="[('state', '=', 'done')]"/>
                 <filter name="by_user" string="Responsible" context="{'group_by': 'user_id'}"/>
                 <filter name="by_type" string="Operation Type" context="{'group_by': 'picking_type_id'}"/>
@@ -228,6 +254,7 @@
                 <field name="picking_count"/>
                 <field name="line_count"/>
                 <field name="picked_count"/>
+                <field name="is_wave" optional="hide"/>
                 <field name="company_id" groups="base.group_multi_company"/>
                 <field name="state"/>
             </list>
@@ -253,11 +280,12 @@
                     <group>
                         <group name="main">
                             <field name="picking_type_id" readonly="picking_count"/>
+                            <field name="is_wave" invisible="not is_wave"/>
                             <field name="user_id" readonly="state in ('done', 'cancel')"/>
                             <field name="note" readonly="state in ('done', 'cancel')"/>
                         </group>
                         <group name="schedule">
-                            <field name="scheduled_date" invisible="not scheduled_date"/>
+                            <field name="scheduled_date" readonly="state in ('done', 'cancel')"/>
                             <field name="date_started" invisible="not date_started"/>
                             <field name="date_done" invisible="not date_done"/>
                             <field name="picking_count"/>
@@ -285,7 +313,7 @@
                                 <list>
                                     <field name="walk_name"/>
                                     <field name="product_id"/>
-                                    <field name="lot_id" groups="stock.group_production_lot"/>
+                                    <field name="lot_id" groups="stock.group_production_lot" invisible="not lot_id"/>
                                     <field name="past_date" groups="stock.group_production_lot"/>
                                     <field name="package_id" groups="stock.group_tracking_lot"/>
                                     <field name="slots"/>

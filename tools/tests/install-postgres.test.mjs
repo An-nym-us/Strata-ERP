@@ -11,7 +11,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 
 import { untilGiven } from '../../client/src/shared/in-turn.js'
 import { root } from '../lib.mjs'
-import { bash, finished, forBash, linuxInstaller, linuxScript, onWindows, windowsInstaller, windowsScript } from './installers.mjs'
+import { bash, finished, forBash, linuxInstaller, linuxScript, onWindows, windowsInstaller, windowsScript, withPython } from './installers.mjs'
 
 const pgRoot = process.env.STRATA_PG_ROOT || ''
 const postgres = { skip: pgRoot ? false : 'needs STRATA_PG_ROOT' }
@@ -138,7 +138,7 @@ async function foreignUsers() {
 }
 const FOREIGN = [/taken_restore .*: another role is a member of it\. It was left unchanged/u, /strong_restore .*: it has more rights than to log in/u, /loose_restore .*: the user Strata works as is no member of it/u]
 
-test('install.sh makes the user backups are brought back as, takes over one it left, and leaves one of others alone', { skip: postgres.skip || (bash ? false : 'needs bash') }, async () => {
+test('install.sh makes the user backups are brought back as, takes over one it left, and leaves one of others alone', { skip: postgres.skip || withPython.skip }, async () => {
   const { run, remove } = linuxInstaller()
   clean.push(remove)
   const untouched = await foreignUsers()

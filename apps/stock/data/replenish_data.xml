@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The numbers of replenishment rules, and the daily look at what runs low. Both were Purchase's until version 1.4. -->
+<odoo>
+    <record id="seq_orderpoint" formerly="purchase.seq_orderpoint" model="ir.sequence">
+        <field name="name">Replenishment Rule</field>
+        <field name="code">stock.orderpoint</field>
+        <field name="prefix">OP/</field>
+        <field name="padding">5</field>
+        <field name="company_id" eval="False"/>
+    </record>
+
+    <record id="ir_cron_replenish" formerly="purchase.ir_cron_replenish" model="ir.cron">
+        <field name="name">Inventory: order what runs low</field>
+        <field name="model">stock.warehouse.orderpoint</field>
+        <field name="method">_cron_replenish</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">days</field>
+    </record>
+</odoo>

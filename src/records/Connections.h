@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -19,6 +20,8 @@ namespace Strata::Core
 	extern std::atomic<int> GMostConnections;
 	// How long a request waits for its turn before it is told NoTurnCame, in milliseconds.
 	extern std::atomic<int> GTurnPatienceMs;
+	// How long the databases that are only read from are let alone after one could not be connected to, in milliseconds.
+	extern std::atomic<int> GReadersRestMs;
 	// What a request that waited in vain for its turn is told, word for word: the server answers it with 503.
 	inline constexpr const char* NoTurnCame = "the server is busy: no connection to the database came free in time, try again in a moment";
 
@@ -69,11 +72,24 @@ namespace Strata::Core
 	// How many threads have turns now, those included that ended since; for tests.
 	size_t ThreadsWithTurns();
 
+	// Whether nobody may change the classes under a transaction (IStore::Begin), or it is one beside such a change (BeginBeside).
+	enum class EClassesShare : uint8_t
+	{
+		Take,
+		Beside
+	};
+
 	class FConnections
 	{
 	public:
 		explicit FConnections(std::unique_ptr<IStore> First)
 			: SchemaStore(std::move(First)), Turns(&FConnections::TurnRules)
+		{
+		}
+		using FConnect = std::function<std::unique_ptr<IStore>()>;
+		// Those to databases that are only read from, where no table is changed: `InConnect` opens each, the first as well.
+		explicit FConnections(FConnect InConnect)
+			: ConnectReader(std::move(InConnect)), Turns(&FConnections::TurnRules)
 		{
 		}
 		FConnections(const FConnections&) = delete;
@@ -89,19 +105,33 @@ namespace Strata::Core
 		// let go as well. One that requests open new connections from meanwhile lives until they are opened (512).
 		IStore& LiveSchema();
 
+		// There are databases beside this one that PostgreSQL keeps the same and that are only read from; `InConnect` opens a
+		// connection to one of them, which is done when one is needed. Said before requests are answered. From then on it is kept
+		// who saved something (Live::FChangeLog::KeepSavers).
+		void ReadFrom(FConnect InConnect);
+		// Whether there are such databases, and connecting to them did not fail a moment ago (GReadersRestMs).
+		bool HasReaders();
+		// The connections for work that only reads, with a bound of their own; these where there are no others.
+		FConnections& For(bool bOnlyReads) noexcept
+		{
+			return bOnlyReads && Readers ? *Readers : *this;
+		}
+
 		// A connection for one environment: one that waits, or a new one. `TablesThen` gets how often tables had gone by
 		// then, which GiveBack() asks for.
 		std::unique_ptr<IStore> Take(uint64_t& TablesThen);
 		// Starts a transaction on `Connection`, or on another one if the server dropped that one while it waited.
-		void Begin(std::unique_ptr<IStore>& Connection, uint64_t& TablesThen);
+		void Begin(std::unique_ptr<IStore>& Connection, uint64_t& TablesThen, EClassesShare Share = EClassesShare::Take);
 		// The connection waits for the next environment, unless tables have gone since it was taken.
 		void GiveBack(std::unique_ptr<IStore> Connection, uint64_t TablesThen);
 		// Tables or columns went, and may come back as others. A connection remembers the kinds of the columns it has seen
-		// and how it answers the statements it knows: those that wait are let go, and those at work are when they come back.
+		// and how it answers the statements it knows: those that wait are let go, and those at work are when they come back. So
+		// are those to the databases that are only read from.
 		void NoteTablesGone();
 
 		// The calling environment's turn: at once while fewer than GMostConnections hold one, or while this thread holds
 		// one already; else when one comes free, in the order they were asked for, or throws NoTurnCame after GTurnPatienceMs.
+		// For one to a database that is only read from nobody waits longer than a moment, in a hurry or not: the main one can be asked.
 		FConnectionTurn TakeTurn();
 		// How many turns are held now, and how many are waited for.
 		int TurnsHeld();
@@ -129,12 +159,16 @@ namespace Strata::Core
 			std::unique_ptr<IStore> Connection;
 			std::chrono::steady_clock::time_point Since;
 		};
-		std::shared_ptr<IStore> SchemaStore; // under Mutex: Take() keeps the one it opens a connection from
+		std::unique_ptr<FConnections> Readers{}; // none: this database alone is asked
+		const FConnect ConnectReader{};          // only of those
+		std::shared_ptr<IStore> SchemaStore{};   // of all others; under Mutex: Take() keeps the one it opens a connection from
 		std::mutex Mutex{};
-		std::vector<FIdle> Idle{};      // those no environment is using at the moment, the one given back last at the end
-		uint64_t TablesGone = 0;        // how often NoteTablesGone() was called
-		std::vector<float> TakeTimes{}; // milliseconds, since TakeTimesSince() was called last; the first 4096 of them
-		FFairTurns Turns;               // each held by an FConnectionTurn
+		std::vector<FIdle> Idle{};                         // those no environment is using at the moment, the one given back last at the end
+		uint64_t TablesGone = 0;                           // how often NoteTablesGone() was called
+		std::chrono::steady_clock::time_point RestUntil{}; // ConnectReader failed: it is not asked again before
+		std::vector<float> TakeTimes{};                    // milliseconds, since TakeTimesSince() was called last; the first 4096 of them
+		FFairTurns Turns;                                  // each held by an FConnectionTurn
+		std::unique_ptr<IStore> OpenReader();
 		static FTurnRules TurnRules() noexcept;
 		friend class FConnectionTurn;
 	};

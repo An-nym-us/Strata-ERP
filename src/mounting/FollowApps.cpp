@@ -89,7 +89,7 @@ namespace Strata::Core
 			}
 			uint64_t TablesThen = 0;
 			std::unique_ptr<IStore> Reader = Database->Connections.Take(TablesThen);
-			Database->Connections.Begin(Reader, TablesThen);
+			Database->Connections.Begin(Reader, TablesThen, EClassesShare::Beside); // it is not to wait for a change that goes on
 			const FStoredApps Stored = ReadStoredApps(*Reader);
 			Look.bOther = LooksOther(Runtime, *Database, Stored);
 			if (Look.bOther)

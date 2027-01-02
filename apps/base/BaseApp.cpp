@@ -12,6 +12,7 @@
 #include <base/models/ir_attachment.h>
 #include <base/models/ir_certificate.h>
 #include <base/models/ir_deletion.h>
+#include <base/models/ir_follow.h>
 #include <base/models/ir_open_page.h>
 #include <base/models/ir_outgoing.h>
 #include <base/models/ir_secret.h>
@@ -74,7 +75,7 @@ namespace Strata::Core
 		DefineCommonMethods(App);
 		Strata::FApp AppEnv(AppSide<st_appdef>(&App));
 		AppEnv.Register<FResCurrency, FResCurrencyRate, FResCountry, FResCountryState, FResPartner, FResCompany, FResUsers, FResGroupsPrivilege, FResGroups, FResGroupsLimit, FIrModelAccess, FIrRule, FResUsersApikeys, FResUsersSession, FResUsersTwofactor, FResUsersPasskey, FResUsersPasskeyAnswered, FResCompanyBackground, FResUsersPasswordLink, FResUsersAgent, FResUsersAgentApp, FResUsersAgentDeed, FResUsersHistory, FIrModel,
-		                FIrModelData, FIrModuleModule, FIrSequence, FIrConfigParameter, FIrSetting, FResConfigSettings, FResUsersSettings, FIrCron, FIrCronTrigger, FIrJob, FIrDeletion, FIrDeletionRecord, FIrFilters, FIrAttachment, FIrAttachmentGoing, FIrSecret, FIrOutgoing, FIrApart, FIrCertificate, FIrAcmeAccount, FIrAcmeChallenge, FIrWording, FIrOpenPage, FIrOpenLink, FIrUiView, FIrActionsActWindow, FIrActionsServer, FIrActionsActUrl, FIrActionsClient, FIrClientScreen, FIrPrinter, FIrPrinterJob, FIrNotice, FIrUiMenu>();
+		                FIrModelData, FIrModuleModule, FIrSequence, FIrConfigParameter, FIrSetting, FResConfigSettings, FResUsersSettings, FIrCron, FIrCronTrigger, FIrJob, FIrDeletion, FIrDeletionRecord, FIrFollow, FIrFollower, FIrFilters, FIrAttachment, FIrAttachmentGoing, FIrSecret, FIrOutgoing, FIrApart, FIrCertificate, FIrAcmeAccount, FIrAcmeChallenge, FIrWording, FIrOpenPage, FIrOpenLink, FIrUiView, FIrUiViewChange, FIrActionsActWindow, FIrActionsServer, FIrActionsActUrl, FIrActionsClient, FIrClientScreen, FIrPrinter, FIrPrinterJob, FIrNotice, FIrUiMenu>();
 		DefineUserMethods(App);
 		DefinePartnerMethods(App);
 		DefineLoginAddress(App);

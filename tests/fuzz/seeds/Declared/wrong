@@ -1,0 +1,13 @@
+E res.users
+F x_role 10
+A related=partner_id.name
+A groups=base.group_user
+F x_sum 2
+A sum_of=child_ids.id
+E ir.model
+F x_a 4
+M x_b
+O access_through=x_c
+F name 4
+F x_d 7
+A comodel=x_b

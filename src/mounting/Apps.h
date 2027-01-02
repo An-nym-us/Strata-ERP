@@ -49,9 +49,11 @@ namespace Strata::Core
 	// The external ids ("app.id") an app's data files give records for, or delete, read from the files
 	// without loading them. A file that is not well-formed gives none here; loading it says why.
 	std::vector<std::string> DataIds(const FAppDef& App);
+	// The external ids an app's data files take over from other apps (formerly="app.id").
+	std::vector<std::string> FormerIds(const FAppDef& App);
 	// After an app left: its data records in the models that stay go with it, and its record
 	// rules, with the switches its code gave. In `Env`'s transaction, which the caller commits.
 	void DropAppRecords(FEnv& Env, const FAppDef& App);
-	// Deletes what an app that left keeps in the database: `Env` works with the classes that stay, `With` has the app's too.
-	void DeleteAppData(FEnv& Env, const FRegistry& With);
+	// Deletes what an app that left keeps in the database, what its earlier versions left there too: `Env` works with the classes that stay, `With` has the app's too.
+	void DeleteAppData(FEnv& Env, const FRegistry& With, const std::string& App);
 } // namespace Strata::Core

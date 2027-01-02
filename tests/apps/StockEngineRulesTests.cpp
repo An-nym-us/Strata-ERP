@@ -11,7 +11,9 @@
 #include <cstddef>
 #include <cstdlib>
 #include <exception>
+#include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -193,7 +195,7 @@ namespace
 				FromView.Call(Stock::ConfirmMoves);
 				CHECK_EQ(FromView.Related("move_line_ids").Related("location_id").Id(), World.Shelf);
 				Base::Write(FromView.Related("move_line_ids"), Env.Vals({{"location_dest_id", FValue::Ref(View)}})); // only the screens hide views
-				CHECK_ERROR("You cannot take products from or deliver products to a location of type \"view\" (Physical Locations / HUB)", FromView.Call(Stock::FinishMoves, false));
+				CHECK_ERROR("You cannot take products from or deliver products to a location of type \"view\" (HUB)", FromView.Call(Stock::FinishMoves, false));
 				// Odoo's putaway sends what goes into a view to the first place under it that keeps stock, by name.
 				const FRecordset IntoView = Env["stock.move"].Browse({World.MakeMove(Env, World.Shelf, View, 0, 1)});
 				IntoView.Call(Stock::ConfirmMoves);
@@ -765,6 +767,41 @@ namespace
 				CHECK(Into.Id() != Next && Into.Id() != Open);
 				CHECK_EQ(StateOf(Into), "assigned");
 			});
+		});
+
+		Run("stock engine: a place or a category made below one that is renamed at the same moment is called by the new name (882)", []
+		{
+			const FEngineWorld World;
+			for (const auto& [Model, Parent, Whole] : std::vector<std::tuple<const char*, const char*, const char*>>{{"stock.location", "location_id", "/"}, {"product.category", "parent_id", " / "}})
+			{
+				st_id Top = 0;
+				st_id Middle = 0;
+				AsSystem([&](FEnv& Env)
+				{
+					Top = Base::Create(Env[Model], Env.Vals({{"name", "Top"}})).Id();
+					Middle = Base::Create(Env[Model], Env.Vals({{"name", "Middle"}, {Parent, FValue::Ref(Top)}})).Id();
+					Env.Commit();
+				});
+				const auto Renames = [&](const char* Name)
+				{ return [&, Name](FEnv& Env)
+				  { Base::Write(Env[Model].Browse({Top}), Env.Vals({{"name", Name}})); }; };
+				const auto Makes = [&](const char* Name)
+				{ return [&, Name](FEnv& Env)
+				  {
+					  CHECK(!Env[Model].Browse({Middle}).Get("complete_name").IsNull()); // read before, as a screen does
+					  Base::Create(Env[Model], Env.Vals({{"name", Name}, {Parent, FValue::Ref(Middle)}}));
+				  }; };
+				CHECK_EQ(AtOnce(Renames("Second"), Makes("one")), "");
+				CHECK_EQ(AtOnce(Makes("two"), Renames("Third")), "");
+				AsSystem([&](FEnv& Env)
+				{
+					for (const char* Name : {"one", "two"})
+					{
+						const std::string Wanted = std::string("Third") + Whole + "Middle" + Whole + Name;
+						CHECK_EQ(Base::SearchCount(Env[Model], FDomain{{.Field = "complete_name", .OperatorCode = ST_EQ, .Value = FValue(Wanted)}}), 1);
+					}
+				});
+			}
 		});
 
 		Run("stock engine: two who validate the same transfers in opposite orders at once never wait in a circle", []

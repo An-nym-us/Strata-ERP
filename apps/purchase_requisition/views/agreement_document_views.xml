@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The agreement on paper, for the vendor to keep: what is bought at which price, and until when. -->
+<odoo>
+    <record id="document_purchase_requisition" model="ir.ui.view">
+        <field name="name">purchase.requisition.document</field>
+        <field name="model">purchase.requisition</field>
+        <field name="arch" type="xml">
+            <document string="Purchase Agreement" address="vendor_id" lang="vendor_id.lang">
+                <title string="Blanket Order" domain="[('requisition_type', '=', 'blanket_order')]"><field name="name"/></title>
+                <title string="Purchase Template" domain="[('requisition_type', '=', 'purchase_template')]"><field name="name"/></title>
+                <group>
+                    <field name="reference"/>
+                    <field name="date_end" string="Agreement Validity"/>
+                    <field name="user_id" string="Contact"/>
+                </group>
+                <field name="line_ids">
+                    <list>
+                        <field name="product_id"/>
+                        <field name="product_qty"/>
+                        <field name="qty_ordered" hide_empty="1"/>
+                        <field name="uom_id"/>
+                        <field name="price_unit"/>
+                        <field name="price_subtotal"/>
+                    </list>
+                </field>
+                <field name="description"/>
+            </document>
+        </field>
+    </record>
+</odoo>

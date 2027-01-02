@@ -41,6 +41,9 @@ function serverOf() {
     if (action === 'onchange' || action === 'check_save') {
       return { value: {}, warning: null }
     }
+    if (action === 'new_id') {
+      return {}
+    }
     if (action === 'create') {
       return { id: 5 }
     }
@@ -103,7 +106,7 @@ test('a link fills in only plain fields the form shows, says which, and the serv
     await form.press({ attrs: { name: 'confirm', type: 'object' } })
     await form.openLink('m', 9)
     assert.deepEqual(server.asked('onchange'), [{ values: {}, context: {} }], 'asked as the form opened, without a word of the link')
-    assert.deepEqual(server.calls.filter(([action]) => !['default_get', 'onchange', 'check_save'].includes(action)), [])
+    assert.deepEqual(server.calls.filter(([action]) => !['new_id', 'default_get', 'onchange', 'check_save'].includes(action)), [])
     assert.deepEqual(globalThis.__form.notices, Array(2).fill('A link filled in part of this record. Look at it and press Save first.'))
     assert.equal(await state.save(), true)
     assert.deepEqual(server.asked('create'), [{ values: { name: 'Mallory', login: 'mallory' }, context: {} }])
@@ -232,7 +235,7 @@ test('what a link proposes is saved as it is shown, also where it is what the mo
   const { app, state, form, server } = await openNew(JSON.stringify({ name: 'Mallory', stage: 0 }))
   try {
     await form.pressLines({ attrs: { name: 'confirm' } }, 'm', [9])
-    assert.deepEqual(server.calls.filter(([action]) => !['default_get', 'onchange', 'check_save'].includes(action)), [])
+    assert.deepEqual(server.calls.filter(([action]) => !['new_id', 'default_get', 'onchange', 'check_save'].includes(action)), [])
     form.setValue('name', 'Mine') // the person's own by now: the model hears of it
     await form.commit('name')
     assert.deepEqual(server.asked('onchange').at(-1).values, { name: 'Mine', login: null, parent_id: null })

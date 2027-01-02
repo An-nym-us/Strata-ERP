@@ -20,8 +20,6 @@
 #include "storage/Clashes.h"
 #include <base/models/ir_job.h>
 
-#include <json.hpp>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -84,11 +82,6 @@ namespace Strata::Core::Jobs
 		{
 			const FValue Value = Record.Get(Field);
 			return Value.IsNull() ? std::string() : std::string(Value.AsStr());
-		}
-
-		std::vector<st_id> IdsIn(const std::string& Json)
-		{
-			return Json.empty() ? std::vector<st_id>() : Core::ReadOutsideJson(Json, true).get<std::vector<st_id>>();
 		}
 
 		// The job is over, or waits for its next try: what `Values` says, and that nobody runs it.
@@ -326,20 +319,24 @@ namespace Strata::Core::Jobs
 			return Out;
 		}
 
-		// Takes a job whose row this transaction keeps. None when its server was lost so often that it is given up.
+		// Takes a job whose row this transaction keeps. None when it is given up: its server was lost too often, or what it is to work
+		// on cannot be read (it does not run on nothing, nor in all companies instead).
 		std::optional<FTaken> Take(const FSystemEnv& System, const FRecordset& Job)
 		{
 			const st_id Id = Job.Id();
 			const bool bLost = Job.Get("state").AsStr() == "running";
 			const int64_t Takes = Job.Get("takes").AsInt() + 1;
 			const int64_t Failures = Job.Get("failures").AsInt() + static_cast<int64_t>(bLost);
-			const bool bGivenUp = bLost && Failures >= Job.Get("most_tries").AsInt(); // it may be what stops the servers
+			const std::optional<std::vector<st_id>> Records = KeptList<st_id>(TextOf(Job, "record_ids"));
+			const std::optional<std::vector<st_id>> Companies = KeptList<st_id>(TextOf(Job, "companies"));
+			const bool bReadable = Records.has_value() && Companies.has_value();
+			const bool bGivenUp = !bReadable || (bLost && Failures >= Job.Get("most_tries").AsInt()); // it may be what stops the servers
 			FVals Values = System.Env.Vals({{"state", "running"}, {"failures", Failures}, {"date_started", Now()}, {"seen_at", System.DatabaseNow()}, {"takes", Takes}, {"done_count", 0}, {"total_count", 0}});
 			if (bGivenUp)
 			{
 				// With its end, for ClearOld, and a new take, so that the server that ran it last, should it come back, cannot
 				// save it as done once everybody was told it failed (F42).
-				Values = System.Env.Vals({{"state", "failed"}, {"failures", Failures}, {"takes", Takes}, {"date_done", Now()}, {"problem", "The server stopped each time while it ran."}});
+				Values = System.Env.Vals({{"state", "failed"}, {"failures", Failures}, {"takes", Takes}, {"date_done", Now()}, {"problem", bReadable ? "The server stopped each time while it ran." : "What it was to work on cannot be read."}});
 			}
 			Base::Write(Job, Values);
 			if (bGivenUp)
@@ -353,7 +350,7 @@ namespace Strata::Core::Jobs
 				System.Env.Commit();
 				return std::nullopt;
 			}
-			return FTaken{.Id = Id, .User = Job.Related("user_id").Id(), .Cron = Job.Related("cron_id").Id(), .Takes = Takes, .bAsSystem = Job.Get("as_system").AsBool(), .Name = TextOf(Job, "name"), .Model = TextOf(Job, "model_name"), .Method = TextOf(Job, "method_name"), .Lang = TextOf(Job, "lang"), .Given = TextOf(Job, "given"), .Records = IdsIn(TextOf(Job, "record_ids")), .Companies = IdsIn(TextOf(Job, "companies"))};
+			return FTaken{.Id = Id, .User = Job.Related("user_id").Id(), .Cron = Job.Related("cron_id").Id(), .Takes = Takes, .bAsSystem = Job.Get("as_system").AsBool(), .Name = TextOf(Job, "name"), .Model = TextOf(Job, "model_name"), .Method = TextOf(Job, "method_name"), .Lang = TextOf(Job, "lang"), .Given = TextOf(Job, "given"), .Records = Records.value_or(std::vector<st_id>()), .Companies = Companies.value_or(std::vector<st_id>())};
 		}
 
 		// The next job of this person, or of the server's own (0).

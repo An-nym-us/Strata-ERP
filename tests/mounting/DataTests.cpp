@@ -14,6 +14,7 @@
 #include "basics/Values.h"
 #include "models/Definitions.h"
 #include "mounting/Apps.h"
+#include "mounting/DataLoad.h"
 #include "records/Environment.h"
 #include "worlds/LoginWorld.h"
 
@@ -23,10 +24,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -49,6 +52,7 @@ struct FTMember : TModel<FTMember>
 
 	FChar Name = Char("name").Required();
 	FChar Badge = Char("badge");
+	FBoolean Active = Boolean("active").Default(true);
 	FMany2one TeamId = Many2one("team_id", "t.team").OnDelete(Cascade);
 
 	STRATA_METHOD("say_hello", SayHello)
@@ -280,6 +284,7 @@ static const char* const TDataDutch = "\xEF\xBB\xBFmsgctxt \"T,First\"\nmsgid \"
 STRATA_STATIC_APP(AppTdata, "tdata", "2.0", "")
 {
 	App.Register<FTSkill, FTMember, FTTeam>();
+	App.Model("t.crew").Delegate("t.team", "team_id").Field("team_id", Many2one("t.team").Required().OnDelete(Cascade));
 	App.Data("data/teams.xml", TDataTeams).Data("data/t.member.csv", TDataMembers).Data("data/t.team.csv", TDataTeamsCsv).Data("views/team_views.xml", TDataViews);
 	App.Data("static/icon.svg", "<svg/>").Data("static/notes.txt", "not a picture").Data("static/plain", "nor this");
 	App.Texts("fr", TDataFrench);
@@ -720,6 +725,188 @@ namespace
 			CHECK(!Host::Upgrade({"nope"}, ErrorText) && Has(ErrorText, "app 'nope' is not installed"));
 		});
 
+		Run("an upgrade leaves what a person changed in a record of a data file as it is, and what belongs to the program follows it", [&]
+		{
+			Begin({"tdata"});
+			const auto NameNow = [](const FEnv& Env, const char* Id)
+			{ return std::string(Env.Ref(Id).Get("name").AsStr()); };
+			// Lets somebody write in this transaction, and sends what they wrote to the store.
+			const auto AsWriter = [](FEnv& Env, st_id Who, const std::function<void(const FEnv&)>& Write)
+			{
+				Core::WorkAsUser(*Core::Owner(Env.Raw()), Who, [&](Core::FEnv& Theirs)
+				{
+					Write(FEnv(&Theirs.Abi));
+					Core::Flush(&Theirs);
+				});
+			};
+			AsSystem([&](FEnv& Env)
+			{
+				// As if an older version's files had given these two, and the new ones do not.
+				for (const char* Name : {"fortran", "algol"})
+				{
+					const FRecordset Skill = Base::Create(Env["t.skill"], Env.Vals({{"name", Name}}));
+					Base::Create(Env["ir.model.data"], Env.Vals({{"module", "tdata"}, {"name", Name}, {"model", "t.skill"}, {"res_id", Skill.Id()}}));
+				}
+				AsWriter(Env, Env.Ref("base.user_admin").Id(), [](const FEnv& As)
+				{
+					Base::Write(As.Ref("tdata.team_web").Sudo(), As.Vals({{"name", "Web, as we call it"}, {"budget", FValue()}}));
+					Base::Write(As.Ref("tdata.seq_member").Sudo(), As.Vals({{"prefix", "MEM-"}}));
+					Base::Write(As.Ref("tdata.fortran").Sudo(), As.Vals({{"name", "Fortran 77"}}));
+					Base::Write(As.Ref("tdata.action_teams").Sudo(), As.Vals({{"name", "Mine"}}));
+				});
+				// Somebody who has left since, and a record an import has given an id of its own as well.
+				const FRecordset Former = Base::Create(Env["res.users"], Env.Vals({{"name", "Former"}, {"login", "former@example.com"}}));
+				AsWriter(Env, Former.Id(), [](const FEnv& As)
+				{
+					Base::Write(As.Ref("tdata.team_core").Sudo(), As.Vals({{"name", "Core, as they called it"}}));
+				});
+				Base::Unlink(Former);
+				Base::Create(Env["ir.model.data"], Env.Vals({{"module", "__import__"}, {"name", "web"}, {"model", "t.team"}, {"res_id", Env.Ref("tdata.team_web").Id()}}));
+				// Two in no file any more that are kept in part on another record, of which somebody changed the one.
+				for (const char* Name : {"crew_theirs", "crew_ours"})
+				{
+					const FRecordset Crew = Base::Create(Env["t.crew"], Env.Vals({{"name", Name}}));
+					Base::Create(Env["ir.model.data"], Env.Vals({{"module", "tdata"}, {"name", Name}, {"model", "t.crew"}, {"res_id", Crew.Id()}}));
+				}
+				AsWriter(Env, Env.Ref("base.user_admin").Id(), [](const FEnv& As)
+				{
+					Base::Write(As.Ref("tdata.crew_theirs").Related("team_id").Sudo(), As.Vals({{"name", "Night crew"}}));
+				});
+				Base::Write(Env.Ref("tdata.team_ops"), Env.Vals({{"name", "Written by a job"}}));
+				Base::Write(Env.Ref("base.main_company"), Env.Vals({{"name", "Our own Ltd"}}));
+				Env.Commit();
+			});
+			std::string Why;
+			CHECK(Host::Upgrade({"tdata"}, Why));
+			AsSystem([&](FEnv& Env)
+			{
+				CHECK_EQ(NameNow(Env, "tdata.team_web"), "Web, as we call it");
+				CHECK(Env.Ref("tdata.team_web").Get("budget").IsNull()); // also what was emptied
+				CHECK_EQ(std::string(Env.Ref("tdata.seq_member").Get("prefix").AsStr()), "MEM-");
+				CHECK_EQ(NameNow(Env, "tdata.team_core"), "Core, as they called it");
+				CHECK(NameNow(Env, "tdata.crew_theirs") == "Night crew" && Env.Ref("tdata.crew_ours", false).IsEmpty());
+				CHECK_EQ(NameNow(Env, "tdata.fortran"), "Fortran 77"); // in no file any more, and somebody's own
+				CHECK(Env.Ref("tdata.algol", false).IsEmpty());
+				CHECK_EQ(NameNow(Env, "tdata.action_teams"), "Teams"); // a part of the program
+				CHECK_EQ(NameNow(Env, "tdata.team_ops"), "Ops");
+				CHECK_EQ(NameNow(Env, "base.main_company"), "Our own Ltd"); // code gave it its id: it is the people's from the start
+				// The system writes to it later, as a step of an app does: it stays theirs.
+				Base::Write(Env.Ref("tdata.team_web"), Env.Vals({{"code", "W"}}));
+				Env.Commit();
+			});
+			CHECK(Host::Upgrade({"tdata"}, Why));
+			AsSystem([&](FEnv& Env)
+			{
+				CHECK_EQ(NameNow(Env, "tdata.team_web"), "Web, as we call it");
+				CHECK_EQ(std::string(Env.Ref("tdata.team_web").Get("code").AsStr()), "W");
+			});
+			CHECK(Host::Uninstall("tdata", Why)); // and goes with the app, as everything of it does
+			AsSystem([](FEnv& Env)
+			{ CHECK(Env.Ref("tdata.seq_member", false).IsEmpty() && Base::Search(Env["ir.sequence"], FDomain{{.Field = "code", .OperatorCode = ST_EQ, .Value = "t.member"}}).IsEmpty()); });
+		});
+
+		Run("an upgrade gives a record that is there no line of a data file twice, unless the file says what the whole list is", []
+		{
+			Begin({"tdata"});
+			AsSystem([](FEnv& Env)
+			{
+				Core::FDataLoad Load(*Core::Owner(Env.Raw()), "tdata");
+				const auto Files = [&](const char* Lines)
+				{
+					const std::string File = std::string(R"(<odoo><record id="team_lines" model="t.team"><field name="name">Lines</field><field name="member_ids" eval=")") + Lines + R"("/></record></odoo>)";
+					Load.LoadFile({.Name = "data/lines.xml", .Bytes = File});
+					return Env.Ref("tdata.team_lines").Related("member_ids").Num();
+				};
+				CHECK_EQ(Files("[(0, 0, {'name': 'Kay'})]"), 1U);
+				CHECK_EQ(Files("[(0, 0, {'name': 'Kay'})]"), 2U); // an app that is being installed may add to what is there
+				std::set<std::pair<std::string, std::string>> Known{{"t_team", "name"}, {"ir_sequence", "name"}, {"ir_sequence", "number_next"}};
+				Load.KeepWhatIsThere(Known);
+				CHECK_EQ(Files("[(0, 0, {'name': 'Kay'})]"), 3U); // a list the database had no table for until now
+				Known.insert({"t_member", "team_id"});
+				CHECK_EQ(Files("[(0, 0, {'name': 'Kay'})]"), 3U);
+				CHECK_EQ(Files("[(0, 0, {'name': 'Kay'}), (4, ref('member_grace'))]"), 4U); // what else the list says holds
+				CHECK_EQ(Files("[(5,), (0, 0, {'name': 'Kay'})]"), 1U);
+				const FRecordset Only = Env.Ref("tdata.team_lines").Related("member_ids");
+				Base::Write(Only, Env.Vals({{"active", false}}));
+				CHECK_EQ(Files("[(0, 0, {'name': 'Kay'})]"), 0U); // somebody has put it away
+				Base::Unlink(Only);
+				CHECK_EQ(Files("[(0, 0, {'name': 'Kay'})]"), 1U); // a record that was there before its list was in the file
+				// A record that is made in this turn has all that the files after it say, whichever app's they are.
+				std::set<std::string> Made;
+				Load.NoteMadeIn(Made);
+				constexpr auto One = R"(<odoo><record id="team_both" model="t.team"><field name="name">Both</field><field name="member_ids" eval="[(0, 0, {'name': 'Kay'})]"/></record></odoo>)";
+				Load.LoadFile({.Name = "data/one.xml", .Bytes = One});
+				Core::FDataLoad After(*Core::Owner(Env.Raw()), "tdata");
+				After.KeepWhatIsThere(Known);
+				After.NoteMadeIn(Made);
+				After.LoadFile({.Name = "data/two.xml", .Bytes = One});
+				CHECK_EQ(Env.Ref("tdata.team_both").Related("member_ids").Num(), 2U);
+				Made.clear();
+				After.LoadFile({.Name = "data/two.xml", .Bytes = One});
+				CHECK_EQ(Env.Ref("tdata.team_both").Related("member_ids").Num(), 2U);
+				Base::Unlink(Env.Ref("tdata.team_both"));
+				Load.LoadFile({.Name = "data/one.xml", .Bytes = One});
+				After.LoadFile({.Name = "data/two.xml", .Bytes = One});
+				CHECK_EQ(Env.Ref("tdata.team_both").Related("member_ids").Num(), 2U);
+				// Of a record that is somebody's own only what the database had no field for before is written.
+				Base::Write(Base::Search(Env["ir.model.data"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = "team_lines"}}), Env.Vals({{"changed", true}}));
+				Load.LoadFile({.Name = "data/lines.xml", .Bytes = R"(<odoo><record id="team_lines" model="t.team"><field name="name">Other</field><field name="code">new</field></record></odoo>)"});
+				CHECK_EQ(std::string(Env.Ref("tdata.team_lines").Get("name").AsStr()), "Lines");
+				CHECK_EQ(std::string(Env.Ref("tdata.team_lines").Get("code").AsStr()), "new");
+				// The same of what is kept on another record.
+				const FRecordset Crew = Base::Create(Env["t.crew"], Env.Vals({{"name", "Ours"}}));
+				Base::Create(Env["ir.model.data"], Env.Vals({{"module", "tdata"}, {"name", "crew"}, {"model", "t.crew"}, {"res_id", Crew.Id()}, {"changed", true}}));
+				Load.LoadFile({.Name = "data/crew.xml", .Bytes = R"(<odoo><record id="crew" model="t.crew"><field name="name">Other</field><field name="code">new</field></record></odoo>)"});
+				CHECK(Crew.Get("name").AsStr() == "Ours" && Crew.Get("code").AsStr() == "new");
+				// A field that is kept nowhere is no new one: the numbers go on.
+				Base::Write(Base::Search(Env["ir.model.data"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = "seq_member"}}), Env.Vals({{"changed", true}}));
+				Base::Write(Env.Ref("tdata.seq_member"), Env.Vals({{"number_next_actual", 40}}));
+				Load.LoadFile({.Name = "data/number.xml", .Bytes = R"(<odoo><record id="seq_member" model="ir.sequence"><field name="number_next_actual">1</field></record></odoo>)"});
+				CHECK_EQ(Env.Ref("tdata.seq_member").Get("number_next_actual").AsInt(), 40);
+				// Nor is it deleted by a file, which another of the app's own is.
+				Load.LoadFile({.Name = "data/gone.xml", .Bytes = R"(<odoo><delete model="t.team" id="team_lines"/><delete model="t.team" id="team_ops"/></odoo>)"});
+				CHECK(!Env.Ref("tdata.team_lines", false).IsEmpty() && Env.Ref("tdata.team_ops", false).IsEmpty());
+			});
+		});
+
+		Run("an upgrade makes a deleted record again as the files have it, unless what people put in its place forbids it", []
+		{
+			Begin({"tdata"});
+			const auto Data = [](const FEnv& Env, const char* Name)
+			{ return Base::Search(Env["ir.model.data"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = Name}}); };
+			AsSystem([&](FEnv& Env)
+			{
+				Base::Write(Data(Env, "team_ops"), Env.Vals({{"changed", true}}));
+				Base::Unlink(Env.Ref("tdata.team_ops"));
+				Base::Unlink(Env.Ref("base.JPY"));
+				Base::Create(Env["res.currency"], Env.Vals({{"name", "JPY"}, {"symbol", "Y"}}));
+				Env.Commit();
+			});
+			AsSystem([&](FEnv& Env)
+			{
+				Core::FDataLoad Load(*Core::Owner(Env.Raw()), "base");
+				const std::set<std::pair<std::string, std::string>> Known{{"res_currency", "name"}, {"res_currency", "symbol"}};
+				Load.KeepWhatIsThere(Known);
+				Load.LoadFile({.Name = "data/yen.xml", .Bytes = R"(<odoo><record id="JPY" model="res.currency"><field name="name">JPY</field><field name="symbol">J</field></record></odoo>)"});
+				CHECK_EQ(std::string(Base::Search(Env["res.currency"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = "JPY"}}).Get("symbol").AsStr()), "Y");
+				CHECK_ERROR("the record 'base.JPY' was deleted by somebody, and cannot be made again", std::ignore = Load.RecordOf("JPY"));
+			});
+			AsSystem([&](FEnv& Env)
+			{ // another app only adds to it, at its install too
+				Core::FDataLoad Load(*Core::Owner(Env.Raw()), "tother");
+				Load.LoadFile({.Name = "data/ops.xml", .Bytes = R"(<odoo><record id="tdata.team_ops" model="t.team"><field name="code">O</field></record></odoo>)"});
+				CHECK(Base::Search(Env["t.team"], FDomain{{.Field = "code", .OperatorCode = ST_EQ, .Value = "O"}}).IsEmpty());
+			});
+			std::string Why;
+			CHECK(Host::Upgrade({"tdata"}, Why));
+			CHECK_EQ(Why, std::string());
+			AsSystem([&](FEnv& Env)
+			{
+				CHECK_EQ(std::string(Env.Ref("tdata.team_ops").Get("name").AsStr()), "Ops");
+				CHECK(!Data(Env, "team_ops").Get("changed").AsBool()); // the files' again
+			});
+		});
+
 		Run("scheduled jobs run when they are due, each in a transaction of its own", [&]
 		{
 			Begin({"tdata"});
@@ -793,6 +980,29 @@ namespace
 			{
 				CHECK_EQ(Core::ReadPython(Least).Real, 0.0);
 			}
+		});
+
+		Run("python: true and false in small letters count in the options of a view, and nowhere else", []
+		{
+			for (const auto& [Written, Number] : {std::pair{"true", 1}, std::pair{"True", 1}, std::pair{"false", 0}, std::pair{"False", 0}})
+			{
+				const Core::FPythonValue Read = Core::ReadViewOptions(Written);
+				CHECK(Read.Kind == Core::FPythonValue::Bool);
+				CHECK_EQ(Read.Number, Number);
+			}
+			CHECK_EQ(Core::ReadViewOptions("{'size': [0, 90], 'deep': [false, true]}").Items.at(3).Items.at(1).Number, 1);
+			for (const char* Unknown : {"truely", "falsehood", "true_", "TRUE", "null", "none"})
+			{
+				CHECK_ERROR(("options=\"" + std::string(Unknown) + "\": '" + Unknown + "' is not known").c_str(), Core::ReadViewOptions(Unknown));
+			}
+			CHECK_ERROR("there is more after the value", Core::ReadViewOptions("true()"));
+			std::string Json;
+			for (const std::string Small : {"true", "false"})
+			{
+				CHECK_ERROR(("eval=\"" + Small + "\": '" + Small + "' is not known").c_str(), Core::ReadPython(Small));
+				CHECK(!Core::PythonToJson("[('remote', '=', " + Small + ")]", Json) && !Core::PythonToJson("{'active_test': " + Small + "}", Json));
+			}
+			CHECK(Core::PythonToJson("[True, False]", Json) && Json == "[true,false]");
 		});
 
 		Run("a data file: a list of commands takes no other call and no text for one", [&]
@@ -1040,11 +1250,11 @@ namespace
 				// A model nobody wrote a view for still shows.
 				const FVals Made = Base::GetView(Env["t.skill"], 0, "list");
 				CHECK(Made.Get("arch").AsStr() == R"(<list><field name="name"/></list>)" && Made.Get("id").AsInt() == 0);
-				CHECK_EQ(ArchOf(Env["t.member"], 0, "form"), std::string(R"(<form><sheet><group><field name="name"/><field name="badge"/><field name="team_id"/></group></sheet></form>)"));
+				CHECK_EQ(ArchOf(Env["t.member"], 0, "form"), std::string(R"(<form><sheet><group><field name="name"/><field name="badge"/><field name="active"/><field name="team_id"/></group></sheet></form>)"));
 				CHECK_EQ(ArchOf(Env["t.member"], 0, "search"), std::string(R"(<search><field name="name"/></search>)"));
 				CHECK_ERROR("model 't.skill' has no kanban view", Base::GetView(Env["t.skill"], 0, "kanban"));
-				CHECK_ERROR("view 't.team.form': it is not a view of t.skill", Base::GetView(Env["t.skill"], Env.Ref("tdata.team_form").Id(), ""));
-				CHECK_ERROR("there is no view with id 9999", Base::GetView(Teams, 9999, ""));
+				CHECK_ERROR("there is no view of t.skill with id " + std::to_string(Env.Ref("tdata.team_form").Id()), Base::GetView(Env["t.skill"], Env.Ref("tdata.team_form").Id(), ""));
+				CHECK_ERROR("there is no view of t.team with id 9999", Base::GetView(Teams, 9999, ""));
 			}
 			CHECK(Install({"tview"}));
 			{
@@ -1457,6 +1667,12 @@ namespace
 				CHECK_ERROR("name its top element", Env.Atomic([&]
 				{ Under(Root, "replace everything", std::string(R"(<xpath expr="/" position="replace">)") + Holds + "</xpath>", 95); }));
 			}
+			// Nor does anything stand beside it, and it has no attributes: such a change did nothing and said nothing (951).
+			for (const char* const Position : {"after", "before", "attributes"})
+			{
+				CHECK_ERROR("name its top element", Env.Atomic([&]
+				{ Under(Root, "beside everything", std::string(R"(<xpath expr="/" position=")") + Position + R"("><attribute name="class">c</attribute></xpath>)", 95); }));
+			}
 			// A later view still finds the element inside what was wrapped around it.
 			const FIrUiView Wrapped = NewBase("replace wrapped");
 			Under(Wrapped, "replace wrapped first", R"(<xpath expr="//field[@name='code']" position="replace"><div class="w">$0</div></xpath>)", 50);
@@ -1591,7 +1807,7 @@ namespace
 				CHECK_EQ(Host::Picture(App, Name), std::string());
 			}
 			CHECK_EQ(Menus.Body[1]["name"].get<std::string>(), std::string("Settings"));
-			CHECK_EQ(Menus.Body[1]["children"].size(), 10U);
+			CHECK_EQ(Menus.Body[1]["children"].size(), 7U);
 			CHECK_EQ(Menus.Body[1]["children"][0]["name"].get<std::string>(), std::string("General Settings")); // a screen of a model without records
 			const FJsonDoc Below = Menus.Body[0]["children"];
 			CHECK(Below.size() == 1 && Below[0]["name"] == "Teams"); // "Configuration" opens nothing and holds nothing: not sent

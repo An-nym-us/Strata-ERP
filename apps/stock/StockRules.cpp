@@ -2,15 +2,19 @@
 // all at once, and from where goods were brought on to where they are meant to go (pushed), the next step when one is done.
 // Planned here, made in StockChain.cpp.
 #include "StockChain.h"
+#include "StockBrought.h"
 #include "Strata/Base.h"
 #include "stock/StockEngineParts.h"
+#include "stock/StockMoves.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -38,7 +42,7 @@ namespace StockEngine
 		struct FNeed
 		{
 			st_id Product = 0, Place = 0, Warehouse = 0, Company = 0;
-			std::vector<st_id> Routes; // those the move names itself
+			std::vector<st_id> Routes; // those the move names itself, and those of the packages its goods came in
 		};
 
 		// Plans the chains of the drafts of one confirmation. Rules, routes and warehouses are the company's configuration,
@@ -63,7 +67,9 @@ namespace StockEngine
 				return Plan;
 			}
 			void Add(const FRecordset& Draft);
-			void AddOnward(const FRecordset& Done, const std::function<double(const FRecordset&)>& LeftOf);
+			void AddOnward(const FRecordset& Done, const FLeftOf& LeftOf);
+			// The rule that takes on such goods of a done move; none when they stay.
+			const FRuleRow* RuleOnward(const FRecordset& Done, const FQuantKey& Goods);
 			const FRuleRow& RuleFor(const FNeed& Need);
 			FNeed NeedOf(const FRecordset& Move, st_id Place);
 			bool IsWithin(st_id Place, st_id Other);
@@ -74,20 +80,24 @@ namespace StockEngine
 			const FEnv UserEnv, System;
 			FChainPlan Plan{};
 			std::map<std::pair<st_id, bool>, std::vector<FRuleRow>> RulesOfPlace{}; // by place, pushed or pulled
-			std::map<st_id, std::vector<st_id>> Above{}, ProductRoutes{}, WarehouseRoutes{};
+			std::map<st_id, std::vector<st_id>> Above{}, ProductRoutes{}, WarehouseRoutes{}, PackageRoutes{};
 			// What moves planned before take of a product at a place, by the owner and the lots they ask for.
 			std::map<std::pair<st_id, st_id>, std::map<std::pair<st_id, std::vector<st_id>>, double>> Promised{};
+			double LeftIn(const FStockAsked& Asked, st_id Place);
 
 			const std::vector<st_id>& PlaceAndAbove(st_id Place);
 			const std::vector<st_id>& RoutesOfProduct(st_id Product);
 			const std::vector<st_id>& RoutesOfWarehouse(st_id Warehouse);
+			const std::vector<st_id>& RoutesOfPackage(st_id Package);
 			const std::vector<FRuleRow>& RulesAt(st_id Place, bool bPushed, st_id Company);
 			const FRuleRow* Find(const FNeed& Need, bool bPushed);
 			void RefuseCircle(std::vector<st_id>& Used, const FRuleRow& Rule) const;
 			double ShortOf(const FStockAsked& Asked, double Wanted);
 			void FollowRule(FPlannedMove& Next, const FRuleRow& Rule, const FNeed& Need);
 			void Pull(const FRecordset& Draft, double Quantity, bool bShort);
-			void Push(const FRecordset& Draft, double Quantity);
+			void Push(const FRecordset& Draft, FNeed Need, double Quantity);
+			FNeed NeedAt(const FRecordset& Done, const FQuantKey& Goods);
+			[[nodiscard]] static bool TakesOn(const FRecordset& Move, const FRuleRow& Rule, st_id Place);
 			st_id PushedTo(const FRuleRow& Rule, st_id Final);
 			[[nodiscard]] st_id WarehouseOf(st_id Place, st_id Otherwise) const;
 		};
@@ -133,6 +143,19 @@ namespace StockEngine
 			if (bNew && (Warehouse != 0))
 			{
 				Found->second = Base::Search(System["stock.route"], FDomain{{.Field = "warehouse_ids", .OperatorCode = ST_EQ, .Value = FValue::Ref(Warehouse)}, {.Field = "active", .OperatorCode = ST_EQ, .Value = true}}).Ids();
+			}
+			return Found->second;
+		}
+		// The routes that the types of the package name, and of those it is in.
+		const std::vector<st_id>& FChainPlanner::RoutesOfPackage(st_id Package)
+		{
+			const auto [Found, bNew] = PackageRoutes.try_emplace(Package);
+			for (FRecordset One = System["stock.package"].Browse({Package}); bNew && Package != 0 && !One.IsEmpty(); One = One.Related("parent_package_id"))
+			{
+				for (const st_id Route : One.Related("package_type_id").Related("route_ids").Ids())
+				{
+					Found->second.push_back(Route);
+				}
 			}
 			return Found->second;
 		}
@@ -224,6 +247,25 @@ namespace StockEngine
 			{ return std::ranges::find(Other.second, Lot) != Other.second.end(); });
 			return bOwners && bLots;
 		}
+		// What a move asking so finds free in a place and all under it, once what the moves planned before take there is taken off.
+		double FChainPlanner::LeftIn(const FStockAsked& Asked, st_id Place)
+		{
+			double Free = 0;
+			for (const std::vector<FValue>& Row : System["stock.quant"].ReadGroup(MayTake(PlacesToTakeFrom(System, Place), Asked), {"product_id"}, {"quantity:sum", "reserved_quantity:sum"}))
+			{
+				Free = Row.at(1).AsFloat() - Row.at(2).AsFloat();
+			}
+			const std::pair Kind{Asked.Owner, Asked.Lots};
+			for (const auto& [Where, Before] : Promised)
+			{
+				for (const auto& [Other, Taken] : Before)
+				{
+					Free -= Where.first == Asked.Product && IsWithin(Where.second, Place) && MayMeet(Kind, Other) ? Taken : 0;
+				}
+			}
+			return Free;
+		}
+
 		// How much of `Wanted` is not free of the stock a move asking so may take (MayTake, as its reservation will), once what
 		// the moves planned before take of it is taken off.
 		// review: read before anyone's quants are kept, as Odoo does: of two who confirm at once both may count on the same
@@ -234,19 +276,16 @@ namespace StockEngine
 			{
 				return 0; // a vendor or production gives without end
 			}
-			double Free = 0;
-			for (const std::vector<FValue>& Row : System["stock.quant"].ReadGroup(MayTake(System, Asked), {"product_id"}, {"quantity:sum", "reserved_quantity:sum"}))
-			{
-				Free = Row.at(1).AsFloat() - Row.at(2).AsFloat();
-			}
-			const std::pair Kind{Asked.Owner, Asked.Lots};
-			auto& Before = Promised[{Asked.Product, Asked.Place}];
-			for (const auto& [Other, Taken] : Before)
-			{
-				Free -= MayMeet(Kind, Other) ? Taken : 0;
+			double Free = LeftIn(Asked, Asked.Place);
+			for (const st_id Higher : PlaceAndAbove(Asked.Place))
+			{ // one who takes from a place this is a part of may need what lies here: no more is given than is left there (888)
+				if (Higher != Asked.Place && Promised.contains({Asked.Product, Higher}))
+				{
+					Free = std::min(Free, LeftIn(Asked, Higher));
+				}
 			}
 			const double Given = std::clamp(Free, 0.0, Wanted);
-			Before[Kind] += Given;
+			Promised[{Asked.Product, Asked.Place}][{Asked.Owner, Asked.Lots}] += Given;
 			const double Short = Wanted - Given;
 			return Short < QuantityStep / 2 ? 0 : Short; // untested (< as <=): nothing is short by exactly half a step
 		}
@@ -328,16 +367,22 @@ namespace StockEngine
 			{ return System["stock.location"].Browse({Place}).Get("usage").AsStr() != "internal"; };
 			return Final != 0 && (IsWithin(Final, Rule.To) || (IsOutside(Rule.To) && IsOutside(Final))) ? Final : Rule.To;
 		}
+		// Whether the rule takes the move's goods on from where they lie: not to where they are, nor, as Odoo, what came back
+		// to where it was returned from.
+		bool FChainPlanner::TakesOn(const FRecordset& Move, const FRuleRow& Rule, st_id Place)
+		{
+			const FRecordset Returned = Move.Related("origin_returned_move_id");
+			return Rule.To != Place && (Returned.IsEmpty() || Rule.To != IdIn(Returned, "location_dest_id"));
+		}
 		// The move that takes so much of a done move's goods on from where they arrived: the next step alone, as Odoo since 18;
 		// the one after it is made when this one is done. A draft may be sent further itself, by rules without a step of their
-		// own. As Odoo, a move back is not sent on to where the goods were returned from.
-		void FChainPlanner::Push(const FRecordset& Draft, double Quantity)
+		// own. `Need` says where the goods lie: below the move's own end when its lines put them on a shelf there. The next step
+		// starts at that end all the same, or where its rule does when that is further in, as Odoo's.
+		void FChainPlanner::Push(const FRecordset& Draft, FNeed Need, double Quantity)
 		{
 			std::vector<st_id> Used;
 			const bool bDone = StateOf(Draft) == "done";
-			const FRecordset Returned = Draft.Related("origin_returned_move_id");
-			const st_id CameFrom = Returned.IsEmpty() ? 0 : IdIn(Returned, "location_dest_id");
-			FNeed Need = NeedOf(Draft, IdIn(Draft, "location_dest_id"));
+			const st_id End = IdIn(Draft, "location_dest_id");
 			FPlannedMove Next;
 			Next.Draft = Draft.Id();
 			Next.bAfter = true;
@@ -348,7 +393,7 @@ namespace StockEngine
 			Next.Date = Draft.Get("date").AsDatetime().Micros;
 			const FValue Deadline = Draft.Get("date_deadline");
 			Next.Deadline = Deadline.IsNull() ? std::nullopt : std::optional<int64_t>(Deadline.AsDatetime().Micros);
-			for (const FRuleRow* Rule = Find(Need, true); (Rule != nullptr) && Rule->To != CameFrom && Rule->To != Need.Place; Rule = Find(Need, true))
+			for (const FRuleRow* Rule = Find(Need, true); (Rule != nullptr) && TakesOn(Draft, *Rule, Need.Place); Rule = Find(Need, true))
 			{
 				const bool bAddsNoStep = Rule->bTransparent && (!bDone || Next.Beside >= 0); // what brings the goods here brings them on
 				if (!bAddsNoStep && (!bDone || Next.Beside >= 0))
@@ -374,7 +419,7 @@ namespace StockEngine
 					Next.Rule = Rule->Id;
 					Next.Operation = Rule->Operation;
 					Next.Warehouse = (Rule->Warehouse != 0) ? Rule->Warehouse : Need.Warehouse;
-					Next.From = Need.Place;
+					Next.From = IsWithin(End, Rule->From) ? End : Rule->From;
 					Next.To = PushedTo(*Rule, Final);
 					Next.Final = Final != 0 ? Final : Next.To;
 					Next.bPropagate = Rule->bPropagate;
@@ -393,7 +438,7 @@ namespace StockEngine
 			const std::string Supply(Draft.Get("procure_method").AsStr());
 			if (Draft.Related("move_dest_ids").IsEmpty() && Draft.Related("location_id").Get("usage").AsStr() != "inventory")
 			{
-				Push(Draft, Draft.Get("product_qty").AsFloat());
+				Push(Draft, NeedOf(Draft, IdIn(Draft, "location_dest_id")), Draft.Get("product_qty").AsFloat());
 			}
 			if (Supply == "make_to_stock" || !Draft.Related("move_orig_ids").IsEmpty())
 			{
@@ -411,16 +456,58 @@ namespace StockEngine
 				Pull(Draft, Short, !IsAboutZero(Wanted - Short));
 			}
 		}
-		// What is left of a done move's goods, taken on by the rules there are now.
-		void FChainPlanner::AddOnward(const FRecordset& Done, const std::function<double(const FRecordset&)>& LeftOf)
+		// What goods lying at that place, in that package, ask for next.
+		FNeed FChainPlanner::NeedAt(const FRecordset& Done, const FQuantKey& Goods)
 		{
-			if (Find(NeedOf(Done, IdIn(Done, "location_dest_id")), true) == nullptr)
+			FNeed Need = NeedOf(Done, Goods.Location);
+			const std::vector<st_id>& OfPackage = RoutesOfPackage(Goods.Package);
+			Need.Routes.insert(Need.Routes.end(), OfPackage.begin(), OfPackage.end());
+			return Need;
+		}
+		const FRuleRow* FChainPlanner::RuleOnward(const FRecordset& Done, const FQuantKey& Goods)
+		{
+			const FNeed Need = NeedAt(Done, Goods);
+			const FRuleRow* const Rule = Find(Need, true);
+			return Rule != nullptr && TakesOn(Done, *Rule, Need.Place) ? Rule : nullptr;
+		}
+		// What is left of a done move's goods, taken on by the rules there are now: each shelf and each package its lines put
+		// them in is looked at by itself, as Odoo does, and what one rule takes on goes in one move. What no rule takes on stays.
+		void FChainPlanner::AddOnward(const FRecordset& Done, const FLeftOf& LeftOf)
+		{
+			const FRecordset Lines = Done.Related("move_line_ids");
+			if (Lines.Filtered([&](const FRecordset& Line)
+			{ return RuleOnward(Done, KeyOfLine(Line, true)) != nullptr; })
+			        .IsEmpty())
 			{
 				return;
 			}
-			if (const double Left = LeftOf(Done); Left >= QuantityStep / 2)
+			struct FTaken
 			{
-				Push(Done, Left);
+				const FRuleRow* Rule = nullptr;
+				FNeed Need{};
+				double Quantity = 0;
+			};
+			std::vector<FTaken> Taken;
+			for (const auto& [Goods, Left] : LeftOf(Done))
+			{
+				const FRuleRow* const Rule = RuleOnward(Done, Goods);
+				if (Rule == nullptr)
+				{
+					continue;
+				}
+				const auto Same = std::ranges::find(Taken, Rule, &FTaken::Rule);
+				FTaken& One = Same == Taken.end() ? Taken.emplace_back(FTaken{.Rule = Rule, .Need = NeedAt(Done, Goods)}) : *Same;
+				One.Quantity += Left;
+			}
+			// Those that start further in take their goods first: one that starts at the move's end takes from any shelf there.
+			std::ranges::stable_sort(Taken, std::greater<>(), [&](const FTaken& One)
+			{ return PlaceAndAbove(One.Rule->From).size(); });
+			for (const FTaken& One : Taken)
+			{
+				if (One.Quantity >= QuantityStep / 2)
+				{
+					Push(Done, One.Need, One.Quantity);
+				}
 			}
 		}
 
@@ -462,7 +549,7 @@ namespace StockEngine
 		}
 		return TakePlans(Planners);
 	}
-	FChainPlan PlanOnward(const FRecordset& DoneMoves, const std::function<double(const FRecordset&)>& LeftOf)
+	FChainPlan PlanOnward(const FRecordset& DoneMoves, const FLeftOf& LeftOf)
 	{
 		FPlanners Planners;
 		for (const FRecordset&& Move : DoneMoves.Sudo())
@@ -472,9 +559,89 @@ namespace StockEngine
 		return TakePlans(Planners);
 	}
 
+	namespace
+	{
+		// Which rule takes on each of the goods the moves brought; nothing is said of goods that all lie at one place in one
+		// package, as they can only go together.
+		std::map<FQuantKey, st_id> RulesOfBrought(const FRecordset& Done)
+		{
+			std::set<std::pair<st_id, st_id>> Spots; // by place and package
+			for (const FRecordset&& Line : Done.Related("move_line_ids"))
+			{
+				const FQuantKey Key = KeyOfLine(Line, true);
+				Spots.emplace(Key.Location, Key.Package);
+			}
+			std::map<FQuantKey, st_id> Rules;
+			if (Spots.size() < 2)
+			{
+				return Rules; // speed: no rule is looked for where there is nothing to choose
+			}
+			FChainPlanner Planner(Done.Env());
+			for (const FRecordset&& Move : Done)
+			{
+				for (const FRecordset&& Line : Move.Related("move_line_ids"))
+				{
+					const FQuantKey Key = KeyOfLine(Line, true);
+					if (const FRuleRow* const Rule = Planner.RuleOnward(Move, Key); Rule != nullptr)
+					{
+						Rules.try_emplace(Key, Rule->Id);
+					}
+				}
+			}
+			return Rules;
+		}
+	} // namespace
+
+	// A step whose rule takes on none of what was brought was made by rules that somebody changed since: goods no rule takes
+	// on are such a step's, the one's that starts nearest above them. A step whose rule stands never takes them.
+	std::map<FQuantKey, st_id> StepsTakingOn(const FRecordset& Origins, const FRecordset& Steps, const std::map<FQuantKey, double>& Goods)
+	{
+		const std::map<FQuantKey, st_id> Rules = RulesOfBrought(Origins.Filtered([](const FRecordset& Move)
+		{ return StateOf(Move) == "done"; }));
+		std::map<st_id, FRecordset> StartOf; // by the rule of the step
+		std::set<st_id> Standing;
+		for (const FRecordset&& Step : Steps)
+		{
+			const st_id Rule = IdIn(Step, "rule_id");
+			StartOf.try_emplace(Rule, Step.Related("location_id"));
+			if (std::ranges::any_of(Rules, [Rule](const auto& Brought)
+			{ return Brought.second == Rule; }))
+			{
+				Standing.insert(Rule);
+			}
+		}
+		std::map<FQuantKey, st_id> Whose;
+		for (const auto& [Key, Quantity] : Goods)
+		{
+			if (const auto Own = Rules.find(Key); Own != Rules.end() && Standing.contains(Own->second))
+			{
+				Whose[Key] = Own->second;
+				continue;
+			}
+			const FRecordset Place = Origins.Env()["stock.location"].Browse({Key.Location});
+			FRecordset Nearest;
+			for (const auto& [Rule, Start] : StartOf)
+			{
+				if (!Standing.contains(Rule) && Stock::IsWithin(Place, Start) && (!Whose.contains(Key) || Stock::IsWithin(Start, Nearest)))
+				{
+					Whose[Key] = Rule;
+					Nearest = Start;
+				}
+			}
+		}
+		return Whose;
+	}
+
+	// Needs a rule answers alike are written together, so that what a move's write asks and keeps is asked and kept once.
 	void AnswerNeeds(const FRecordset& Needs)
 	{
+		struct FAnswer
+		{
+			FVals Values;
+			std::vector<st_id> Moves{};
+		};
 		FPlanners Planners;
+		std::map<std::tuple<st_id, st_id, int64_t, int64_t, std::optional<int64_t>>, FAnswer> Alike; // by rule, end, last place, day and deadline
 		for (const FRecordset&& Need : Needs)
 		{
 			const FRecordset Read = Need.Sudo();
@@ -491,7 +658,13 @@ namespace StockEngine
 			{
 				Values.Set("date_deadline", FValue(FDatetimeValue{Deadline.AsDatetime().Micros - Rule.Delay}));
 			}
-			Base::Write(Need, Values);
+			const FValue Deadline = Values.Get("date_deadline");
+			const std::tuple Key(Rule.Id, End, Values.Get("location_final_id").AsInt(), Values.Get("date").AsDatetime().Micros, Deadline.IsNull() ? std::nullopt : std::optional(Deadline.AsDatetime().Micros));
+			Alike.try_emplace(Key, Values).first->second.Moves.push_back(Need.Id());
+		}
+		for (const auto& [Key, Answer] : Alike)
+		{
+			Base::Write(Needs.Browse(Answer.Moves), Answer.Values);
 		}
 	}
 } // namespace StockEngine

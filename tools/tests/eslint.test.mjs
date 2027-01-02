@@ -24,7 +24,7 @@ test('findings are told by rule, the rarest first, each with its first place; a 
 
 test('only the 78 rules the owner named are shown, in one version, and what they find stops nothing; all else does', () => {
   const list = readFileSync(join(root, 'tools/lists/eslint-shown.txt'), 'utf8')
-  const { names, problems } = shownRules(list, '1.5')
+  const { names, problems } = shownRules(list, '1.6')
   assert.deepEqual([names.size, problems], [78, []])
   const finding = (ruleId) => ({ ruleId, line: 1, message: 'Said.' })
   const mixed = [fileOf('one.js', finding('semi'), finding('no-eval')), fileOf('two.js', finding('sort-keys'), finding(null))]
@@ -39,11 +39,11 @@ test('only the 78 rules the owner named are shown, in one version, and what they
 
 test('in another version nothing is shown any more, and a list with a name more, less or other lets nothing be shown', () => {
   const list = readFileSync(join(root, 'tools/lists/eslint-shown.txt'), 'utf8')
-  for (const version of ['1.4', '1.6', '2.0']) {
+  for (const version of ['1.5', '1.7', '2.0']) {
     assert.deepEqual(shownRules(list, version), { names: new Set(), problems: [] })
   }
   for (const other of [`${list}no-eval\n`, list.replace('\nsemi\n', '\n'), list.replace('\nsemi\n', '\nno-eval\n'), '']) {
-    const { names, problems } = shownRules(other, '1.5')
+    const { names, problems } = shownRules(other, '1.6')
     assert.deepEqual([names.size, problems.length], [0, 1])
   }
 })

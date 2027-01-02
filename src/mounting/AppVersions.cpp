@@ -22,7 +22,8 @@ namespace Strata::Core
 		// The table of host functions of each interface that is taken, from the oldest to today's: what a library built for it
 		// knows. A released one's ends after its last function (tests/released); one of a build in between, before its interface
 		// was complete, may name other functions than this host's at the same places and is not known here.
-		// 19 has the functions of 18: it is a number of its own for what the headers brought (CHANGES.md).
+		// 19 has five functions more than 18: two say how a field and a model are declared, three are for what an app declares out
+		// of records.
 		// review: the next interface puts its own line behind and gives the one before the end it was released with, as 18 has it
 		struct FInterfaceTable
 		{

@@ -4,8 +4,25 @@
 
 #include "storage/Store.h"
 
+#include <cstdint>
+#include <vector>
+
 namespace Strata::Core
 {
+	// Two whole numbers added up. Past the largest there is, or the smallest, a total is that one, on every storage: it neither
+	// starts over at the other end nor fails for everybody who asks for it (609).
+	constexpr int64_t AddedWithin(int64_t One, int64_t Other) noexcept
+	{
+		if (Other > 0 && One > INT64_MAX - Other)
+		{
+			return INT64_MAX;
+		}
+		if (Other < 0 && One < INT64_MIN - Other)
+		{
+			return INT64_MIN;
+		}
+		return One + Other;
+	}
 	// Whether each total can be worked out from the totals of smaller groups: not how many different values there are.
 	bool CanRollUp(const std::vector<FStoreAggregate>& Aggregates);
 	// The totals the finest groups are asked for: an average as its sum and how many have a value, the rest as they are.

@@ -29,6 +29,7 @@ static constexpr TMethod<int64_t()> Fresh{"t_fresh"}; // new in the version that
 #endif
 static constexpr TMethod<int64_t()> Served{"t_served"};                            // which version's service answers
 static constexpr TMethod<std::string_view(std::string_view)> Refuses{"t_refuses"}; // "<whose> <kind>": an error of that kind, thrown for the caller ("throws") or caught here and told (Refusal)
+static constexpr TMethod<void()> ComputeGuess{"_compute_guess"};
 #if FIXTURE_STEP >= 2
 static constexpr TMethod<void()> ComputeLoud{"_compute_loud"}, ComputeTitle{"_compute_title"}, ComputeHeard{"_compute_heard"};
 #endif
@@ -166,6 +167,14 @@ STRATA_APP()
 	});
 	App.Migrate("1.1", [](FEnv Env)
 	{ Base::Write(Base::Search(Env["grown.thing"], FDomain()), Env.Vals({{"size", 7}})); });
+#endif
+	// Worked out, unless somebody says otherwise; called something else before.
+#if FIXTURE_STEP == 1
+	App.Extend("grown.thing").Field("guess", Integer().Compute(ComputeGuess).Depends({"name"}).Stored().Readonly(false)).Method(ComputeGuess, [](TCall<void()>& Self)
+	{ Base::Write(Self, Self.Env().Vals({{"guess", 2}})); });
+#else
+	App.Extend("grown.thing").Field("estimate", Integer().Compute(ComputeGuess).Depends({"name"}).Stored().Readonly(false).RenamedFrom({"guess"})).Method(ComputeGuess, [](TCall<void()>& Self)
+	{ Base::Write(Self, Self.Env().Vals({{"estimate", 3}})); });
 #endif
 #if FIXTURE_STEP == 1
 	App.Extend("grown.thing").Field("word", Char()).Field("next", Integer());

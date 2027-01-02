@@ -2,6 +2,7 @@
 #include "worlds/LoginWorld.h"
 #include "Harness.h"
 #include "Strata/Base.h"
+#include "Strata/Host.h"
 #include "Strata/Server.h"
 
 #include <algorithm>
@@ -324,6 +325,11 @@ namespace
 			CHECK_EQ(Choose(Admin, {South}).Status, 200);
 			Theirs({World.Company});
 			CHECK_EQ(Working(Admin), "[" + Main + "]");
+			{ // Asked by code: a request is refused before that. Whoever does not see the contact is not told its name.
+				const Host::FEnvPtr Handle = Host::NewEnvAs(AdminId);
+				const FEnv Env(Handle.get());
+				CHECK_ERROR("links to a record that does not exist", Base::Write(Env["res.company"].Browse({World.Company}), Env.Vals({{"t_partner_id", FValue::Ref(SouthOnly)}})));
+			}
 
 			AsSystem([&](FEnv& Env) { // the world is left as it was found
 				Base::Unlink(Env["sale.order"].Browse({SouthOrder, MainOrder, OpenOrder}).Exists());
@@ -419,6 +425,17 @@ namespace
 			CHECK_EQ(Reads(Sal, South).Status, 403); // not ticked yet
 			CHECK_EQ(AskAs(Sal, "POST", "/api/session/companies", FJsonDoc{{"ids", IdList({World.Company, South})}}).Status, 200);
 			CHECK(Reads(Sal, South).Status == 200 && Has(Companies(Sal), "Southern") && SeenOn(Sal) == "[" + Other + "]");
+			// Ticks that are kept as no list count as none, instead of failing every request of that login (593).
+			st_id Login = 0;
+			AsSystem([&](FEnv& Env)
+			{ Login = Base::Search(Env["res.users.session"], FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(World.Sal)}}.OrderBy("id desc").Limit(1)).Id(); });
+			for (const char* const Text : {R"("no list")", "{}", R"(["1"])"})
+			{
+				PutRaw("res_users_session", Login, "companies", Text);
+				CHECK(Me(Sal)["allowed_company_ids"].dump() == "[" + Main + "]" && Reads(Sal, South).Status == 403);
+			}
+			CHECK_EQ(AskAs(Sal, "POST", "/api/session/companies", FJsonDoc{{"ids", IdList({World.Company, South})}}).Status, 200);
+			CHECK_EQ(Reads(Sal, South).Status, 200);
 			// Taking away: from the company's side. Gone from the session's ticked companies at once.
 			CHECK_EQ(Change(Eva, "res.company", South, {{"user_ids", {{"remove", IdList({World.Sal})}}}}).Status, 200);
 			CHECK(Me(Sal)["companies"].size() == 1 && Me(Sal)["allowed_company_ids"].dump() == "[" + Main + "]");

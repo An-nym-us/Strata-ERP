@@ -74,7 +74,7 @@
                             <field name="product_id" domain="[('type', '=', 'consu')]" readonly="state == 'done'"/>
                             <field name="scrap_qty" readonly="state == 'done'"/>
                             <field name="uom_id" groups="stock.group_uom" readonly="state == 'done'"/>
-                            <field name="lot_id" groups="stock.group_production_lot" readonly="state == 'done'" invisible="state == 'done' and not lot_id"/>
+                            <field name="lot_id" groups="stock.group_production_lot" readonly="state == 'done'" invisible="not lot_id and (state == 'done' or not has_lots)"/>
                             <field name="package_id" groups="stock.group_tracking_lot" readonly="state == 'done'" invisible="state == 'done' and not package_id"/>
                             <field name="owner_id" groups="stock.group_tracking_owner" readonly="state == 'done'" invisible="state == 'done' and not owner_id"/>
                             <field name="should_replenish" readonly="state == 'done'"/>
@@ -141,9 +141,20 @@
         <field name="inherit_id" ref="view_picking_form"/>
         <field name="arch" type="xml">
             <xpath expr="//div[@name='button_box']" position="inside">
-                <button type="linked" name="stock.scrap.picking_id" string="Scrap" icon="trash" action="%(action_transfer_scraps)d" invisible="state in ('draft', 'cancel')" help="What of these goods was scrapped, and scrapping more."/>
+                <button type="linked" name="stock.scrap.picking_id" string="Scrap" icon="trash" action="%(action_transfer_scraps)d" hide_empty="1" help="What of these goods was scrapped, and scrapping more."/>
             </xpath>
         </field>
+    </record>
+
+    <!-- In a transfer's gear, for the few that need it: the button above is there once something was scrapped. -->
+    <record id="action_server_transfer_scrap" model="ir.actions.server">
+        <field name="name">Scrap</field>
+        <field name="model_id" ref="model_stock_picking"/>
+        <field name="state">method</field>
+        <field name="method">action_scrap_goods</field>
+        <field name="binding_model_id" ref="model_stock_picking"/>
+        <field name="binding_view_types">form</field>
+        <field name="group_ids" eval="[Command.link(ref('group_stock_user'))]"/>
     </record>
 
     <menuitem id="menu_stock_scrap" name="Scrap" parent="menu_stock_operations" action="action_stock_scrap" sequence="70" groups="stock.group_stock_user"/>

@@ -53,7 +53,7 @@ namespace Strata::Core
 		}
 	} // namespace
 
-	void NoteBackAgain(FEnv* Env, FModelClass* Model, const std::vector<st_id>& Ids)
+	void NoteBackAgain(FEnv* Env, const FModelClass* Model, const std::vector<st_id>& Ids)
 	{
 		MarkDependentsOutOfDate(Env, Model, OwnSlots(Model), Ids, EWhen::After);
 		RequirePointed(Env).NoteTouched(Model, Ids);
@@ -198,7 +198,8 @@ namespace Strata::Core
 				return;
 			}
 			MarkDependentsOutOfDate(Env, Hit.Owner, {Hit.Field->Slot}, Hit.Ids, EWhen::After); // while the links are still there to follow
-			for (size_t Index = 0; Hit.Field->bFollowed && Index < Hit.Ids.size(); ++Index)
+			const bool bFollowed = IsFollowed(Env, Hit.Owner, *Hit.Field);
+			for (size_t Index = 0; bFollowed && Index < Hit.Ids.size(); ++Index)
 			{
 				NoteChange(Env, Hit.Owner, *Hit.Field, Hit.Ids.at(Index), FVal::From(FValue::Ref(Hit.Targets.at(Index)).Raw));
 			}
@@ -223,9 +224,9 @@ namespace Strata::Core
 
 		// Nothing is remembered of records that are gone, or marked to go: what waited to be worked out for them, the lists
 		// that may name them, their rows in the cache.
-		void ForgetRecords(FEnv* Env, FCache* Cache, const std::vector<st_id>& Ids, const std::vector<uint32_t>& Rows)
+		void ForgetRecords(FEnv* Env, FCache& Cache, const std::vector<st_id>& Ids, const std::vector<uint32_t>& Rows)
 		{
-			const FModelClass* Model = Cache->ModelClass;
+			const FModelClass* Model = Cache.ModelClass;
 			RequirePointed(Env).Transaction.ForgetThere(Model);
 			ForgetWork(Env, Model, Ids);
 			if (RequirePointed(Env).CreatedInBatch != nullptr)
@@ -240,15 +241,16 @@ namespace Strata::Core
 			}
 			for (const uint32_t Row : Rows)
 			{
-				Cache->Gone.at(Row) = 1;
-				Cache->RowOf.erase(Cache->Ids.at(Row));
+				Cache.Gone.at(Row) = 1;
+				Cache.AskForEachValue(Row);
+				Cache.RowOf.erase(Cache.Ids.at(Row));
 			}
 		}
 
 		// Takes records out of their table, its relations, and everything remembered of them. `Rows`: where they are in the cache.
-		void RemoveRecords(FEnv* Env, FCache* Cache, const std::vector<st_id>& Ids, const std::vector<uint32_t>& Rows)
+		void RemoveRecords(FEnv* Env, FCache& Cache, const std::vector<st_id>& Ids, const std::vector<uint32_t>& Rows)
 		{
-			FModelClass* Model = Cache->ModelClass;
+			FModelClass* Model = Cache.ModelClass;
 			if (Model->bReacts)
 			{
 				MarkDependentsOutOfDate(Env, Model, OwnSlots(Model), Ids, EWhen::Gone);
@@ -368,7 +370,7 @@ namespace Strata::Core
 			{
 				if (const auto* Level = std::get_if<FLeftToRemove>(&Levels.Steps.back()))
 				{ // stays noted until it is done, to be let go of if it fails; what it deletes itself (files) is a cascade of its own
-					RemoveRecords(Env, Level->Cache, Level->Ids, Level->Rows);
+					RemoveRecords(Env, *Level->Cache, Level->Ids, Level->Rows);
 					LetGo(Env, Level->Cache->ModelClass->Abi.index, Level->Ids);
 					Levels.Steps.pop_back();
 					continue;
@@ -383,7 +385,7 @@ namespace Strata::Core
 
 		// Where the stack runs low, or a level of a cascade down there: what deletes along waits for the cascade, and
 		// this level's records too when they are one. True: they are left to the cascade above.
-		bool DeleteAlongDeep(FEnv* Env, FCache* Cache, const std::vector<st_id>& Ids, const std::vector<uint32_t>& Rows, const std::vector<FPointing>& Hits, FCascade* Above)
+		bool DeleteAlongDeep(FEnv* Env, FCache& Cache, const std::vector<st_id>& Ids, const std::vector<uint32_t>& Rows, const std::vector<FPointing>& Hits, FCascade* Above)
 		{
 			std::vector<FPointing> Along;
 			for (const FPointing& Hit : Hits)
@@ -397,7 +399,7 @@ namespace Strata::Core
 			}
 			if (Above != nullptr)
 			{
-				Above->Steps.emplace_back(FLeftToRemove{.Cache = Cache, .Ids = Ids, .Rows = Rows}); // once what is asked next is gone
+				Above->Steps.emplace_back(FLeftToRemove{.Cache = &Cache, .Ids = Ids, .Rows = Rows}); // once what is asked next is gone
 				AskNext(*Above, std::move(Along));
 				return true;
 			}
@@ -409,9 +411,9 @@ namespace Strata::Core
 		// Deletes records the user may delete, with what goes with them. A delete that reaches other records is all or
 		// nothing: `Guard` is then the savepoint to go back to if it is refused further down. True: they are a level of a
 		// cascade under way, which removes them.
-		bool DeleteRecords(FEnv* Env, FCache* Cache, const std::vector<st_id>& Ids, const std::vector<uint32_t>& Rows, bool bOutermost, uint32_t& Guard)
+		bool DeleteRecords(FEnv* Env, FCache& Cache, const std::vector<st_id>& Ids, const std::vector<uint32_t>& Rows, bool bOutermost, uint32_t& Guard)
 		{
-			FModelClass& Model = RequirePointed(Cache->ModelClass);
+			FModelClass& Model = RequirePointed(Cache.ModelClass);
 			RequireRight(Env, &Model, ST_PERM_UNLINK);
 			RequireRows(Env, &Model, ST_PERM_UNLINK, Ids);
 			RequireNoHostSettings(Env, &Model, Ids);
@@ -419,12 +421,17 @@ namespace Strata::Core
 			// From here it is the framework's work: what goes with these records, or lets go of
 			// them, is not the user's to be refused (in Odoo the database does it).
 			const FAsSystem Framework(Env);
+			if (IsFollowedByName(Env, &Model))
+			{ // before what points at them is listed: what is done about them now may do so too
+				Guard = bOutermost ? RequirePointed(Env).Savepoint() : Guard;
+				TellOfDeleting(Env, &Model, Ids);
+			}
 			if (Model.bAccessTable)
 			{
 				RequirePointed(Env).Access.NoteWritten();
 			}
-			if (Model.ParentPathSlot >= 0) // untested (>= as >): no model's path is its first field
-			{                              // the tree is held before what is below these records is listed: one made or moved below them meanwhile is seen,
+			if (Model.bParentStore)
+			{ // the tree is held before what is below these records is listed: one made or moved below them meanwhile is seen,
 				// and goes to the top of the tree with its path (408, 451). access: none, the paths are the host's to keep
 				KeepTreeStill(RequirePointed(Env).Store(), Model);
 			}
@@ -434,7 +441,7 @@ namespace Strata::Core
 			}
 			FCascade* const Above = CascadeAsking(Env, &Model, Ids);
 			const std::vector<FPointing> Hits = PointingAt(Env, &Model, Ids);
-			if (bOutermost && !Hits.empty())
+			if (bOutermost && Guard == 0U && !Hits.empty())
 			{
 				Guard = RequirePointed(Env).Savepoint();
 			}
@@ -473,10 +480,10 @@ namespace Strata::Core
 		// since it was read, and that no record which points straight at them forbids it: then nothing is marked and the refusal
 		// is the one a small delete gets. What only a step can find (a record further down that forbids it, one that changed
 		// after this) fails the job, which shows again what it had not removed; what was removed stays removed.
-		void MarkForDeleting(FEnv* InEnv, FCache* Cache, const std::vector<st_id>& Ids, const std::vector<uint32_t>& Rows)
+		void MarkForDeleting(FEnv* InEnv, FCache& Cache, const std::vector<st_id>& Ids, const std::vector<uint32_t>& Rows)
 		{
 			FEnv& Env = RequirePointed(InEnv);
-			FModelClass* Model = Cache->ModelClass;
+			FModelClass* Model = Cache.ModelClass;
 			static const st_name DeletionName = MakePermanentName("ir.deletion");
 			const FRecordset Deletions = ModelOf(&Env, DeletionName); // as the unlink was asked for: by the user, or under sudo
 			RequireRight(&Env, Model, ST_PERM_UNLINK);
@@ -489,7 +496,7 @@ namespace Strata::Core
 				const FAsSystem Framework(&Env);
 				PointingAt(&Env, Model, Ids, EAsked::Refusing);
 			}
-			const st_id Job = BeginDeletion(Deletions, FRecordset(Deletions.RawEnv(), Env.Rows(Cache, Rows))).Id();
+			const st_id Job = BeginDeletion(Deletions, FRecordset(Deletions.RawEnv(), Env.Rows(&Cache, Rows))).Id();
 			Env.DeletionJob = (Env.DeletionJob != 0) ? Env.DeletionJob : Job;
 			Env.NoteTouched(Model, Ids);
 			Invalidate(&Env, Model->Referrers); // links to them read as empty from here on
@@ -601,10 +608,10 @@ namespace Strata::Core
 		bool bLeftAbove = false; // a cascade under way removes them, and lets go of them then
 		try
 		{
-			FCache* const Cache = CacheOf(Call->self.cache);
-			ModelNumber = Cache->ModelClass->Abi.index;
+			FCache& Cache = RequirePointed(CacheOf(Call->self.cache));
+			ModelNumber = Cache.ModelClass->Abi.index;
 			TakeForDeleting(Env, Call->self, Ids, Rows);
-			if (bOutermost && GoesOnInSteps(Env, Cache->ModelClass, Ids.size()))
+			if (bOutermost && GoesOnInSteps(Env, Cache.ModelClass, Ids.size()))
 			{
 				Env->bTriedMarks = Env->bTriedMarks || Env->UnlinkTried == Call;
 				MarkForDeleting(Env, Cache, Ids, Rows);

@@ -223,4 +223,7 @@ private:
 STRATA_APP()
 {
 	App.Register<FDemoProject>();
+	// Once, and not from a data file, whose functions run at every upgrade: samples somebody deleted stay deleted.
+	App.OnInstall([](FEnv Env)
+	{ Env["project.project"].CallDynamic("_make_samples"); });
 }

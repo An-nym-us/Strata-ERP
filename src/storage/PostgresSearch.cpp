@@ -370,7 +370,13 @@ namespace Strata::Core
 		{
 			if (Total.TotalKind == EAggregate::Sum)
 			{
-				return "sum(" + Column + ")" + (Total.Ftype == ST_F_INT ? FSql("::bigint") : FSql("::float8"));
+				const FSql Sum = "sum(" + Column + ")";
+				if (Total.Ftype != ST_F_INT)
+				{
+					return Sum + "::float8";
+				}
+				// Past the largest whole number, or the smallest, it is that one, as in memory (AddedWithin).
+				return "CASE WHEN " + Sum + " > 9223372036854775807 THEN 9223372036854775807 WHEN " + Sum + " < -9223372036854775808 THEN (-9223372036854775808)::bigint ELSE " + Sum + "::bigint END";
 			}
 			if (Total.TotalKind == EAggregate::Average)
 			{

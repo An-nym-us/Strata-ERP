@@ -4,6 +4,7 @@
 #include "basics/Text.h"
 #include "views/ElementSearch.h"
 #include "views/InheritedViews.h"
+#include "views/ViewMarks.h"
 #include "views/WholeXml.h"
 #include "views/XmlShape.h"
 
@@ -230,6 +231,10 @@ namespace Strata::Core
 		std::string Out = std::string("<") + Node.name();
 		for (const pugi::xml_attribute& Attribute : Node.attributes())
 		{
+			if (IsMark(Attribute.name()))
+			{
+				continue;
+			}
 			Out += std::string(" ") + Attribute.name() + "=\"" + Attribute.value() + "\"";
 		}
 		return Out.size() > Longest ? std::string(CutAtLetter(Out, Longest)) + "...>" : Out + ">";
@@ -318,6 +323,13 @@ namespace Strata::Core
 		}
 	}
 
+	// The element of the view a change names, unless it is kept from whoever asks (HideFrom).
+	pugi::xml_node FViewChanger::Find(const pugi::xml_node& Spec, const FXmlShape& Shape)
+	{
+		const pugi::xml_node Found = FindElement(Document, Shape, Spec, Work);
+		return (Found != nullptr) && IsKept && IsKept(Found) ? pugi::xml_node() : Found;
+	}
+
 	// The element a child written <xpath expr="..." position="move"/> takes from where it is; none for any other child.
 	pugi::xml_node FViewChanger::FindMoved(const pugi::xml_node& Child, EChangedBy By)
 	{
@@ -325,7 +337,7 @@ namespace Strata::Core
 		{
 			return {};
 		}
-		const pugi::xml_node Moved = FindElement(Document, XmlShape(Document), Child, Work);
+		const pugi::xml_node Moved = Find(Child, XmlShape(Document));
 		if (!Moved)
 		{
 			throw FMissingPart("the element to move, " + DescribeElement(Child) + ", was not found");
@@ -408,6 +420,10 @@ namespace Strata::Core
 			}
 			if (Placed.type() == pugi::node_element)
 			{
+				if (Moved != nullptr)
+				{
+					NoteChange(Placed, Child);
+				}
 				KeepRolesOf(Was, Placed);
 				AddRoleLists(Placed, Roles, Work);
 				// One long list of roles goes with each of a thousand elements: asked as they are written, not once all are.
@@ -446,6 +462,7 @@ namespace Strata::Core
 			{
 				ChangeAttribute(Target, Change, Work);
 			}
+			NoteChange(Target, Change);
 		}
 	}
 
@@ -454,12 +471,16 @@ namespace Strata::Core
 		// Between two changes too the view stays as small as a view is: each could make it a little deeper than the last, and
 		// what is run on it calls itself once per level or costs what its size does.
 		const FXmlShape Shape = ShapeWithinLimits();
-		const pugi::xml_node Target = FindElement(Document, Shape, Spec, Work);
+		const pugi::xml_node Target = Find(Spec, Shape);
 		if (!Target)
 		{
 			throw FMissingPart("the element " + DescribeElement(Spec) + " was not found in the view it changes");
 		}
 		const std::string_view Position = Spec.attribute("position").as_string("inside");
+		if (Target.type() == pugi::node_document && Position != "inside")
+		{ // it stands beside nothing, has no attributes, and nothing can take its place
+			throw FError(R"(the view as a whole, which "/" is, cannot be changed so: name its top element, as in expr="/form")");
+		}
 		if (Position == "inside")
 		{
 			Place(Target, Spec, EWhere::Inside, {}, By);
@@ -474,10 +495,6 @@ namespace Strata::Core
 		}
 		else if (Position == "replace")
 		{
-			if (Target.type() == pugi::node_document)
-			{
-				throw FError(R"(the view as a whole, which "/" is, cannot be replaced: name its top element, as in expr="/form")");
-			}
 			CopyReplaced(Target, Spec);
 			// what a layer puts in an element's place is for no one the element was not for
 			Place(Target, Spec, EWhere::Instead, By == EChangedBy::Layer ? CountedRoleLists(Target, Work) : std::vector<std::string>(), By);

@@ -16,6 +16,7 @@
 #include "basics/Crypto.h"
 #include "basics/OutsideText.h"
 #include "basics/Text.h"
+#include "basics/Version.h"
 #include "crashes/CrashCatcher.h"
 #include "databases/DatabaseServers.h"
 #include "jobs/Jobs.h"
@@ -38,6 +39,7 @@
 #include "server/ServerCertificate.h"
 #include "server/ServerInput.h"
 #include "storage/PostgresReach.h"
+#include "storage/Store.h"
 #include <base/models/ir_job.h>
 #include <base/models/ir_secret.h>
 
@@ -60,6 +62,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#	include "basics/WindowsNames.h"
+#endif
+
 namespace Strata::Commands
 {
 
@@ -81,6 +87,25 @@ namespace Strata::Commands
 				std::cerr << "warning: signal " << Signal << " cannot be listened to, and will not end the server in good order\n";
 			}
 		}
+
+#ifdef _WIN32
+		// Windows ends a program whose window is closed, or whose computer shuts down, as soon as this returns, and some seconds
+		// later whatever it does: so it stays, and the program ends by itself meanwhile (867). Whoever logs off ends what they
+		// started, but no service, which is told of it as well.
+		// untested (always so): a test has no window of its own to close; tried by hand
+		BOOL WINAPI OnWindowClosed(DWORD What) noexcept
+		{
+			DWORD Session = 0;
+			const bool bService = ProcessIdToSessionId(GetCurrentProcessId(), &Session) != 0 && Session == 0;
+			if (What != CTRL_CLOSE_EVENT && What != CTRL_SHUTDOWN_EVENT && (What != CTRL_LOGOFF_EVENT || bService))
+			{
+				return FALSE; // Ctrl+C is a signal
+			}
+			GStopAsked = true;
+			Sleep(INFINITE);
+			return TRUE;
+		}
+#endif
 
 		// Installs or upgrades what the command line asks for. Another server started at the same moment may have changed the
 		// apps between the opening and this one's turn: what it did is then taken up first, as often as one did.
@@ -290,6 +315,12 @@ namespace Strata::Commands
 	{
 		StopAtSignal(SIGINT);
 		StopAtSignal(SIGTERM);
+#ifdef _WIN32
+		if (SetConsoleCtrlHandler(OnWindowClosed, TRUE) == 0)
+		{ // untested: no system refuses it
+			std::cerr << "warning: the server will not hear that its window is closed, and will not end in good order then\n";
+		}
+#endif
 		// It ends before this function does, so the server is there as long as it is told anything. Told more than once: a
 		// server that does not run yet does not hear the first.
 		const std::jthread Telling([&Server](const std::stop_token& Over)
@@ -428,12 +459,12 @@ namespace Strata::Commands
 		std::vector<Crashes::FCrashReport> Out;
 		if (Options.Files.empty())
 		{
-			Crashes::CatchCrashesIntoLog(STRATA_RELEASE);
+			Crashes::CatchCrashesIntoLog(std::string("strata@") + Core::StrataVersion);
 			return Out;
 		}
 		const std::filesystem::path Folder = Core::PathFrom(Options.Files);
 		Out = Crashes::TakeEndedCrashes(Folder);
-		Crashes::CatchCrashesInto(Folder, STRATA_RELEASE);
+		Crashes::CatchCrashesInto(Folder, std::string("strata@") + Core::StrataVersion);
 		for (const Crashes::FCrashReport& Ended : Out)
 		{
 			std::cerr << "strata: a server that kept its files here ended before with " << Core::PlainText(Ended.Type, Core::EReader::Log) << ": the report is report-" << Ended.Id << ".json in " << Core::Utf8Of(Folder / "crashes") << "\n";
@@ -480,6 +511,16 @@ namespace Strata::Commands
 			}
 		}
 
+		// What the servers of the open database seal with what they tell each other through Redis (563).
+		std::string KeyBetweenServers()
+		{
+			const Host::FEnvPtr Handle = Host::NewEnv();
+			// access: a secret of the database for host code alone, which no model reaches; it stays in this process. A copy of the
+			// database holds the same one, and is told apart by its fingerprint.
+			Core::IStore& Store = RequirePointed(Core::Owner(Handle.get())).Store();
+			return Core::Crypto::SealBytes(Store.KeptSecret("between servers"), Store.Fingerprint());
+		}
+
 		int AnswerUntilStopped(Server::FServerSettings& Options)
 		{
 			std::string ErrorText;
@@ -516,7 +557,7 @@ namespace Strata::Commands
 			const Server::FCrashSender Crashed(Options.Sentry, Core::PathFrom(Options.Files));
 			// The front door sends no report: each database's server does, as <name>.<database>.
 			const Server::FMonitorSender Reports(Server::WithDatabase(Options.Monitor, Options.bBehind ? Options.DatabaseName : ""), Options.Files, Server::ReadMonitorFacts);
-			const std::unique_ptr<Server::FRedisBridge> Others = Server::BridgeThroughRedis(Options.Redis, Options.DatabaseName.empty() ? "strata" : Options.DatabaseName);
+			const std::unique_ptr<Server::FRedisBridge> Others = Server::BridgeThroughRedis(Options.Redis, Options.DatabaseName.empty() ? "strata" : Options.DatabaseName, Options.Redis.IsOn() ? KeyBetweenServers() : "");
 			SayWhoIsTold(Options, Others != nullptr);
 			SayItAnswers(Options, DoorSecret, Server.Port());
 			WaitForStop(Server);
@@ -558,6 +599,11 @@ namespace Strata::Commands
 			if (const int Wrong = OpenToServe(Options))
 			{
 				return Wrong; // there is nowhere for a notice: what ended before is in the log, and in the crashes folder
+			}
+			if (!Options.ReadHosts.empty())
+			{
+				Core::TheRuntime().OwningDatabase().Connections.ReadFrom([Text = Server::ReadingConnectionOf(Options)]
+				{ return Core::MakePostgresReader(Text, ""); });
 			}
 			for (const Crashes::FCrashReport& One : Ended)
 			{

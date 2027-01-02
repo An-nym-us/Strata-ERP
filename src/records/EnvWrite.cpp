@@ -247,7 +247,7 @@ namespace Strata::Core
 					const std::vector<st_name>& Marks = Model->Fields.at(Slot).Marks;
 					return std::ranges::find(Marks, AsideMark) == Marks.end();
 				});
-				if (Model->WriteDateSlot >= 0 && bChanges) // untested (>= as >): a model's first field is never this one
+				if (Model->WriteDateSlot >= 0 && bChanges)
 				{
 					Env->Store();
 					FVal Now;
@@ -256,7 +256,7 @@ namespace Strata::Core
 					Stored.emplace_back(Model->Fields.at(static_cast<size_t>(Model->WriteDateSlot)).Column, Now);
 					Own.emplace_back(NumberAs<uint32_t>(Model->WriteDateSlot), std::move(Now));
 				}
-				if (Model->WriteUidSlot >= 0 && bChanges) // untested (>= as >): a model's first field is never this one
+				if (Model->WriteUidSlot >= 0 && bChanges)
 				{
 					Stored.emplace_back(Model->Fields.at(static_cast<size_t>(Model->WriteUidSlot)).Column, ActingUser(Env));
 					Own.emplace_back(NumberAs<uint32_t>(Model->WriteUidSlot), ActingUser(Env));
@@ -351,7 +351,8 @@ namespace Strata::Core
 			// What the records hold in a field some method follows, before it is written.
 			void NoteFollowed(const FField& Field)
 			{
-				for (uint32_t Index = 0; Field.bFollowed && Index < Records.n; ++Index)
+				const bool bFollowed = IsFollowed(Env, Model, Field);
+				for (uint32_t Index = 0; bFollowed && Index < Records.n; ++Index)
 				{
 					FVal Before;
 					{
@@ -392,6 +393,7 @@ namespace Strata::Core
 				for (const auto& [Slot, Value] : Own)
 				{
 					ParentListChanged(Env, Model->Fields.at(Slot), Value);
+					NoteNewLinks(Env, Model, Slot, Ids);
 				}
 				MarkDependentsOutOfDate(Env, Model, Slots, Ids, EWhen::After);
 			}
@@ -448,7 +450,7 @@ namespace Strata::Core
 				}
 				bool bOutdated = false;
 				{
-					const FCarriedValue Carried(Env->Carried, Model, Field.Slot);
+					const FCarriedValue Carried(Env->Carried, Model, Field.Slot, Cache->TimesAside(Field.Slot));
 					RunMethod(Env, Model, Field.InverseId, Records);
 					bOutdated = Carried.IsOutdated();
 				}

@@ -2,6 +2,7 @@
 #include "server/SenderCounts.h"
 #include "basics/Addresses.h"
 #include "basics/KeptToTheEnd.h"
+#include "server/ServerReply.h"
 
 #include <algorithm>
 #include <chrono>
@@ -10,6 +11,7 @@
 #include <functional>
 #include <initializer_list>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -128,5 +130,18 @@ namespace Strata::Server
 	{
 		static Core::TKeptToTheEnd<FSenderCounts> const Counts;
 		return *Counts; // counts
+	}
+
+	FReply TooManyFromHere(int64_t Wait)
+	{
+		FReply Out = Problem(429, "too many requests came from here: try again in " + std::to_string(Wait) + " seconds", "busy");
+		Out.Headers.emplace_back("Retry-After", std::to_string(Wait));
+		return Out;
+	}
+
+	std::optional<FReply> RefusedForMany(const std::string& Route, const std::string& Address, const FSenderCounts::FLimit& Limit)
+	{
+		const int64_t Wait = SenderCounts().Count(Route, Address, Limit, std::chrono::steady_clock::now());
+		return Wait != 0 ? std::optional(TooManyFromHere(Wait)) : std::nullopt;
 	}
 } // namespace Strata::Server

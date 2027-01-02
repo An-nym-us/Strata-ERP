@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -126,6 +127,11 @@ namespace
 		{
 			Refuse();
 		}
+		st_id NewId(const std::string& /*Table*/) override
+		{
+			Refuse();
+			return {};
+		}
 		st_id Insert(const std::string& /*Table*/, const FRow& /*Row*/, const FInsertHint& /*Hint*/) override
 		{
 			Refuse();
@@ -188,7 +194,31 @@ namespace
 			Refuse();
 			return {};
 		}
+		void BeginBeside() override
+		{
+			Begin();
+		}
+		int64_t ClassesNumber() override
+		{
+			Refuse();
+			return {};
+		}
+		int64_t ClassesNumberNow() override
+		{
+			Refuse();
+			return {};
+		}
+		int64_t NewClassesNumber() override
+		{
+			Refuse();
+			return {};
+		}
 		std::string ChangesNoted() override
+		{
+			Refuse();
+			return {};
+		}
+		std::string ChangesNotedNow() override
 		{
 			Refuse();
 			return {};
@@ -199,6 +229,10 @@ namespace
 			return {};
 		}
 		void SaveApps(const std::set<std::string>& /*Apps*/) override
+		{
+			Refuse();
+		}
+		void LockRows(const std::string& /*Table*/, const std::vector<st_id>& /*Ids*/, bool /*bShared*/) override
 		{
 			Refuse();
 		}
@@ -262,6 +296,10 @@ namespace
 			Refuse();
 			return {};
 		}
+		void RenewStamps(const std::string& /*Table*/, const std::vector<st_id>& /*Ids*/, const std::vector<int64_t>& /*Stamps*/) override
+		{
+			Refuse();
+		}
 		int64_t TakeFromCounter(const FCounter& /*Of*/) override
 		{
 			Refuse();
@@ -300,12 +338,82 @@ namespace
 			Refuse();
 			return {};
 		}
+		std::map<std::string, std::map<std::string, Core::EColumnSort>> ColumnSorts() override
+		{
+			Refuse();
+			return {};
+		}
+		void ChangeColumn(const Core::FColumnChange& /*Change*/, const std::function<void()>& /*Check*/) override
+		{
+			Refuse();
+		}
+		std::vector<Core::FFieldNote> LoadFieldNotes() override
+		{
+			Refuse();
+			return {};
+		}
+		void KeepFieldNotes(const std::vector<Core::FFieldNote>& /*Notes*/) override
+		{
+			Refuse();
+		}
+		int64_t CountLinks(const std::string& /*RelationTable*/) override
+		{
+			Refuse();
+			return 0;
+		}
 		std::map<std::string, std::string> LoadAppBuilds() override
 		{
 			Refuse();
 			return {};
 		}
 		void KeepAppBuild(const std::string& /*App*/, const std::string& /*Build*/) override
+		{
+			Refuse();
+		}
+		void JoinServers(const std::string& /*Mark*/) override
+		{
+			Refuse();
+		}
+		bool BeatAsServer(const std::string& /*Mark*/) override
+		{
+			Refuse();
+			return {};
+		}
+		bool HoldFirstPlace(const std::string& /*Mark*/) override
+		{
+			Refuse();
+			return {};
+		}
+		void RemoveSilentServers(int64_t /*Milliseconds*/) override
+		{
+			Refuse();
+		}
+		void LeaveServers(const std::string& /*Mark*/) override
+		{
+			Refuse();
+		}
+		std::vector<Core::FWrongKept> LoadWrongPasswords(const std::vector<Core::FWrongKey>& /*Keys*/) override
+		{
+			Refuse();
+			return {};
+		}
+		void CountWrongPasswords(const std::vector<Core::FWrongKey>& /*Keys*/) override
+		{
+			Refuse();
+		}
+		void ForgetWrongPasswords(double /*Before*/) override
+		{
+			Refuse();
+		}
+		void HoldWrongPasswords(const std::string& /*Key*/) override
+		{
+			Refuse();
+		}
+		void NoteAttempts(const std::string& /*Key*/, const std::vector<double>& /*UnderWay*/, double /*Starts*/) override
+		{
+			Refuse();
+		}
+		void EndAttempt(const std::string& /*Key*/, double /*Started*/, bool /*bForget*/) override
 		{
 			Refuse();
 		}

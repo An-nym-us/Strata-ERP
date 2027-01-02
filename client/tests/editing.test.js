@@ -104,7 +104,7 @@ test('a new record starts with what the model makes of its first values, never a
     asked.push([action, body])
     return action === 'default_get' ? { values: { name: 'First', color: 7 } } : answer
   }
-  const start = await startingValues('m', fields, names, { default_name: 'Given', other: 1 }, { parent_id: 5 })
+  const start = await startingValues('m', fields, names, { default_name: 'Given', other: 1 }, { beside: { parent_id: 5 } })
   // Told: what there is a value for; one that is empty is left to the model. No field is named: nothing was changed.
   assert.deepEqual(asked[1], ['onchange', { values: { name: 'Given', color: 7, parent_id: 5 }, context: { default_name: 'Given', other: 1 } }])
   assert.deepEqual(start.own, { name: 'First', color: 7, code: null, tag_ids: [], line_ids: [] })
@@ -112,6 +112,9 @@ test('a new record starts with what the model makes of its first values, never a
   assert.equal(start.warning.message, 'Look')
   answer = { value: { name: 'Other' } }
   assert.equal((await startingValues('m', fields, names, { default_name: 'Given' })).values.name, 'Given')
+  answer = { value: { color: 9, code: 'worked out' } }
+  const unsaved = await startingValues('m', fields, names, {}, { saved: ['name'] })
+  assert.deepEqual([unsaved.values.color, unsaved.values.code], [7, 'worked out'], 'what is not saved stays as the server will start it')
   answer = Promise.reject(new Error('no'))
   assert.deepEqual((await startingValues('m', fields, names, {})).values, { name: 'First', color: 7, code: null, tag_ids: [], line_ids: [] })
 })
@@ -158,6 +161,16 @@ test('reactions keeps only the fields the form shows of the values, and passes t
   // A field that cannot react, or is not of the form, asks nothing.
   assert.deepEqual(await reactions('m', 0, { name: 'Warned', color: 1, tag_ids: [1] }, fields, names, 'tag_ids'), { values: {}, warning: null })
   assert.deepEqual(await reactions('m', 0, { name: 'Warned', color: 1 }, fields, names, 'nope'), { values: {}, warning: null })
+})
+
+test('a value the model answers for a field a row only reads and does not save is not taken over', async () => {
+  const { records } = list()
+  const editing = rowEditing({ model: 'm', fields, names: ['name'], read: ['name', 'color'], defaults: {}, records: () => records })
+  await editing.edit(records[0])
+  editing.set('name', 'Red')
+  await editing.react('name')
+  assert.deepEqual([editing.row.value.values.color, [...editing.row.value.chosen]], [1, ['name']])
+  editing.discard()
 })
 
 test('showWarning shows a dialog with one button or a notification, and nothing without a warning', () => {

@@ -172,7 +172,7 @@ async function serveSourceDeletion(request, response, path, session, context) {
 }
 
 // The body of a request as text within a size and a time, or null when it was answered here already. What is left of a
-// refused body is not read: the connection ends with the answer. The time is the hub's own, beside Node's for a whole
+// body refused for its time is not read: the connection ends with the answer. The time is the hub's own, beside Node's for a whole
 // request, so that a body alone has less and the answer has the hub's headers.
 async function readBodyText(request, response, limitBytes, context) {
   if (request.headers.expect !== undefined) {

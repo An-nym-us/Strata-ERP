@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -83,14 +84,40 @@ namespace
 	{
 		return KeepsStock(Place) && !Place.Get("chain_only").AsBool();
 	}
+	using FProductAtPlace = std::pair<st_id, st_id>;
+	// The moves that take a product, or one of these, from a place or one it is in, and wait for no move before them.
+	FDomain TakenFrom(st_id Place, const FDomain& Products)
+	{
+		return Products && FDomain{{.Field = "location_id", .OperatorCode = ST_PARENT_OF, .Value = FValue::Ref(Place)}, {.Field = "procure_method", .OperatorCode = ST_EQ, .Value = "make_to_stock"}, {.Field = "move_orig_ids", .OperatorCode = ST_EQ, .Value = FValue()}};
+	}
+	// Those of what comes that any of the moves asked for with `Now` wait for: one question for each place, whatever the number
+	// of products. Mostly nobody waits for anything.
+	std::set<FProductAtPlace> WaitedFor(const FEnv& System, const std::map<FProductAtPlace, double>& Coming, const FDomain& Now)
+	{
+		std::map<st_id, std::vector<st_id>> ProductsAt;
+		for (const auto& [Key, Quantity] : Coming)
+		{
+			ProductsAt[Key.second].push_back(Key.first);
+		}
+		std::set<FProductAtPlace> Waited;
+		for (const auto& [Place, Products] : ProductsAt)
+		{
+			const FDomain AnyOfThem{{.Field = "product_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Products)}};
+			for (const std::vector<FValue>& Row : System["stock.move"].ReadGroup(TakenFrom(Place, AnyOfThem) && Now, {"product_id"}, {"__count"}))
+			{
+				Waited.emplace(Row.front().AsInt(), Place);
+			}
+		}
+		return Waited;
+	}
 } // namespace
 
-// speed: a search for each product and place of the moves, by the index of open moves
+// speed: a search for each product and place somebody waits for, by the index of open moves
 FRecordset StockEngine::ShortOfWhatComes(const FRecordset& Moves, const FRecordset& Tried)
 {
 	const FRecordset Read = Moves.Sudo();
 	const FRecordset Others = Read | Tried.Sudo();
-	std::map<std::pair<st_id, st_id>, double> Coming; // by product and place
+	std::map<FProductAtPlace, double> Coming;
 	for (const FRecordset&& Move : Read)
 	{
 		if (IsForAnybody(Move.Related("location_dest_id")))
@@ -103,9 +130,14 @@ FRecordset StockEngine::ShortOfWhatComes(const FRecordset& Moves, const FRecords
 	{
 		return Short;
 	}
-	const FDomain Now = ReservingNow(Read.Env());
+	const FDomain Now = ReservingNow(Read.Env()) && FDomain{{.Field = "id", .OperatorCode = ST_NOT_IN, .Value = FValue::Ids(Others)}};
+	const std::set<FProductAtPlace> Waited = WaitedFor(Read.Env(), Coming, Now);
 	for (auto& [Key, Quantity] : Coming)
 	{
+		if (!Waited.contains(Key))
+		{
+			continue;
+		}
 		if (!Tried.IsEmpty())
 		{
 			Quantity = std::min(Quantity, FreeAt(Read.Env(), Key.first, Key.second));
@@ -114,7 +146,7 @@ FRecordset StockEngine::ShortOfWhatComes(const FRecordset& Moves, const FRecords
 		{
 			continue;
 		}
-		const FDomain Theirs{{.Field = "product_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Key.first)}, {.Field = "location_id", .OperatorCode = ST_PARENT_OF, .Value = FValue::Ref(Key.second)}, {.Field = "procure_method", .OperatorCode = ST_EQ, .Value = "make_to_stock"}, {.Field = "move_orig_ids", .OperatorCode = ST_EQ, .Value = FValue()}, {.Field = "id", .OperatorCode = ST_NOT_IN, .Value = FValue::Ids(Others)}};
+		const FDomain Theirs = TakenFrom(Key.second, FDomain{{.Field = "product_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Key.first)}});
 		for (const FRecordset&& Move : Base::Search(Read, (Theirs && Now).OrderBy("priority desc, date, id").Limit(MovesInOneGo)))
 		{
 			if (Quantity < QuantityStep / 2)

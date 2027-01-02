@@ -153,12 +153,25 @@ namespace Strata::Core
 		{
 			return Tables[Name];
 		}
+		// Visit(name, table) for each table there is.
+		template <class F>
+		void ForEachTable(const F& Visit) const
+		{
+			for (const auto& [Name, One] : Tables)
+			{
+				Visit(Name, One);
+			}
+		}
 		// By a name a column of the table had, the column that holds its values.
 		FColumnNotes& NotesOf(const std::string& Table)
 		{
 			return Notes[Table];
 		}
 		// The relation table as it is kept, to give back what was taken from it.
+		[[nodiscard]] bool IsRelation(const std::string& Name) const
+		{
+			return Relations.contains(Name);
+		}
 		FMemoryRelation& KeptRelation(const std::string& Name)
 		{
 			return Relations[Name];

@@ -235,14 +235,41 @@ namespace
 			CHECK_EQ(Page.Status, 500);
 			CHECK(Has(Page, "That did not work") && !Has(Page, "1234"));
 		});
-		Run("open: nobody reads or makes links through a request, not even an administrator", []
+		Run("open: nobody makes, changes or deletes links through a request, not even an administrator, who may see for what records there are some, and never a key (619)", []
 		{
 			const FOpenWorld World;
 			const Server::FHeaders Admin = LogIn("admin", AdminPw);
-			const FJsonDoc Row{{"key_hash", "x"}, {"res_model", "topen.visit"}, {"res_id", World.First}, {"until", "2099-01-01 00:00:00"}};
-			CHECK(AskAs(Admin, "POST", "/api/models/ir.open.link/create", {{"values", Row}}).Status >= 400);
-			CHECK(AskAs(Admin, "POST", "/api/models/ir.open.link/_give_out", {{"args", {"topen.visit", World.First, 30}}}).Status >= 400);
-			CHECK(AskAs(Admin, "POST", "/api/models/ir.open.link/search", {{"fields", {"key_hash"}}}).Status >= 400);
+			const Server::FHeaders Sal = LogIn("sal", SalPw);
+			const auto Links = []
+			{
+				std::string Out;
+				AsSystem([&](FEnv& Env)
+				{
+					for (const FRecordset&& One : Base::Search(Env["ir.open.link"], FDomain{}.OrderBy("id")))
+					{
+						Out += std::to_string(One.Id()) + " " + std::to_string(One.Get("res_id").AsInt()) + " " + One.Get("until").AsDatetime().ToString() + "|";
+					}
+				});
+				return Out;
+			};
+			const std::string Before = Links();
+			CHECK(!Before.empty());
+			const FJsonDoc Row{{"res_model", "topen.visit"}, {"res_id", World.First}, {"until", "2099-01-01 00:00:00"}};
+			const st_id First = std::stoll(Before);
+			for (const bool bAdmin : {true, false})
+			{
+				const Server::FHeaders& Who = bAdmin ? Admin : Sal;
+				const int Refused = bAdmin ? 403 : 404; // Sal is not told that there is such a model
+				CHECK_EQ(On(Who, "ir.open.link", "create", {{"values", Row}}).Status, Refused);
+				CHECK_EQ(On(Who, "ir.open.link", "write", {{"ids", {First}}, {"values", {{"until", "2099-01-01 00:00:00"}}}}).Status, Refused);
+				CHECK_EQ(On(Who, "ir.open.link", "unlink", {{"ids", {First}}}).Status, Refused);
+				CHECK_EQ(On(Who, "ir.open.link", "call/_give_out", {{"args", {"topen.visit", World.First, 30}}}).Status, Refused);
+				CHECK_EQ(On(Who, "ir.open.link", "search", {{"fields", {"key_hash"}}}).Status, bAdmin ? 400 : 404);
+			}
+			CHECK_EQ(Links(), Before);
+			CHECK_EQ(On(Sal, "ir.open.link", "search", {{"fields", {"res_model", "res_id"}}}).Status, 404);
+			const FRemote Seen = On(Admin, "ir.open.link", "search", {{"fields", {"res_model", "res_id", "until"}}});
+			CHECK(Seen.Status == 200 && Seen.Body["records"].size() == 1 && !Seen.Body["records"][0].contains("key_hash"));
 		});
 		Run("open: over the network a form is taken there and nowhere else", []
 		{

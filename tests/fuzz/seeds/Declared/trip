@@ -1,0 +1,14 @@
+E res.partner
+F x_note 4
+A label=Note
+A default=new
+F x_trips 8
+A comodel=x_trip
+A inverse=x_place
+M x_trip
+O rec_name=x_name
+O order=x_name desc
+F x_name 4
+F x_place 7
+A comodel=res.partner
+A ondelete=#2

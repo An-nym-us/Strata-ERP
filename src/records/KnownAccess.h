@@ -17,6 +17,7 @@ namespace Strata::Core
 	struct FAccessPlan;
 	struct FSettings;
 	struct FDeletionsUnderWay;
+	struct FFollowedNames;
 
 	class FKnownAccess
 	{
@@ -50,12 +51,22 @@ namespace Strata::Core
 		{
 			HeldDeletions = std::move(Deletions);
 		}
-		// All three are worked out again when next needed.
+		// The models apps are told of by name (src/access/FollowedNames.cpp), held the same way.
+		[[nodiscard]] const std::shared_ptr<const FFollowedNames>& Followed() const noexcept
+		{
+			return HeldFollowed;
+		}
+		void KeepFollowed(std::shared_ptr<const FFollowedNames> Names) noexcept
+		{
+			HeldFollowed = std::move(Names);
+		}
+		// All four are worked out again when next needed.
 		void Forget() noexcept
 		{
 			HeldPlan.reset();
 			HeldSettings.reset();
 			HeldDeletions.reset();
+			HeldFollowed.reset();
 		}
 
 		// The user's own settings, once needed.
@@ -108,7 +119,18 @@ namespace Strata::Core
 		}
 		void AskAgain() noexcept
 		{
-			++SeenEpoch;
+			SeenEpoch = ++LastEpoch;
+		}
+		// Another company was at work for a while, and the one of before is again: what was known then holds as it did, unless
+		// what the user may read changed meanwhile.
+		void GoBackTo(uint64_t Before, uint64_t Since) noexcept
+		{
+			if (SeenEpoch != Since)
+			{
+				AskAgain();
+				return;
+			}
+			SeenEpoch = Before;
 		}
 
 		// The companies the user is working in (Odoo's allowed_company_ids), the current one first; none: all of theirs. Set by
@@ -130,6 +152,7 @@ namespace Strata::Core
 			bWritten = Other.bWritten;
 			HeldSettings = Other.HeldSettings;   // untested: without it they are read again, which only takes longer
 			HeldDeletions = Other.HeldDeletions; // untested: as above
+			HeldFollowed = Other.HeldFollowed;   // untested: as above
 			if (bSameUser)
 			{
 				HeldPlan = Other.HeldPlan;
@@ -167,9 +190,11 @@ namespace Strata::Core
 		std::shared_ptr<const FAccessPlan> HeldPlan{};
 		std::shared_ptr<const FSettings> HeldSettings{};
 		std::shared_ptr<const FDeletionsUnderWay> HeldDeletions{};
+		std::shared_ptr<const FFollowedNames> HeldFollowed{};
 		std::optional<FOwnSettings> HeldOwnSettings{};
 		std::vector<st_id> Working{};
 		uint64_t SeenEpoch = 1;
+		uint64_t LastEpoch = 1; // the highest there was: no number is given twice
 		uint64_t Written = 0;
 		bool bWritten = false;
 		bool bPlanning = false;

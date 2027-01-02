@@ -79,7 +79,7 @@ export function fieldFacts(field, attrs, model) {
     ['default', t('Default'), Object.hasOwn(described, 'default') && defaultText(described.default, described)],
     ...CONDITIONS.map(([name, key, label]) => [key, t(label), writtenText(view[name])]),
     ['apps', t('Apps'), joined(described.apps)], // the server sends them to whoever may know them
-    ['help', t('Help'), described.help],
+    ['help', t('Help'), view.help || described.help],
   ]
   return facts.filter(([, , value]) => value).map(([key, label, value]) => ({ key, label, value: String(value) }))
 }

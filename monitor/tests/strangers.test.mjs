@@ -7,7 +7,7 @@ import test from 'node:test'
 
 import { countedAddress, createProxyList, networksOf, plainAddress, senderOf } from '../src/addresses.mjs'
 import { BODY_TIME_MS } from '../src/connections.mjs'
-import { readRequestBody } from '../src/http-body.mjs'
+import { READ_ON, readRequestBody } from '../src/http-body.mjs'
 import { MOST_PASSWORD_LENGTH, hashPassword, isPasswordHash } from '../src/keys.mjs'
 import { BROWSER_DAYS, MOST_LOGIN_LENGTH, TRIES_BEFORE_WAITING, TRIES_OF_ADDRESS, TRIES_OF_NETWORK, createLogins } from '../src/logins.mjs'
 import { TEST_KEY, makeStubStore, postReport, rawRequest, sampleStrataReport, startMonitorServer } from './support/helpers.mjs'
@@ -366,6 +366,46 @@ test('a body whose sender goes away is over at once, and nothing listens on', as
     assert.deepEqual(cleared, ['timer'])
     assert.deepEqual(request.eventNames(), ['error'])
   })
+})
+
+test('a body past its limit is read to its end before the answer, up to a limit of that too, and nothing of it is kept', async () => {
+  const over = { tooLarge: true, body: null }
+  const begin = (parts) => {
+    const request = new EventEmitter()
+    request.paused = 0
+    request.pause = () => {
+      request.paused += 1
+    }
+    const hand = { answer: null, request, runOut: null }
+    const clock = {
+      set: (run) => {
+        hand.runOut = run
+      },
+      clear: () => undefined,
+    }
+    hand.whole = readRequestBody(request, 10, 1000, clock).then((received) => {
+      hand.answer = received
+    })
+    parts.forEach((size) => request.emit('data', Buffer.alloc(size)))
+    return hand
+  }
+  const ended = begin([10, 1, (10 * READ_ON) - 11])
+  await Promise.resolve()
+  assert.deepEqual([ended.answer, ended.request.paused], [null, 0]) // the sender still writes
+  ended.request.emit('end')
+  await ended.whole
+  assert.deepEqual(ended.answer, over)
+  const endless = begin([10, (10 * READ_ON) - 9])
+  await endless.whole
+  assert.deepEqual([endless.answer, endless.request.paused], [over, 1])
+  const slow = begin([11])
+  slow.runOut()
+  await slow.whole
+  assert.deepEqual(slow.answer, over)
+  const exact = begin([4, 6])
+  exact.request.emit('end')
+  await exact.whole
+  assert.equal(exact.answer.body.length, 10)
 })
 
 test('without a key nothing of the body is waited for', async () => {

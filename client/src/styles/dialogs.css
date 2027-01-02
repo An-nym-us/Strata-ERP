@@ -106,6 +106,7 @@
   margin: 0 -16px -14px;
   padding: 12px 16px;
   border-top: 1px solid var(--line);
+  border-radius: 0 0 9px 9px; /* the window's own, inside its line */
   background: var(--paper);
 }
 
@@ -395,4 +396,43 @@
   .export-scroll {
     height: 220px;
   }
+}
+
+/* About Strata: the mark in large beside what answers here. */
+.about {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 8px 0;
+}
+
+.about .brand-mark {
+  flex: none; /* beside a long list of apps it keeps its shape */
+  width: 72px;
+  height: 72px;
+  margin: 0;
+  animation: pop var(--dur-base) var(--ease-out) backwards;
+}
+
+.about-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  align-items: baseline;
+  min-width: 0;
+  margin: 0;
+}
+
+.about-facts dt {
+  color: var(--ink-soft);
+}
+
+.about-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.about-version {
+  font-size: 20px;
+  font-weight: 600;
 }

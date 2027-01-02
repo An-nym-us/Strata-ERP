@@ -78,7 +78,7 @@ namespace
 				CHECK_EQ(NumberOf(MoveOf(Env, Chain.at(1)), "quantity"), 6.0);
 				DoSome(Env, Chain.at(1), 4);
 				CHECK_EQ(StatesOf(Env, Chain), "done done partially_available");
-				DoSome(Env, Chain.at(2), 4); // the whole package: it is not opened at the door
+				DoSome(Env, Chain.at(2), 4);
 				CHECK_EQ(StatesOf(Env, Chain), "done done done");
 				CheckStockHolds(Env);
 				// The rest of every step is open, and goes the same way.
@@ -704,6 +704,49 @@ namespace
 				const FRecordset AllShort = Confirmed(1);
 				CHECK_EQ(std::string(AllShort.Get("procure_method").AsStr()), "make_to_order");
 				CHECK_EQ(NumberOf(AllShort, "product_uom_qty"), 1.0);
+			});
+		});
+
+		Run("stock chain: of two moves confirmed together, one from a place and one from a shelf in it, neither counts on what the other takes (888)", []
+		{
+			const FChainWorld World;
+			st_id Bin = 0;
+			AsSystem([&](FEnv& Env)
+			{
+				Bin = World.MakePlace(Env, "Bin");
+				World.AddRoute(Env, {{World.Vendors, World.Shelf, World.Receipts, "make_to_stock"}});
+				Env.Commit();
+			});
+			World.Receive(10, 0, Bin);
+			World.Receive(4);
+			AsSystem([&](FEnv& Env)
+			{
+				const auto Ordered = [&](std::initializer_list<std::pair<st_id, double>> Wanted)
+				{
+					std::vector<st_id> Moves;
+					for (const auto& [From, Quantity] : Wanted)
+					{
+						Moves.push_back(World.MakeMove(Env, From, World.Customers, World.Deliveries, Quantity));
+					}
+					const FRecordset Drafts = Env["stock.move"].Browse(Moves);
+					Base::Write(Drafts, Env.Vals({{"procure_method", "mts_else_mto"}}));
+					double Sum = 0;
+					CHECK_ERROR("only looked at", Env.Atomic([&]
+					{
+						Drafts.Call(Stock::ConfirmMoves);
+						for (const FRecordset&& Bought : Base::Search(Env["stock.move"], FDomain{{.Field = "location_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(World.Vendors)}, {.Field = "state", .OperatorCode = ST_NE, .Value = "done"}}))
+						{
+							Sum += NumberOf(Bought, "product_uom_qty");
+						}
+						throw FError("only looked at");
+					}));
+					Base::Unlink(Drafts);
+					return Sum;
+				};
+				CHECK_EQ(Ordered({{World.Shelf, 10}, {Bin, 10}}), 6.0); // fourteen are there, ten of them in the bin
+				CHECK_EQ(Ordered({{Bin, 10}, {World.Shelf, 10}}), 6.0);
+				CHECK_EQ(Ordered({{World.Shelf, 4}, {Bin, 10}}), 0.0);
+				CHECK_EQ(Ordered({{World.Shelf, 1}, {Bin, 11}}), 1.0); // no more than the bin has
 			});
 		});
 

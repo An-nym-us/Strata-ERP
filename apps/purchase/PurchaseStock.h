@@ -4,6 +4,8 @@
 
 #include "Purchase.h"
 
+#include "Strata/Base.h"
+
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,11 +20,16 @@ namespace Purchase
 	// Has the vendor's receipts bring what the lines of placed orders ask for and did not get yet: open receipts ask for more
 	// or less, and moves are made where there are none. For orders just confirmed, and lines added to one.
 	// access: made as the system, for orders the user may change, which the caller asked
-	void ExpectGoods(const Strata::FRecordset& Lines);
-	// The same once a line of a placed order asks for another quantity than `Before`: less than was received is refused.
+	// `bPlacing`: what was received before the order was cancelled and set back to a request goes back to the vendor where the
+	// order asks for less now.
+	void ExpectGoods(const Strata::FRecordset& Lines, bool bPlacing = false);
+	// The same once a line of a placed order asks for another quantity than `Before`. Less than was received closes what is
+	// open and sends nothing back by itself, as in Odoo.
 	void FollowQuantity(const Strata::FRecordset& Line, double Before);
 	// The open receipts of the lines are expected on the lines' days.
 	void FollowDays(const Strata::FRecordset& Lines);
+	// The day the vendor promised is the deadline of the line's open receipts.
+	void FollowPromise(const Strata::FRecordset& Line);
 	// What the vendor has not delivered yet is not expected any more.
 	void CancelReceipts(const Strata::FRecordset& Orders);
 	// Writes on the lines what they received, and on their orders how far the receipts are. Called by whatever does, cancels
@@ -37,6 +44,27 @@ namespace Purchase
 	Strata::FRecordset DoneMovesOf(const Strata::FRecordset& Lines);
 	// Whether a move is neither done nor cancelled.
 	bool IsOpen(const Strata::FRecordset& Move);
+
+	// The operation type of a company's receipts, which are those of its first warehouse; none when it has no warehouse.
+	inline Strata::FValue ReceiptTypeOf(const Strata::FRecordset& Company)
+	{
+		// access: the operation type alone, which the user may read; which warehouse is the first is nothing they choose
+		const Strata::FRecordset Warehouse = Strata::Base::Search(Company.Env().Sudo()["stock.warehouse"], Strata::FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = Strata::FValue::Ref(Company.Id())}}.Limit(1));
+		return Warehouse.IsEmpty() ? Strata::FValue() : Warehouse.Get("in_type_id");
+	}
+
+	// Orders, or agreements, given to another company with no word about where they are delivered, which is not that company's: they go to its
+	// first warehouse, as in the form. The others keep the place they have.
+	inline Strata::FRecordset LeavingDock(const Strata::FRecordset& Orders, const Strata::FVals& Vals)
+	{
+		const Strata::FValue Company = Vals.Get("company_id");
+		if (Company.IsNull() || Vals.Has("picking_type_id"))
+		{
+			return Orders.Browse({});
+		}
+		return Orders.Filtered([&](const Strata::FRecordset& Order)
+		{ return Order.Sudo().Related("picking_type_id").Related("company_id").Id() != Company.AsInt(); }); // access: whose it is alone
+	}
 } // namespace Purchase
 
 // class StockMove(models.Model):
@@ -63,6 +91,9 @@ struct FPurchaseMove : Strata::TModel<FPurchaseMove>
 	bool LinkOnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals);
 	STRATA_METHOD("unlink", CountOnUnlink)
 	bool CountOnUnlink_Implementation(Strata::FSuper Super);
+	// Moves of two order lines, or bought by two, stay two.
+	STRATA_METHOD("_alike_key", AlikeKey)
+	std::string AlikeKey_Implementation(Strata::FSuper Super);
 	// Doing and cancelling a move changes what its order received: the order is kept first, as whoever changes the order
 	// keeps it, so that the two never wait for each other in a circle.
 	STRATA_METHOD("_action_done", ActionDone)

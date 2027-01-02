@@ -15,7 +15,6 @@
 #include <libpq-fe.h>
 #include <memory>
 #include <string>
-#include <thread>
 
 using namespace Strata;
 
@@ -110,6 +109,21 @@ namespace
 			std::string Why;
 			CHECK(!Host::Open(Where, Why));
 			CHECK(Has(Why, "the user 'Pat' (id " + std::to_string(Pat) + ") has the login '__public__'"));
+		});
+
+		Run("at an upgrade: the external id of the public user that base gives back is told to the operator, as at a start (680)", []
+		{
+			StartKept("publicupgrade");
+			const st_id Public = PublicId();
+			LoseExternalId();
+			std::string Why;
+			CHECK(Host::Upgrade({"base"}, Why));
+			CHECK_EQ(Why, "");
+			CHECK_EQ(PublicId(), Public);
+			const FStrings Told = ToldOfPublic();
+			CHECK(Told.size() == 1 && Has(Told.at(0), "was given back to the user '__public__'"));
+			CHECK(Host::Upgrade({"base"}, Why)); // and nothing is said where nothing was lost
+			CHECK_EQ(ToldOfPublic(), Told);
 		});
 
 		Run("at start: the administrator, whom the system made, is not taken for the public user either", []
@@ -233,11 +247,12 @@ namespace
 				std::string Why;
 				std::atomic<bool> bOver{false};
 				std::atomic<bool> bOpened{false};
-				std::thread Starts([&]
+				FBeside Starts([&]
 				{
 					bOpened = Host::Open(Where, Why);
 					bOver = true;
-				});
+				}, [&]
+				{ Other->Rollback(); });
 				bool bWaited = false;
 				CHECK(Becomes([&]
 				{
@@ -249,7 +264,7 @@ namespace
 					Finish(*Other);
 				}
 				Other->Commit();
-				Starts.join();
+				Starts.Join();
 				CHECK(bOpened.load());
 				CHECK_EQ(Why, "");
 				return bWaited;

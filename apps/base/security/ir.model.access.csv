@@ -35,6 +35,7 @@ access_res_users_agent_group_system,res_users_agent group_system,model_res_users
 access_res_users_agent_app_group_system,res_users_agent_app group_system,model_res_users_agent_app,group_system,1,0,0,0
 access_res_users_agent_deed_group_system,res_users_agent_deed group_system,model_res_users_agent_deed,group_system,1,0,0,0
 access_res_users_history_group_system,res_users_history group_system,model_res_users_history,group_system,1,0,0,0
+access_ir_ui_view_change_group_system,ir_ui_view_change group_system,model_ir_ui_view_change,group_system,1,0,0,0
 access_ir_filters_group_user,ir_filters group_user,model_ir_filters,group_user,1,1,1,1
 access_ir_job_group_user,ir_job group_user,model_ir_job,group_user,1,0,0,0
 access_ir_ui_menu_group_system,ir_ui_menu group_system,model_ir_ui_menu,group_system,1,1,1,1

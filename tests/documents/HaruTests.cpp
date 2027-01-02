@@ -36,13 +36,17 @@ namespace
 {
 
 	size_t GGiven = 0, GMostGiven = SIZE_MAX; // how often libHaru got memory, and from when on there is none
+	size_t GHeld = 0;                         // how many pieces it has now
 
 	void* HPDF_STDCALL GiveMemory(HPDF_UINT Size) noexcept
 	{
-		return GGiven++ < GMostGiven ? NewBytesOrNone(Size, std::nothrow) : nullptr;
+		void* const Memory = GGiven++ < GMostGiven ? NewBytesOrNone(Size, std::nothrow) : nullptr;
+		GHeld += Memory != nullptr ? 1 : 0;
+		return Memory;
 	}
 	void HPDF_STDCALL TakeMemory(void* Memory) noexcept
 	{
+		GHeld -= Memory != nullptr ? 1 : 0;
 		DeleteBytes(Memory);
 	}
 
@@ -84,9 +88,10 @@ namespace
 
 	void DocumentsHaruTestsEach()
 	{
-		Run("haru: memory that is gone at any moment is said, and ends nothing", []
+		Run("haru: memory that is gone at any moment is said, ends nothing, and what was had is given back (959)", []
 		{
 			GGiven = 0;
+			const size_t Before = GHeld;
 			CHECK_EQ(MakeFile(), HPDF_STATUS(HPDF_OK));
 			const size_t All = std::exchange(GGiven, size_t{0});
 			CHECK(All > 50);
@@ -94,6 +99,7 @@ namespace
 			{
 				GGiven = 0;
 				CHECK(MakeFile() != HPDF_OK);
+				CHECK_EQ(GHeld, Before);
 			}
 			GMostGiven = SIZE_MAX;
 		});

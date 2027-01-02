@@ -123,21 +123,24 @@ export const newLetter = () => ({ text: '', people: [], to: [], subject: '', fil
 
 export const sameReceiver = (one, other) => (one.id ? one.id === other.id : !other.id && one.email.toLowerCase() === other.email.toLowerCase())
 
+// Those a letter goes to with one more, who is not there twice.
+export const addReceiver = (to, one) => (to.some((other) => sameReceiver(one, other)) ? to : [...to, one])
+
 // The email address a text is, or '' when it is none: one that is being typed has its ending already.
 export const addressIn = (text) => (/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>.]{2,}$/u.exec(text.trim()) || [''])[0]
 
-// The letter as message_send takes it. Only a comment goes out by email.
+// The letter as message_send takes it. Only a comment goes out by email. `document`: whether the record's own document goes with it.
 export const letterFor = (letter, kind) => {
   const to = kind === 'comment' ? letter.to : []
-  return { body: letter.text, kind, mentions: namedIn(letter.text, letter.people), files: letter.files.map((one) => one.id), partners: to.filter((one) => one.id).map((one) => one.id), addresses: to.filter((one) => !one.id).map((one) => one.email), subject: letter.subject }
+  return { body: letter.text, kind, mentions: namedIn(letter.text, letter.people), files: letter.files.map((one) => one.id), document: letter.files.some((one) => one.document), partners: to.filter((one) => one.id).map((one) => one.id), addresses: to.filter((one) => !one.id).map((one) => one.email), subject: letter.subject }
 }
 
 // How far a message's emails are: [{ name, tone: 'waiting' | 'sent' | 'returned' | 'failed', words }]. 'returned' is one
 // that went out and that a later email says did not arrive: anybody can send such an email, so it is told as a report.
 export const emailsOf = (message) =>
   (message.emails || []).map((one) => {
-    const tone = { outgoing: 'waiting', sent: 'sent', returned: 'returned', exception: 'failed' }[one.state]
-    const words = tone === 'failed' ? t('not sent: {0}', one.problem) : tone === 'returned' ? t('sent; an email that came later says it did not arrive') : tone === 'sent' ? t('sent') : one.problem ? t('waiting, tried before: {0}', one.problem) : t('waiting')
+    const tone = { outgoing: 'waiting', sending: 'waiting', sent: 'sent', returned: 'returned', exception: 'failed' }[one.state]
+    const words = tone === 'failed' ? t('not sent: {0}', one.problem) : tone === 'returned' ? t('sent; an email that came later says it did not arrive') : tone === 'sent' ? t('sent') : one.state === 'sending' ? t('is being sent') : one.problem ? t('waiting, tried before: {0}', one.problem) : t('waiting')
     return { name: one.name, tone, words }
   })
 

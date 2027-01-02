@@ -26,7 +26,7 @@ namespace Strata
 		FDatetime ExpirationDate = Datetime("expiration_date");
 		// When somebody stopped it. It never works again.
 		FDatetime Stopped = Datetime("stopped");
-		TOne2many<FResUsersAgentApp> AppIds = One2many("app_ids", "res.users.agent.app", "agent_id");
+		TOne2many<FResUsersAgentApp> AppIds = One2many("app_ids", "res.users.agent.app", "agent_id").String("Apps");
 	};
 
 	// What an agent may do with the records of one app.
@@ -59,8 +59,8 @@ namespace Strata
 		TMany2one<FResUsersAgent> AgentId = Many2one("agent_id", "res.users.agent").Required().Index().OnDelete(Cascade);
 		FChar Tool = Char("tool").Required(); // as ServerMcp.cpp names it
 		FChar Model = Char("model");
-		FChar RecordIds = Char("record_ids"); // "5, 7", of what was changed
-		FChar Fields = Char("fields");        // the fields that were given values, or the method called
+		FChar RecordIds = Char("record_ids").String("Records"); // "5, 7", of what was changed
+		FChar Fields = Char("fields");                          // the fields that were given values, or the method called
 		FInteger Records = Integer("records").Default(0);
 		FInteger Times = Integer("times").Default(1);         // a day's looks and refusals of one kind are one line
 		FBoolean Changed = Boolean("changed").Default(false); // something was changed by it: never joined with another

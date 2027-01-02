@@ -143,6 +143,10 @@ namespace Strata::Core
 	// write a model and not read it (problem 75): the write answers that it is done, and the new id, nothing else.
 	void AskBeforeReadingAgain(FEnv* Env, FCache* Cache, const st_rs& Records);
 
+	// Whether a checked user may read a row, with no refusal left pending when they may not. Asked of storage for every row
+	// of the cache from this one on that was not asked about yet, as a load brings its neighbours along.
+	bool IsReadableBy(FEnv* Env, FCache* Cache, uint32_t Row);
+
 	// How many of these the user may read: what a message may say there are. For the framework's own work on their behalf.
 	size_t KnownTo(FEnv* Env, FModelClass* LinkedModel, const std::vector<st_id>& Ids);
 
@@ -160,20 +164,32 @@ namespace Strata::Core
 
 	enum class EWhen : uint8_t
 	{
-		Before,    // the links of these records are about to change: only what depends on where they point now
-		After,     // these fields have changed
-		WorkedOut, // values that are not stored were worked out: the records themselves are what they were
-		Gone       // these records are about to be deleted
+		Before, // the links of these records are about to change: only what depends on where they point now
+		After,  // these fields have changed
+		Gone    // these records are about to be deleted
 	};
 
 	// Fields of some records of `Model` change: marks every computed value that depends on them as out of date.
-	void MarkDependentsOutOfDate(FEnv* Env, FModelClass* Model, const std::vector<uint32_t>& Slots, const std::vector<st_id>& Ids, EWhen When);
+	void MarkDependentsOutOfDate(FEnv* Env, const FModelClass* Model, const std::vector<uint32_t>& Slots, const std::vector<st_id>& Ids, EWhen When);
 
 	void MarkOutOfDate(FEnv* Env, FModelClass* ModelClass, uint32_t Slot, const std::vector<st_id>& Ids);
 
 	// Works stored fields out for every record of their tables, then what depends on them: a batch at a time, each in an
 	// environment of its own and written before the next. What waited in this one is written first. No change is told to anybody.
 	void WorkOutInBatches(FEnv& Env, FFilledFields::FByModel Fields);
+	// These records were changed here, so they are kept to the transaction: what the cache has of one it read nothing of is no copy that may be old.
+	void NoteKept(const FEnv& Env, const FModelClass* Model, const std::vector<st_id>& Ids);
+	// Before a stored value that comes from other records is worked out: keeps the records it is of, and has what it comes from
+	// read again, as whoever kept them before has left it.
+	void KeepWithInputs(FEnv* Env, FModelClass* Model, const FField& Field, const std::vector<st_id>& Ids);
+	// After it: notes what it was worked out from where nobody else could see that it depends on that.
+	void NoteInputs(FEnv* Env, FModelClass* Model, const FField& Field, const std::vector<st_id>& Ids);
+	// This field of these records was given another value here: a link that nobody else sees until the commit.
+	void NoteNewLinks(FEnv* Env, const FModelClass* Model, uint32_t Slot, const std::vector<st_id>& Ids);
+	// Before the commit: throws a clash when somebody else has changed any of what was noted.
+	void RequireInputsUnchanged(FEnv* Env);
+	// Tells an environment with other classes which records have links nobody else sees yet; those of models it has not are left out.
+	void CarryNewLinks(const FEnv& From, FEnv& To);
 
 	// A compute method sets a value.
 	void Assign(FEnv* Env, FRunningMethods::FRun& Method, FCache* Cache, uint32_t Row, const FField& Field, const st_value& Raw);
@@ -205,6 +221,8 @@ namespace Strata::Core
 
 	// Notes what a followed field held before it changed on a record. Only the first note until the methods are told counts.
 	void NoteChange(FEnv* Env, const FModelClass* Model, const FField& Field, st_id Id, FVal Before);
+	// Whether a condition looks at other records than the one it is asked of.
+	bool LooksAtOthers(const std::vector<FStoreTerm>& Terms);
 
 	// Tells the methods that follow fields (AfterChange) of every record on which one of them has changed.
 	void TellOfChanges(FEnv* Env);
@@ -234,7 +252,7 @@ namespace Strata::Core
 	void RequireLinkStays(FEnv* Env, const FField& Field, const FVal& Value);
 
 	// Records that were on their way out are there again: what was worked out meanwhile left them out, and is worked out anew.
-	void NoteBackAgain(FEnv* Env, FModelClass* Model, const std::vector<st_id>& Ids);
+	void NoteBackAgain(FEnv* Env, const FModelClass* Model, const std::vector<st_id>& Ids);
 
 	// An amount of money is kept to the decimals of its currency.
 	void RoundMoney(FEnv* Env, st_id Currency, FVal& Amount);
@@ -253,6 +271,9 @@ namespace Strata::Core
 	FVals MakeVals(FEnv* Env, const std::vector<std::pair<st_name, st_value>>& Items);
 
 	FVal Checked(const FModelClass* Model, const FField& Field, const st_value& Raw);
+
+	// Refuses a text that no database keeps: one with a zero byte, or that is not UTF-8.
+	void RequireKeepable(const FModelClass* Model, const FField& Field, const FVal& Value);
 
 	// Refuses an empty value for a required field, except in a form still being filled in.
 	void RequireValue(const FEnv* Env, const FModelClass* Model, const FField& Field, const FVal& Value);

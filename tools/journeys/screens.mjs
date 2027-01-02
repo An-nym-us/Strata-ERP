@@ -100,7 +100,7 @@ await new Promise((held, failed) => {
   holder.stdout.on('data', (piece) => String(piece).includes('held') && held())
   holder.on('close', (code) => failed(new Error(`the walk's run could not be held (exit ${code})`)))
 })
-const server = spawn(program('strata'), ['serve', join(built, 'apps'), '--config', settings, '--apps-trust-folder', '--allow-unsafe-start', '--db', `postgres[strata_test_${run}_t0_0_walk]:${database}`, '--secrets', join(profile, 'secrets'), '--install', 'contacts,sale,loyalty,project_demo,helpdesk,stock,purchase,studio,website', '--client', join(root, 'client', 'dist'), '--files', join(profile, 'files'), '--port', String(port)], { cwd: built, stdio: ['ignore', 'pipe', 'pipe'], env: withPostgresOnPath() })
+const server = spawn(program('strata'), ['serve', join(built, 'apps'), '--config', settings, '--apps-trust-folder', '--allow-unsafe-start', '--db', `postgres[strata_test_${run}_t0_0_walk]:${database}`, '--secrets', join(profile, 'secrets'), '--install', 'contacts,sale,loyalty,project_demo,helpdesk,stock,purchase,purchase_requisition,studio,website', '--client', join(root, 'client', 'dist'), '--files', join(profile, 'files'), '--port', String(port)], { cwd: built, stdio: ['ignore', 'pipe', 'pipe'], env: withPostgresOnPath() })
 running.push(server)
 let onItsConsole = '' // the code of the first login is there
 server.stdout.on('data', (text) => {
@@ -295,6 +295,11 @@ async function newPage(chrome, name) {
     if (said) {
       wrong(`the screen says "${said}"`)
     }
+    // A record without a name is called by its address, "stock.move.line,50", which tells nobody anything (2026-12-28).
+    const nameless = await evaluate(`[...new Set((document.querySelector('.page')?.innerText + ' ' + document.querySelector('.dialog')?.innerText).match(/\\b[a-z]\\w*(?:[.]\\w+)+,\\d+\\b/gu) || [])].join(', ')`)
+    if (nameless) {
+      wrong(`a record has no name there: ${nameless}`)
+    }
     // A busy computer may show "Cooking..." once more after it stood still: what does not come in half a minute is missing.
     const there = () => (needs === '.saved-tick' ? evaluate(`window.walkedSaved || !!document.querySelector('.saved-tick')`) : count(needs))
     if (needs && !(await until(needs, there, 30000).catch(() => 0))) {
@@ -451,6 +456,48 @@ async function eachChoice(page, way) {
   await page.click('.search-backdrop')
 }
 
+// The numbers of a form's lines that are cut off (34.75 read "34.7", 2026-12-27), and the heads the columns' button lies over.
+const CUT_NUMBERS = `(() => {
+  // A box for a number has its arrows beside it, which the browser leaves out of scrollWidth, but for one that is as wide as what stands in it.
+  const underArrows = (one) => {
+    const look = getComputedStyle(one), pen = document.createElement('canvas').getContext('2d')
+    pen.font = look.font
+    return one.type === 'number' && look.fieldSizing !== 'content' && pen.measureText(one.value).width + parseFloat(look.paddingLeft) + parseFloat(look.paddingRight) + 15 > one.clientWidth
+  }
+  const cut = [...document.querySelectorAll('.lines-frame td :is(.f-input.num, .f-read.num)')].filter((one) => one.scrollWidth > one.clientWidth + 1 || underArrows(one)).map((one) => 'the number ' + (one.value ?? one.textContent) + ' of a line is cut off: ' + one.scrollWidth + ' in ' + one.clientWidth)
+  const under = [...document.querySelectorAll('.lines .columns-menu .pivot-open')].flatMap((button) => {
+    const at = button.getBoundingClientRect()
+    return [...button.closest('.lines').querySelectorAll('.lines-frame')].filter((frame) => frame.getBoundingClientRect().right > at.left + 1).map(() => 'the button for the columns lies over the lines')
+  })
+  return [...new Set([...cut, ...under])]
+})()`
+
+// The headings of a list the columns' button lies over (2026-12-30), as wide as the window is and in narrower ones. A list
+// wider than the window is looked at from its end: before that its headings go by under the button, as under the window's edge.
+const COVERED_HEADS = `(() => {
+  const button = document.querySelector('.columns-menu:has(+ .sheet-table) .pivot-open')?.getBoundingClientRect()
+  document.querySelector('.sheet-table')?.scrollTo({ left: 1e6, behavior: 'instant' })
+  return [...document.querySelectorAll(button ? '.sheet-table .grid thead th' : 'none')].filter((head) => {
+    const said = document.createRange()
+    said.selectNodeContents(head)
+    return [...said.getClientRects()].some((line) => line.width && line.right > button.left + 1 && line.left < button.right && line.bottom > button.top && line.top < button.bottom)
+  }).map((head) => head.textContent.trim()).join(', ')
+})()`
+async function requireHeadsSeen(page) {
+  await inTurn([0, 1000, 800], async (width) => {
+    if (width) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false })
+      await page.settle()
+    }
+    const covered = await page.run(COVERED_HEADS)
+    if (covered) {
+      page.wrong(`the button for the columns lies over a heading${width ? ` at ${width} wide` : ''} (${covered})`)
+    }
+  })
+  await page.send('Emulation.clearDeviceMetricsOverride')
+  await page.settle()
+}
+
 // Nothing of a form is wider than the form: it would lie over the messages beside it, as the lines of a transfer did (2026-12-25).
 // Nor is one word of a line broken in two for want of room, or an empty band left above the title whose smart buttons went up.
 async function requireFitting(page) {
@@ -468,6 +515,10 @@ async function requireFitting(page) {
   }
   if (await page.run(`[...document.querySelectorAll('.f-sheet > .oe_button_box:empty + h1')].some((one) => getComputedStyle(one).marginTop !== '0px')`)) {
     page.wrong('an empty band stands above its title')
+  }
+  const cut = await page.run(CUT_NUMBERS)
+  if (cut.length) {
+    page.wrong(cut.join('; '))
   }
 }
 
@@ -531,6 +582,7 @@ const screens = {
     page.at(action.way)
     await page.go(`/a/${action.id}?v=list`)
     await page.look(SHEET)
+    await requireHeadsSeen(page)
     if (await page.count('.search-toggle')) {
       await eachChoice(page, action.way)
     }
@@ -576,13 +628,33 @@ const screens = {
   },
 }
 
+// The screen a menu that runs something leads to. It has no address of its own: the menu is pressed.
+async function behindMenu(page, menus, action) {
+  const app = menus.find((one) => actionsOf([one]).some((entry) => entry.id === action.id))
+  const beside = actionsOf([app]).find((one) => one.model === 'ir.actions.act_window')
+  const name = action.way.split(' / ').pop()
+  page.at(action.way)
+  await page.go(`/a/${beside.id}?m=${app.id}`)
+  await page.look('.bar-menu')
+  const before = await page.run('location.hash')
+  await page.run(`[...document.querySelectorAll('.bar-menu button')].find((one) => one.textContent.trim() === ${valueInCode(name)})?.click()`)
+  await page.settle()
+  const after = await page.run('location.hash')
+  const found = /^#\/a\/([^/?#]+)/u.exec(after)
+  if (after === before || !found) {
+    page.wrong(`the menu did not open a screen: ${await page.run(SHOWN)}`)
+    return
+  }
+  await screens.action(page, { ...action, id: found[1] })
+}
+
 // Every screen a menu leads to, in every way it can be shown.
 async function walkActions(page, menus) {
   // One that leads to a page of its own (Studio) is walked by the journeys.
-  const actions = [...new Map(actionsOf(menus).filter((one) => one.model !== 'ir.actions.act_url').map((one) => [one.id, one])).values()]
+  const actions = [...new Map(actionsOf(menus).filter((one) => one.model !== 'ir.actions.act_url').map((one) => [`${one.model} ${one.id}`, one])).values()] // two kinds of action may have one number
   const ways = actions.map((one) => one.way)
   const wanted = new Set(someActions ? chosenBy(wordsAfter('--actions'), ways) : ways)
-  await inTurn(actions.filter((one) => wanted.has(one.way)), (action) => screens.action(page, action))
+  await inTurn(actions.filter((one) => wanted.has(one.way)), (action) => (action.model === 'ir.actions.server' ? behindMenu(page, menus, action) : screens.action(page, action)))
 }
 
 async function walk(page, menus) {

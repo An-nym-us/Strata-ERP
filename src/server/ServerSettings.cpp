@@ -16,6 +16,7 @@
 #include "basics/ConfigFile.h"
 #include "basics/Text.h"
 #include "basics/Values.h"
+#include "basics/Version.h"
 #include "storage/PostgresReach.h"
 
 #include <Strata/Sdk.h>
@@ -31,10 +32,12 @@
 #include <ios>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -103,6 +106,7 @@ namespace Strata::Server
 		constexpr auto Settings = std::to_array<FSetting>({
 			{.Name = "addons_path", .Options = "--addons-path", .Variable = "", .To = &PlaceOf<&FServerSettings::AppsFolders>, .About = "the folders with the apps, a comma between them", .Example = "apps", .bPath = true},
 			{.Name = "db_host", .Options = "--db_host", .Variable = "PGHOST", .To = &PlaceOf<&FServerSettings::DatabaseHost>, .About = "the computer PostgreSQL runs on", .Example = "localhost"},
+			{.Name = "db_read_hosts", .Options = "--db_read_hosts", .Variable = "", .To = &PlaceOf<&FServerSettings::ReadHosts>, .About = "other computers where PostgreSQL itself keeps the same database, only to be read from, a comma between them: what only reads is asked of one of them, and of db_host when none answers. Port, user, password, database and encryption are db_host's. Empty: everything is asked of db_host", .Example = ""},
 			{.Name = "db_port", .Options = "--db_port", .Variable = "PGPORT", .To = &PlaceOf<&FServerSettings::DatabasePort>, .About = "the port PostgreSQL answers on", .Example = "5432", .bPath = false, .Least = 1, .Most = 65535},
 			{.Name = "db_user", .Options = "-r --db_user", .Variable = "PGUSER", .To = &PlaceOf<&FServerSettings::DatabaseUser>, .About = "the PostgreSQL user", .Example = "strata"},
 			{.Name = "db_password", .Options = "", .Variable = "PGPASSWORD", .To = &PlaceOf<&FServerSettings::DatabasePassword>, .About = "that user's password. Keep this file to yourself once it is in here", .Example = ""},
@@ -182,11 +186,18 @@ namespace Strata::Server
 			return Option == "--no-http" || Option == "--only-jobs" || Option == "--no-database-list";
 		}
 
+		// What a setting is called: as the file has it, or the first word for it on the command line.
+		std::string NameOfSetting(const FSetting& Setting)
+		{
+			return *Setting.Name != 0 ? Setting.Name : Core::Split(Setting.Options, ' ').front();
+		}
+
 		// Takes the values of the settings, from wherever they come.
 		class FSettingsReader
 		{
 		public:
 			FServerSettings Found{};
+			std::set<std::string> Deprecated{}; // what is said of the settings given that a later version no longer has
 
 			// The folder a path in the settings file is meant from; empty: as it stands.
 			void SetFolder(const std::filesystem::path& Of)
@@ -196,6 +207,10 @@ namespace Strata::Server
 			// `Said` names the setting as whoever gave it wrote it.
 			void Take(const FSetting& Setting, const std::string& Said, const std::string& Value)
 			{
+				if (std::string Text = Core::DeprecationOf("option", NameOfSetting(Setting)); !Text.empty())
+				{
+					Deprecated.insert(std::move(Text));
+				}
 				if (Setting.To.Text != nullptr)
 				{
 					TakeText(Setting.To.Text(Found), Setting.bPath ? Placed(Value) : Value);
@@ -384,32 +399,56 @@ namespace Strata::Server
 			Text += "'";
 		}
 
+		// How the connection to another computer is encrypted where the settings say `Said`, which may be nothing. Less than
+		// verify-full is the owner's to choose, in the settings file (`InFile`: the db_sslmode there), where no variable or word
+		// a program was started with can take their place (516).
+		std::string EncryptionElsewhere(FServerSettings& Found, const std::string& Said, const std::string& InFile)
+		{
+			const std::string Checked = "verify-full";
+			const std::string Encryption = Said.empty() ? Checked : Said;
+			if (Encryption != Checked && Encryption != InFile)
+			{
+				throw FError("PostgreSQL is on another computer: the connection has to be encrypted and its certificate checked (db_sslmode = verify-full). Less than that is taken only from the settings file: db_sslmode = " + Encryption);
+			}
+			Found.bUncheckedDatabase = Found.bUncheckedDatabase || Encryption != Checked;
+			return Encryption;
+		}
+
+		// The databases that are only read from are held to the same. Where db_host is this computer and says nothing of
+		// encryption, each connection to another one is checked in full by itself (EncryptionToAdd).
+		void CheckReadingReach(FServerSettings& Found, const std::string& InFile, bool bOneText)
+		{
+			if (Found.ReadHosts.empty())
+			{
+				return;
+			}
+			if (bOneText)
+			{
+				throw FError("db_read_hosts goes with db_host and db_name: a database named in one text (--db) has no others to read from");
+			}
+			if (!Core::ReachOfPostgres(ReadingConnectionOf(Found)).bHere)
+			{
+				std::ignore = EncryptionElsewhere(Found, Found.DatabaseEncryption, InFile);
+			}
+		}
+
 		// What passes between this server and PostgreSQL is everything there is: to another computer it goes encrypted, and to
-		// that computer alone. Less is the owner's to choose, in the settings file (`InFile`: the db_sslmode there), where no
-		// variable or word a program was started with can take their place (516).
+		// that computer alone.
 		// review: the only place this is decided; pg_dump and pg_restore are given the same mode and signer (FDatabaseWork).
 		void CheckDatabaseReach(FServerSettings& Found, const std::string& InFile)
 		{
 			std::string Connecting = ConnectionOf(Found, Found.DatabaseName);
 			std::string Schema;
 			const bool bOneText = Found.DatabaseName.empty() && Core::ParsePostgres(Found.Storage, Connecting, Schema);
-			const Core::FPostgresReach Reach = Core::ReachOfPostgres(Connecting);
-			if (Reach.bHere)
+			if (const Core::FPostgresReach Reach = Core::ReachOfPostgres(Connecting); !Reach.bHere)
 			{
-				return;
+				Found.DatabaseEncryption = EncryptionElsewhere(Found, Reach.Encryption.empty() ? Found.DatabaseEncryption : Reach.Encryption, InFile);
+				if (bOneText && Reach.Encryption.empty())
+				{
+					Found.Storage += Core::EncryptionPart(Connecting, Found.DatabaseEncryption);
+				}
 			}
-			const std::string Said = Reach.Encryption.empty() ? Found.DatabaseEncryption : Reach.Encryption;
-			const std::string Checked = "verify-full";
-			Found.DatabaseEncryption = Said.empty() ? Checked : Said;
-			Found.bUncheckedDatabase = Found.DatabaseEncryption != Checked;
-			if (Found.bUncheckedDatabase && Found.DatabaseEncryption != InFile)
-			{
-				throw FError("PostgreSQL is on another computer: the connection has to be encrypted and its certificate checked (db_sslmode = verify-full). Less than that is taken only from the settings file: db_sslmode = " + Found.DatabaseEncryption);
-			}
-			if (bOneText && Reach.Encryption.empty())
-			{
-				Found.Storage += Core::EncryptionPart(Connecting, Found.DatabaseEncryption);
-			}
+			CheckReadingReach(Found, InFile, bOneText);
 		}
 
 		// A bucket is named in full, or not at all. The keys alone may be in the environment for something else.
@@ -652,6 +691,17 @@ namespace Strata::Server
 		return Text;
 	}
 
+	std::string ReadingConnectionOf(const FServerSettings& To)
+	{
+		FServerSettings Reading = To;
+		Reading.DatabaseHost.clear();
+		for (const std::string& Host : To.ReadHosts)
+		{
+			Reading.DatabaseHost += (Reading.DatabaseHost.empty() ? "" : ",") + Host;
+		}
+		return ConnectionOf(Reading, To.DatabaseName) + " hostaddr=''"; // one in the environment (PGHOSTADDR) is the main one's
+	}
+
 	FServerSettings ReadServerSettings(const std::vector<std::string>& Words, const std::string& ProgramFolder, const std::function<std::string(const char*)>& Environment,
 	                                   std::vector<std::string>& Left, std::vector<std::string>& Warnings)
 	{
@@ -691,6 +741,7 @@ namespace Strata::Server
 				Warnings.emplace_back("--db says a password: whoever lists the programs of this computer reads it there. Write it as db_password into strata.conf, which only the server's account may read, or into the variable PGPASSWORD");
 			}
 		}
+		Warnings.insert(Warnings.end(), Reader.Deprecated.begin(), Reader.Deprecated.end());
 		if (bHalf && Reader.Found.Storage.empty() && Reader.Found.DatabaseName.empty())
 		{ // said here, where the name of the file is known
 			throw FError(Reader.Found.File + " says how to reach PostgreSQL and not which database: db_name is missing");
@@ -723,7 +774,7 @@ namespace Strata::Server
 		{ Rule.Inside.push_back(Network::ReadInsidePlace(Place)); });
 		Take("mail_refused_addresses", Given.RefusedMail, [&Rule](const std::string& Text)
 		{ Rule.Refused.push_back(Network::ReadNetwork(Text)); });
-		Rule.bConnections = Given.bMailConnections;
+		Rule.bConnections = Given.bMailConnections && !Given.bPublicDemo; // a second lock: a public demo sends and fetches nothing anyway
 		Rule.SoonestRefusal = std::chrono::seconds(3);
 		return Rule;
 	}
@@ -743,6 +794,58 @@ namespace Strata::Server
 			}
 		}
 		return Text;
+	}
+
+	namespace
+	{
+		// What a setting takes, in words.
+		const char* KindTakenBy(const FTarget& To) noexcept
+		{
+			if (To.Number != nullptr)
+			{
+				return "a number";
+			}
+			if (To.Choice != nullptr)
+			{
+				return "yes or no";
+			}
+			return (To.List != nullptr) ? "a list" : "a text";
+		}
+	} // namespace
+
+	std::vector<std::string> SettingsPromised()
+	{
+		std::vector<std::string> Out;
+		FServerSettings Unsaid;
+		for (const FSetting& Setting : Settings)
+		{
+			const std::string Name = "option " + NameOfSetting(Setting);
+			const FTarget& To = Setting.To;
+			Out.push_back(Name + " takes " + KindTakenBy(To));
+			if (To.Number != nullptr)
+			{
+				Out.push_back(Name + " from " + std::to_string(Setting.Least));
+				Out.push_back(Name + " to " + std::to_string(Setting.Most));
+				Out.push_back(Name + " unless said " + std::to_string(To.Number(Unsaid)));
+			}
+			else if (To.Choice != nullptr)
+			{
+				Out.push_back(Name + " unless said " + (To.Choice(Unsaid) ? "yes" : "no"));
+			}
+			else if (To.Text != nullptr && !To.Text(Unsaid).empty())
+			{
+				Out.push_back(Name + " unless said " + To.Text(Unsaid));
+			}
+			for (const std::string& Word : Core::Split(Setting.Options, ' '))
+			{
+				Out.push_back(std::string(Name).append(" typed as ").append(Word));
+			}
+			if (*Setting.Variable != 0)
+			{
+				Out.push_back(Name + " from the variable " + Setting.Variable);
+			}
+		}
+		return Out;
 	}
 
 	std::string NewSettingsFile()

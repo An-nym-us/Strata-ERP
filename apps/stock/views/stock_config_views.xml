@@ -274,6 +274,7 @@
                 <field name="product_selectable" groups="stock.group_stock_multi_locations"/>
                 <field name="product_categ_selectable" groups="stock.group_stock_multi_locations"/>
                 <field name="warehouse_selectable" groups="stock.group_stock_multi_locations"/>
+                <field name="package_type_selectable" optional="hide" groups="stock.group_tracking_lot"/>
                 <field name="active" groups="stock.group_stock_multi_locations"/>
             </list>
         </field>
@@ -295,6 +296,7 @@
                             <field name="product_selectable"/>
                             <field name="product_categ_selectable"/>
                             <field name="warehouse_selectable"/>
+                            <field name="package_type_selectable" groups="stock.group_tracking_lot"/>
                         </group>
                     </group>
                     <group string="Warehouses" name="warehouses">
@@ -408,17 +410,10 @@
         <field name="view_mode">list,form</field>
         <field name="search_view_id" ref="view_route_search"/>
     </record>
-    <record id="action_rule" model="ir.actions.act_window">
-        <field name="name">Rules</field>
-        <field name="res_model">stock.rule</field>
-        <field name="view_mode">list,form</field>
-        <field name="search_view_id" ref="view_rule_search"/>
-    </record>
 
     <menuitem id="menu_stock_warehouse_management" name="Warehouse Management" parent="menu_stock_configuration" sequence="40" groups="stock.group_stock_manager"/>
     <menuitem id="menu_stock_warehouse" name="Warehouses" parent="menu_stock_warehouse_management" action="action_warehouse" sequence="10" groups="stock.group_stock_manager"/>
     <menuitem id="menu_stock_location" name="Locations" parent="menu_stock_warehouse_management" action="action_location" sequence="20" groups="stock.group_stock_multi_locations"/>
     <menuitem id="menu_stock_picking_type" name="Operation Types" parent="menu_stock_warehouse_management" action="action_picking_type" sequence="30" groups="stock.group_stock_manager"/>
     <menuitem id="menu_stock_route" name="Routes" parent="menu_stock_warehouse_management" action="action_route" sequence="40" groups="stock.group_stock_multi_locations"/>
-    <menuitem id="menu_stock_rule" name="Rules" parent="menu_stock_warehouse_management" action="action_rule" sequence="50" groups="stock.group_stock_multi_locations"/>
 </odoo>

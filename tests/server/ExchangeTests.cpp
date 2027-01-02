@@ -3,6 +3,7 @@
 #include "Harness.h"
 #include "Strata/Base.h"
 #include "Strata/Host.h"
+#include "Strata/Model.h"
 #include "Strata/Server.h"
 #include "base/models/ir_model.h"
 #include "basics/MemoryLimits.h"
@@ -15,7 +16,12 @@
 #include "models/ModelClass.h"
 #include "records/Environment.h"
 #include "records/Files.h"
+#include "storage/PostgresConnection.h"
+#include "storage/Store.h"
+#include "worlds/DatabaseRelay.h"
+#include "worlds/HeardLog.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/OfTest.h"
 #include "worlds/SheetFiles.h"
 #include "worlds/SmallMemory.h"
 
@@ -34,7 +40,10 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <limits>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -45,9 +54,32 @@ namespace Sheets = Strata::Core::Sheets;
 
 using FRows = std::vector<std::vector<std::string>>;
 
+namespace
+{
+	constinit TOfTest<std::function<void()>> GBeforeCitySought; // what happens before a city is looked for by a part of its name
+} // namespace
+
+struct FTripCity : TModel<FTripCity>
+{
+	STRATA_MODEL_CLASS(FTripCity)
+	static constexpr auto _name = "t.city";
+	static constexpr auto _description = "City";
+	FChar Name = Char("name").Required();
+
+	STRATA_METHOD("name_search", OnNameSearch)
+	FRecordset OnNameSearch_Implementation(FSuper Super, std::string_view Asked, FDomain Conditions, int64_t Limit)
+	{
+		if (*GBeforeCitySought)
+		{
+			(*GBeforeCitySought)();
+		}
+		return Super(Asked, Conditions, Limit);
+	}
+};
+
 STRATA_STATIC_APP(AppTexchange, "texchange", "1.0", "")
 {
-	App.Model("t.city").Description("City").Field("name", Char().Required());
+	App.Register<FTripCity>();
 	App.Model("t.trip")
 		.Description("Trip")
 		.Field("name", Char().Required())
@@ -625,6 +657,140 @@ namespace
 		});
 	}
 
+	// The errors that are no fault of a line.
+	enum class ENoFault : uint8_t
+	{
+		Lost,
+		Away,
+		Clash
+	};
+	constexpr std::array<ENoFault, 3> EveryNoFault{{ENoFault::Lost, ENoFault::Away, ENoFault::Clash}};
+
+	std::string WordsOf(ENoFault Kind)
+	{
+		if (Kind == ENoFault::Lost)
+		{
+			return Core::ConnectionLost;
+		}
+		return Kind == ENoFault::Away ? Core::NoConnection : std::string(Core::RefusalWords("40001"));
+	}
+	[[noreturn]] void Meet(ENoFault Kind)
+	{
+		if (Kind == ENoFault::Lost)
+		{
+			throw Core::FConnectionLost();
+		}
+		if (Kind == ENoFault::Away)
+		{
+			throw Core::FNoConnection(WordsOf(Kind));
+		}
+		throw FError(WordsOf(Kind));
+	}
+
+	void NoFaultTests()
+	{
+		Run("import: a cell in which the connection to the database breaks, or none is to be had, ends the import there, and after a clash it is done again", []
+		{
+			const FTrips World;
+			const FRows Rows{{"A", "Nowhere"}, {"B", "Not there"}}; // no city's names: each is looked for by a part of it, too
+			for (const ENoFault Kind : EveryNoFault)
+			{
+				int Sought = 0;
+				*GBeforeCitySought = [&Sought, Kind]
+				{
+					if (++Sought == 1)
+					{
+						Meet(Kind);
+					}
+				};
+				const FRemote Got = On(World.Nia, "t.trip", "import", {{"fields", {"name", "city_id"}}, {"rows", Rows}, {"mode", "good"}});
+				*GBeforeCitySought = nullptr;
+				if (Kind == ENoFault::Lost)
+				{
+					CheckLost(Got);
+				}
+				else if (Kind == ENoFault::Away)
+				{
+					CHECK_EQ(Got.Status, 503);
+				}
+				else
+				{
+					CHECK_EQ(Got.Status, 200);
+					CHECK_EQ(Got.Body["problems"].size(), size_t{2}); // what is wrong with the lines themselves
+					CHECK(!Has(Got.Body.dump(), WordsOf(Kind)));
+				}
+				CHECK_EQ(Sought, Kind == ENoFault::Clash ? 3 : 1);
+			}
+		});
+
+		Run("import: an error that is no fault of a line ends the saving where it is met, in many lines together or in one by itself, and calls none bad", []
+		{
+			const FTrips World;
+			AsSystem([&](FEnv& Env)
+			{
+				std::vector<Server::Exchange::FParsed> Parsed(3);
+				for (size_t Row = 0; Row < Parsed.size(); ++Row)
+				{
+					Parsed.at(Row).Row = Row;
+				}
+				Core::FEnv* const Own = Core::Owner(Env.Raw());
+				for (const ENoFault Kind : EveryNoFault)
+				{
+					for (const int Alone : {0, 1})
+					{
+						int Calls = 0;
+						const Server::Exchange::FValuesOf Values = [&](const Core::FModelClass*, const Server::Exchange::FJson&)
+						{
+							if (++Calls == Alone)
+							{
+								throw FError("one of these lines is bad"); // from here on each is saved by itself
+							}
+							if (Calls == Alone + 1)
+							{
+								Meet(Kind);
+							}
+							return Env.Vals({{"name", "Row"}});
+						};
+						Server::Exchange::FImportProblems Problems;
+						Server::Exchange::FRecordSaver Saver(Own, Own->ModelRegistry->Get(Core::FindPermanentName("t.trip")), Values, Problems);
+						int Steps = 0;
+						const Server::Exchange::FProgress Progress = [&Steps](int64_t, int64_t) noexcept
+						{ ++Steps; };
+						CHECK_ERROR(WordsOf(Kind), Saver.SaveAll(Parsed, Parsed.size(), Progress));
+						CHECK_EQ(Calls, Alone + 1);
+						CHECK(!Problems.AnyFailed());
+						CHECK_EQ(Steps, 0);
+					}
+				}
+			});
+			CHECK_EQ(World.Count(), 1);
+		});
+
+		Run("import: where its connection to the database is cut, the import says so once and keeps nothing, and the same file comes in afterwards", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("in memory there is no connection that could break");
+				return;
+			}
+			FDatabaseRelay Relay;
+			const FTrips World;
+			const auto Import = [&]
+			{ return On(World.Nia, "t.trip", "import", {{"fields", {"name"}}, {"rows", FRows{{"A"}, {"B"}, {"C"}}}, {"mode", "good"}}); };
+			Relay.BreakNext(EBreak::InStatement);
+			{
+				const FHeardLog Log;
+				CheckLost(Import());
+				CHECK(!Has(Log.Text(), "while setting a savepoint")); // no line was tried by itself on the connection that is gone
+			}
+			CHECK_EQ(World.Count(), 1);
+			const FRemote Again = Import();
+			CHECK_EQ(Again.Status, 200);
+			CHECK(Again.Body["created"] == 3 && Again.Body["problems"].empty());
+			CHECK_EQ(World.Count(), 4);
+		});
+	}
+
 	void ExportTests()
 	{
 		Run("export: the values people see, a line for each record of a list, and a head for each column", [&]
@@ -633,7 +799,7 @@ namespace
 			const FJsonDoc Fields{"name", "seats", "price", "paid", "day", "leaves", "kind", "city_id", "city_ids", "stop_ids/name", "stop_ids/city_id/name", ".id"};
 			const std::string Id = std::to_string(World.Trip);
 			const FRemote Excel = On(World.Admin, "t.trip", "export", {{"fields", Fields}, {"context", {{"tz", "Europe/Paris"}}}});
-			CHECK_EQ(RowsOf(Excel), (FRows{{"Name", "Seats", "Price", "Paid", "Day", "Leaves", "Kind", "City", "City Ids", "Stop Ids/Name", "Stop Ids/City/Name", "ID"},
+			CHECK_EQ(RowsOf(Excel), (FRows{{"Name", "Seats", "Price", "Paid", "Day", "Leaves", "Kind", "City", "City", "Stop/Name", "Stop/City/Name", "ID"},
 			                               {"First", "4", "12.5", "TRUE", "2026-03-01", "2026-03-02 00:30:00", "By bus", "Paris", "Paris,Rome", "Gare", "Paris", Id},
 			                               {"", "", "", "", "", "", "", "", "", "Termini", "Rome"}}));
 			CHECK_EQ(Excel.Body["name"], "Trip.xlsx");
@@ -657,7 +823,7 @@ namespace
 			const FRemote None = On(World.Nia, "t.trip", "export", {{"fields", {"secrez"}}});
 			CHECK_EQ(Hidden.Status, None.Status);
 			CHECK(Hidden.Status == 400 && Strata::HasPart(Hidden.Body.dump(), "secret"));
-			CHECK_EQ(RowsOf(On(World.Nia, "t.trip", "export", {{"fields", {"name", "stop_ids/name"}}})), (FRows{{"Name", "Stop Ids/Name"}, {"First", "Termini"}}));
+			CHECK_EQ(RowsOf(On(World.Nia, "t.trip", "export", {{"fields", {"name", "stop_ids/name"}}})), (FRows{{"Name", "Stop/Name"}, {"First", "Termini"}}));
 			CHECK_EQ(On(World.Nia, "sale.order", "export", {{"fields", {"name"}}}).Status, 404);
 			for (const FJsonDoc& Bad : std::vector<FJsonDoc>{{{"fields", "name"}}, {{"fields", {1}}}, {{"fields", {"name/x"}}}, {{"fields", {"id/name"}}}, {{"fields", {"name"}}, {"format", "pdf"}}, {{"fields", {"name"}}, {"compatible", 1}}, {{"fields", {"stop_ids/trip_id/stop_ids/trip_id/stop_ids/trip_id/stop_ids/trip_id/name"}}}, {{"fields", {"name"}}, {"order", 3}}})
 			{
@@ -913,6 +1079,20 @@ namespace
 				CHECK_EQ(std::string(Cell) + ": " + Takes("price", Cell, Point), std::string(Cell) + ": " + Want);
 			}
 			CHECK_EQ(Takes("price", "1.234,5", Comma), "1234.5");
+			// A cell far longer than any number is refused at once, and only its beginning is said (538).
+			std::string Gaps;
+			for (int Count = 0; Count < 500'000; ++Count)
+			{
+				Gaps += "\xC2\xA0";
+			}
+			for (const char* Field : {"price", "seats", "day"})
+			{
+				const std::string Said = World.Import({"name", Field}, FRows{{"N", "x" + Gaps}}).dump();
+				CHECK(Has(Said, " is not a") && Said.size() < 2000);
+			}
+			CHECK_EQ(Takes("price", ("1" + std::string(999, '0')).c_str(), Point), "");
+			CHECK_EQ(Takes("price", (std::string(999, '0') + "7").c_str(), Point), "7.0"); // the longest that is read
+			CHECK_EQ(Takes("price", (std::string(1000, '0') + "7").c_str(), Point), "");
 			CHECK_EQ(Takes("price", "1.5", Comma), "");
 			CHECK_EQ(Takes("price", 1.234, Comma), "1.234"); // a number in the workbook itself
 			CHECK_EQ(Takes("seats", 1234, Comma), "1234");
@@ -1235,7 +1415,7 @@ namespace
 			const FJsonDoc& File = Job["result"]["file"];
 			CHECK(File["name"] == "Trip.xlsx" && !File.contains("data") && File["size"].get<int64_t>() > 0);
 			CHECK_EQ(Job["result"]["rows"], 3);
-			CHECK_EQ(KeptRows(World.Admin, File), (FRows{{"Name", "Stop Ids/Name"}, {"First", "Gare"}, {"", "Termini"}, {"Second"}}));        // a workbook keeps no empty cell at the end of a line
+			CHECK_EQ(KeptRows(World.Admin, File), (FRows{{"Name", "Stop/Name"}, {"First", "Gare"}, {"", "Termini"}, {"Second"}}));            // a workbook keeps no empty cell at the end of a line
 			CHECK_EQ(Server::Handle("GET", "/api/files/" + std::to_string(File["id"].get<st_id>()) + "/content", "", World.Nia).Status, 404); // nobody else's
 			const st_id Named = On(World.Admin, "t.trip", "export", {{"fields", {"name"}}, {"ids", {World.Trip}}, {"format", "csv"}, {"later", "One trip"}}).Body.value("job", st_id{0});
 			RunExports();
@@ -1265,7 +1445,7 @@ namespace
 			CHECK_EQ(ExportJobs(), 0);
 			const st_id Id = On(World.Nia, "t.trip", "export", {{"fields", {"name", "stop_ids/name"}}, {"later", "Mine"}}).Body.value("job", st_id{0});
 			RunExports();
-			CHECK_EQ(KeptRows(World.Nia, ExportJob(Id)["result"]["file"]), (FRows{{"Name", "Stop Ids/Name"}, {"First", "Termini"}}));
+			CHECK_EQ(KeptRows(World.Nia, ExportJob(Id)["result"]["file"]), (FRows{{"Name", "Stop/Name"}, {"First", "Termini"}}));
 		});
 		Run("export: one for later counts towards the files a person may hold unsaved, before and after", [&]
 		{
@@ -1315,6 +1495,11 @@ namespace
 			Core::SetRoomForFiles(10, 0);
 			const FRemote Full = Asks();
 			CHECK(Full.Status == 507 && Has(Full.Error(), "no room left"));
+			Core::SetRoomForFiles(0, std::numeric_limits<uint64_t>::max() / 2); // the disk is to stay emptier than it is, which is seen where the file is made (785)
+			const st_id Late = Asks().Body.value("job", st_id{0});
+			CHECK(Late != 0);
+			Host::RunDueJobs(Problems);
+			CHECK(ExportJob(Late)["state"] == "failed" && Has(ExportJob(Late)["problem"].get<std::string>(), "no room left"));
 			Core::SetRoomForFiles(0, 0);
 		});
 	}
@@ -1406,6 +1591,7 @@ namespace
 		WordTests();
 		ImportTests();
 		ImportsAtOnceTests();
+		NoFaultTests();
 		MemoryTests();
 		FileTests();
 	}

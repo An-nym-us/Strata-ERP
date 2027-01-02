@@ -7,8 +7,6 @@
 
 #include <string>
 
-#define LOCTEXT_NAMESPACE "Stock"
-
 namespace StockApproval
 {
 	// Whether the company has its approvals switched on, asked on the server where it matters.
@@ -114,5 +112,3 @@ struct FStockApprovalCount : Strata::TExtend<FStockApprovalCount, FStockCount>
 	STRATA_METHOD("_compute_uses_approvals", ComputeUsesApprovals)
 	void ComputeUsesApprovals_Implementation();
 };
-
-#undef LOCTEXT_NAMESPACE

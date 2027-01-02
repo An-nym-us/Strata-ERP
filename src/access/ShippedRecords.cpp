@@ -3,6 +3,7 @@
 // ones do.
 #include "access/ShippedRecords.h"
 #include "Strata/Base.h"
+#include "access/RoleChecks.h"
 #include "access/RoleRights.h"
 #include "basics/AppHandles.h"
 #include "models/Definitions.h"
@@ -286,6 +287,8 @@ namespace Strata::Core
 		{
 			return Save();
 		}
+		// untested (without it): what another save changed meanwhile would count as this one's, which is then refused and not let by
+		HoldRoles(Before.Env());
 		const std::set<std::pair<st_id, st_id>> Was = BuiltOnLinks(Before);
 		const std::set<st_id> RootHad = RootRoles(Before);
 		const std::set<std::pair<st_id, st_id>> PublicHad = PublicReach(Before);
@@ -335,7 +338,7 @@ namespace Strata::Core
 			{
 				if (Records.Model() == Model)
 				{
-					throw FError(Why);
+					throw FAccessError(Why);
 				}
 			}
 		}

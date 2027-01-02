@@ -1,0 +1,6 @@
+<document string="Labels" labels="2x7" paper="100x150" copies="count">
+    <title><field name="name"/></title>
+    <field name="code" widget="barcode"/>
+    <field name="partner_id.name"/>
+    <field name="price" class="large" widget="monetary"/>
+</document>

@@ -309,7 +309,13 @@ namespace Strata::Core
 						InsertDraft(Env, Model, Id, Stored);
 						return;
 					}
+					const bool bHasSaveId = Env->SaveId.Model == Model && !Env->SaveId.UsedAfter;
+					Hint.Id = bHasSaveId ? Env->SaveId.Id : 0;
 					Id = Env->StoreToChange().Insert(Model->Table, Stored, Hint);
+					if (bHasSaveId)
+					{
+						Env->SaveId.UsedAfter = Env->Transaction.LatestSavepoint();
+					}
 				}
 				catch (const std::exception& Problem)
 				{
@@ -325,8 +331,8 @@ namespace Strata::Core
 			// what is below: who lists it meanwhile waits for it, and sees it (408, 451).
 			void HoldTree() const
 			{
-				// untested (>= as >; without "Row): no model's path is its first field; a record made at the top would hold it for nothing
-				if (Model->ParentPathSlot >= 0 && Row.at(static_cast<size_t>(Model->TreeParentSlot)).Type == ST_REF)
+				// untested (without "Row): a record made at the top would hold it for nothing
+				if (Model->bParentStore && Row.at(static_cast<size_t>(Model->TreeParentSlot)).Type == ST_REF)
 				{ // access: none, the paths are the host's to keep
 					KeepTreeStill(Env->Store(), *Model);
 				}
@@ -334,7 +340,7 @@ namespace Strata::Core
 			// A record of a model with _parent_store gets its place in the tree, now that it has its number.
 			void PlaceInTree()
 			{
-				if (Model->ParentPathSlot < 0) // untested (< as <=): parent_path comes after parent_id, so it is never the first field
+				if (!Model->bParentStore)
 				{
 					return;
 				}
@@ -362,10 +368,16 @@ namespace Strata::Core
 			void KeepValues()
 			{
 				RowIndex = Cache->AddRow(Id);
+				Cache->Stamps.at(RowIndex) = FCache::StampKept; // nobody else has it before the commit
+				if (Model->bLinksRead && !Env->bDraft)
+				{
+					Env->InputsRead.NoteLinksChanged(Model->Abi.index, {Id}, true);
+				}
 				if (!Model->AfterChanges.empty()) // untested: noted for nobody, it only takes room
 				{
 					Env->Changes.NoteMade(Model->Abi.index, Id);
 				}
+				NoteNamedMade(Env, Model, Id);
 				for (const FField& Field : Model->Fields)
 				{
 					if (Field.bInherited || ((WorkedOut.at(Field.Slot) != 0U) && !Field.Stored()))

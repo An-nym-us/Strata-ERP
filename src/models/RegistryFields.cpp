@@ -269,6 +269,7 @@ namespace Strata::Core
 			Field.Selection = End.Selection;
 			Field.ModelsWith = End.ModelsWith;
 			Field.Flags |= End.Flags & uint32_t{ST_FF_SECRET}; // a secret read through a link is as secret
+			Field.bEndsReadOnly = Field.bWriteThrough && End.IsReadOnly();
 			if (Field.Groups.empty())
 			{
 				Field.Groups = End.Groups; // and a field kept for some roles is kept for them here too

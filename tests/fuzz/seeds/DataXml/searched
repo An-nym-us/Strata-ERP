@@ -1,0 +1,8 @@
+<odoo>
+	<record id="thing_three" model="fuzz.thing">
+		<field name="name" model="res.partner" use="name" search="[('email', '=', 'ada@example.com')]"/>
+		<field name="partner_id" search="['|', ('name', '=', 'Ada'), '!', ('id', 'in', [ref('fuzz.partner_ada'), 7])]"/>
+		<field name="tag_ids" search="[('name', 'not in', ['a', False, 1.5]), ('id', 'child_of', [1])]"/>
+		<field name="parent_id" search="[('line_ids', 'any', [('qty', '&gt;', 1)]), ('partner_id.name', 'ilike', 'a%')]"/>
+	</record>
+</odoo>

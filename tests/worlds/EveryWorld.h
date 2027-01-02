@@ -28,6 +28,7 @@ namespace Everything
 	{
 		std::string Name{};
 		bool bTransient = false;
+		bool bThroughAnother = false;       // whether a record may be read or changed goes by the one it is reached through
 		std::vector<std::string> Methods{}; // those a request may name
 		struct FFieldFacts
 		{
@@ -54,6 +55,7 @@ namespace Everything
 			FModelFacts Facts;
 			Facts.Name = Model->NameText;
 			Facts.bTransient = Model->bTransient;
+			Facts.bThroughAnother = Model->ThroughLink() != nullptr;
 			for (const Core::FField& Field : Model->Fields)
 			{
 				Facts.Fields.push_back({.Name = Core::NameToText(Field.Name), .Comodel = (Field.Comodel != 0) ? Core::NameToText(Field.Comodel) : "", .Type = Field.Type, .bStored = Field.Stored() && !Field.bInherited, .bRequired = Field.Required(), .bMany = Field.Type == ST_F_ONE2MANY || Field.Type == ST_F_MANY2MANY,
@@ -185,6 +187,9 @@ namespace Everything
 	{
 		return Text.size() > 300 ? Text.substr(0, 300) + "..." : Text;
 	}
+
+	// Every switch of the Settings screen on: what is off is described to nobody.
+	void SwitchEverythingOn();
 
 	// A check whose place is the model, user and way in, not the line.
 	inline void Hold(bool bHolds, const std::string& Where, const std::string& What)

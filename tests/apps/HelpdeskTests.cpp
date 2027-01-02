@@ -229,6 +229,19 @@ namespace
 			CHECK(World.Sent().empty());
 		});
 
+		Run("helpdesk: tickets of an import write to nobody, neither when they are made nor when they change their stage", []
+		{
+			FDeskWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const FContextScope Quietly = Env.WithContext({{"import_file", true}, {"tracking_disable", true}});
+				const FRecordset Old = Base::Create(Env["helpdesk.ticket"], Env.Vals({{"name", "Of last year"}, {"partner_id", FValue::Ref(World.Partner)}}));
+				Base::Write(Old, Env.Vals({{"stage_id", FValue::Ref(Env.Ref("helpdesk.stage_solved").Id())}}));
+				CHECK(!Old.Related("stage_id").Related("template_id").IsEmpty()); // somebody would have been told
+			});
+			CHECK(World.Sent().empty());
+		});
+
 		Run("helpdesk: of the contacts with a writer's address, a ticket takes one of its own company's, never another's", []
 		{
 			FDeskWorld World;
@@ -572,7 +585,15 @@ namespace
 			FDeskWorld::Write("helpdesk.team", World.Team, {{"use_sla", false}});
 			CHECK_EQ(Stands(World.Ticket({{"priority", "3"}})), "");
 			AsSystem([&](FEnv& Env)
-			{ CHECK_ERROR("leaves some time", Base::Write(Env["helpdesk.sla"].Browse({Urgent}), Env.Vals({{"time", 0.0}}))); });
+			{
+				const FRecordset Policy = Env["helpdesk.sla"].Browse({Urgent});
+				for (const double Wrong : {0.0, 87600.5, 1e300})
+				{
+					CHECK_ERROR("leaves some time", Env.Atomic([&]
+					{ Base::Write(Policy, Env.Vals({{"time", Wrong}})); }));
+				}
+				Base::Write(Policy, Env.Vals({{"time", 87600.0}}));
+			});
 		});
 
 		Run("helpdesk: a promise that is settled stays as it is, and one that is open goes when it is not for the ticket any more", []
@@ -939,6 +960,15 @@ namespace
 			FDeskWorld::Write("helpdesk.team", World.Team, {{"from_stage_ids", FValue::Ids(std::vector<st_id>())}, {"to_stage_id", FValue::Ref(FDeskWorld::Stage("cancelled"))}});
 			Night();
 			CHECK_EQ(World.Of(Held, "stage_id"), "Cancelled");
+			// More days than there ever were: nothing is that old, and the night goes on for the other teams (540).
+			const st_id Ancient = Still("in_progress", 9000);
+			FDeskWorld::Write("helpdesk.team", World.Team, {{"auto_close_day", int64_t{900'000'000'000}}});
+			const st_id Second = FDeskWorld::Make("helpdesk.team", {{"name", "Second"}, {"auto_close_ticket", true}, {"to_stage_id", FValue::Ref(FDeskWorld::Stage("cancelled"))}});
+			const st_id Theirs = World.Ticket({{"team_id", FValue::Ref(Second)}, {"stage_id", FValue::Ref(FDeskWorld::Stage("in_progress"))}});
+			FDeskWorld::Write("helpdesk.ticket", Theirs, {{"date_last_stage_update", Ago(24.0 * 9)}});
+			Night();
+			CHECK_EQ(World.Of(Ancient, "stage_id") + "|" + World.Of(Theirs, "stage_id"), "In Progress|Cancelled");
+			FDeskWorld::Write("helpdesk.ticket", Ancient, {{"active", false}});
 			FDeskWorld::Write("helpdesk.team", World.Team, {{"stage_ids", FValue::Ids({FDeskWorld::Stage("in_progress")})}, {"to_stage_id", FValue()}, {"auto_close_day", int64_t{1}}});
 			Night();
 			CHECK_EQ(World.Of(Fresh, "stage_id"), "In Progress"); // no closed stage to move to

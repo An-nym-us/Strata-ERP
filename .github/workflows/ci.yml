@@ -42,8 +42,13 @@ jobs:
         run: node tools/check.mjs
 
   build-and-test:
-    name: build and test, memory and PostgreSQL
+    name: build and test, memory and PostgreSQL, part ${{ matrix.part }} of 4
     runs-on: windows-latest
+    # Four computers share the tests: one alone needs more than the five hours it has for those on PostgreSQL (1060).
+    strategy:
+      fail-fast: false # what one part finds does not end the others
+      matrix:
+        part: [1, 2, 3, 4]
     timeout-minutes: 300
     env:
       STRATA_TEST_POSTGRES: host=127.0.0.1 port=54341 dbname=strata_acme user=postgres
@@ -98,12 +103,12 @@ jobs:
         run: |
           Set-Location "$env:USERPROFILE\strata"
           $env:STRATA_TEST_POSTGRES = ''
-          node tools/tests.mjs build/strata_tests.exe
+          node tools/tests.mjs build/strata_tests.exe --part ${{ matrix.part }}/4 --progress
       - name: tests on PostgreSQL
         shell: pwsh
         run: |
           Set-Location "$env:USERPROFILE\strata"
-          node tools/tests.mjs build/strata_tests.exe
+          node tools/tests.mjs build/strata_tests.exe --part ${{ matrix.part }}/4 --progress
 
   linux:
     name: build and test on Linux, memory and PostgreSQL
@@ -150,7 +155,7 @@ jobs:
           echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
       - name: tests in memory
         working-directory: /srv/tester/strata
-        run: runuser -u tester -- env HOME=/srv/tester STRATA_TEST_POSTGRES= node tools/tests.mjs build/strata_tests
+        run: runuser -u tester -- env HOME=/srv/tester STRATA_TEST_POSTGRES= node tools/tests.mjs build/strata_tests --progress
       - name: tests on PostgreSQL
         working-directory: /srv/tester/strata
-        run: runuser -u tester -- env HOME=/srv/tester node tools/tests.mjs build/strata_tests
+        run: runuser -u tester -- env HOME=/srv/tester node tools/tests.mjs build/strata_tests --progress

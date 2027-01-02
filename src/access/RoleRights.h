@@ -46,6 +46,8 @@ namespace Strata::Core
 	std::vector<st_id> BasesOf(const Strata::FEnv& Env, st_id Role);
 	// These roles, with every role they are built on. A remove does not take membership away.
 	std::set<st_id> WithBases(const Strata::FEnv& SystemEnv, const std::vector<st_id>& Held);
+	// Whether the first login (base.user_admin) still is an administrator: it is there, not archived, and holds the Settings role.
+	bool IsFirstLoginAdministrator(const Strata::FEnv& SystemEnv);
 	// These roles and every role built on them, directly or through others: the roles whose
 	// bases change when one of these gets another base.
 	std::vector<st_id> WithBuiltOn(const Strata::FEnv& Env, const std::vector<st_id>& Roles);

@@ -766,7 +766,7 @@ namespace
 			CHECK(Fields["total_amount"]["computed"] == true && Fields["total_amount"]["stored"] == true && Fields["total_amount"]["readonly"] == true);
 			CHECK(Fields["total_amount"]["depends"] == ParseJson(R"(["line_ids.price_subtotal"])"));
 			CHECK(Fields["partner_email"]["related"] == "partner_id.email" && Fields["partner_email"]["searchable"] == false);
-			CHECK(Fields["state"]["selection"] == ParseJson(R"([{"value": "draft", "label": "Draft"}, {"value": "sale", "label": "Confirmed"}, {"value": "cancel", "label": "Cancelled"}])"));
+			CHECK(Fields["state"]["selection"] == ParseJson(R"([{"value": "draft", "label": "Quotation"}, {"value": "sent", "label": "Quotation Sent"}, {"value": "sale", "label": "Sales Order"}, {"value": "cancel", "label": "Cancelled"}])"));
 			CHECK(Fields["partner_id"]["on_delete"] == "restrict" && Fields["partner_id"]["model"] == "res.partner");
 
 			const st_id Card = Make("/api/models/loyalty.card", {{"name", "Nia"}, {"points", 7}, {"email", "nia@example.com"}});
@@ -1460,11 +1460,15 @@ namespace
 			CHECK_EQ(Entered.Status, 200);
 			CHECK(Has(Entered.Header("Set-Cookie"), "; HttpOnly; SameSite=Strict; Secure"));
 			// Its cookies are called so that no page read unencrypted can plant one; the plain names count for nothing here.
-			const std::string Token = CookieSet(Entered, "__Secure-session_id");
-			CHECK(!Token.empty() && !CookieSet(Entered, "__Secure-strata_device").empty() && CookieSet(Entered, "session_id").empty());
-			CHECK_EQ(Ask("GET", "/api/session", "", {{"Cookie", "session_id=planted; __Secure-session_id=" + Token}}).Status, 200);
+			const std::string Token = CookieSet(Entered, "__Host-session_id");
+			CHECK(!Token.empty() && !CookieSet(Entered, "__Host-strata_device").empty() && CookieSet(Entered, "session_id").empty());
+			CHECK_EQ(Ask("GET", "/api/session", "", {{"Cookie", "session_id=planted; __Host-session_id=" + Token}}).Status, 200);
 			CHECK_EQ(Ask("GET", "/api/session", "", With(Token)).Status, 401);
-			CHECK_EQ(Server::Handle("GET", "/api/session", "", {{"Cookie", "__Secure-session_id=" + Token}}).Status, 401);
+			// A browser takes such a name only for the whole host, and nobody else's beside it: two of one name are nobody's (592).
+			CHECK(Has(Entered.Header("Set-Cookie"), "; Path=/; "));
+			CHECK_EQ(Ask("GET", "/api/session", "", {{"Cookie", "__Host-session_id=" + Token + "; __Host-session_id=planted"}}).Status, 401);
+			CHECK_EQ(Ask("GET", "/api/session", "", {{"Cookie", "__Host-session_id=planted; __Host-session_id=" + Token}}).Status, 401);
+			CHECK_EQ(Server::Handle("GET", "/api/session", "", {{"Cookie", "__Host-session_id=" + Token}}).Status, 401);
 			CHECK(Entered.Header("Strict-Transport-Security").empty()); // its own certificate: nobody is locked out before they trusted it
 			// A connection that is not encrypted, or whose certificate is another one's, is none.
 			CHECK_EQ(Server::Request("127.0.0.2", Port, "GET", "/api/session").Status, 0);

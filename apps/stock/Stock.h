@@ -146,7 +146,7 @@ struct FStockLocation : Strata::TModel<FStockLocation>
 	static constexpr bool _parent_store = true;
 
 	Strata::FChar Name = Char("name").Required();
-	// Kept in the table so lists sort and search by the whole name; Stock.cpp works it out again whenever a name or a parent changes.
+	// Kept in the table so lists sort and search by the whole name; Stock.cpp works it out again whenever a name, a type or a parent changes.
 	Strata::FChar CompleteName = Char("complete_name").String("Complete Name").Readonly();
 	Strata::FBoolean Active = Boolean("active").Default(true);
 	Strata::FChar Barcode = Char("barcode");
@@ -157,7 +157,7 @@ struct FStockLocation : Strata::TModel<FStockLocation>
 	Strata::FMany2one WarehouseId = Many2one("warehouse_id", "stock.warehouse").String("Warehouse").Readonly().Index();
 	Strata::FInteger Sequence = Integer("sequence").Default(10).Help("The walking order on a pick round.");
 	Strata::FBoolean ChainOnly = Boolean("chain_only").Help("Stock here belongs to the order it was brought for (pack zone, output, production staging).");
-	Strata::FBoolean ReplenishLocation = Boolean("replenish_location");
+	Strata::FBoolean ReplenishLocation = Boolean("replenish_location").String("Replenish Location").Help("What runs short here is looked at by itself, beside the stock of the whole warehouse.");
 	Strata::FInteger CyclicInventoryFrequency = Integer("cyclic_inventory_frequency").String("Inventory Frequency (days)");
 	Strata::FDate LastInventoryDate = Date("last_inventory_date").String("Last Inventory Date");
 	Strata::FDate NextInventoryDate = Date("next_inventory_date").String("Next Inventory Date");
@@ -169,6 +169,9 @@ struct FStockLocation : Strata::TModel<FStockLocation>
 	Strata::FRecordset OnCreate_Implementation(Strata::FSuper Super, Strata::FVals Vals);
 	STRATA_METHOD("write", OnWrite)
 	bool OnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+	// Gives every place the complete name of now: run when Inventory is installed or upgraded (data/stock_route_data.xml).
+	STRATA_METHOD("_name_anew", NameAnew)
+	void NameAnew_Implementation();
 	// Refused while other places are in it, or a warehouse or an operation type names it.
 	STRATA_METHOD("unlink", RefuseUnlinkWhileUsed)
 	bool RefuseUnlinkWhileUsed_Implementation(Strata::FSuper Super);
@@ -213,7 +216,7 @@ struct FStockWarehouse : Strata::TModel<FStockWarehouse>
 	Strata::FMany2one ReceptionRouteId = Many2one("reception_route_id", "stock.route").String("Reception Route").Readonly();
 	Strata::FMany2one DeliveryRouteId = Many2one("delivery_route_id", "stock.route").String("Delivery Route").Readonly();
 	Strata::FMany2many ResupplyWhIds = Many2many("resupply_wh_ids", "stock.warehouse").String("Resupply From");
-	Strata::FOne2many ResupplyRouteIds = One2many("resupply_route_ids", "stock.route", "supplied_wh_id");
+	Strata::FOne2many ResupplyRouteIds = One2many("resupply_route_ids", "stock.route", "supplied_wh_id").String("Resupply Routes");
 
 	Strata::FConstraint UniqueName = Unique("warehouse_name_company_uniq", {"name", "company_id"}, "Another warehouse of this company has this name already.");
 	Strata::FConstraint UniqueCode = Unique("warehouse_code_company_uniq", {"code", "company_id"}, "Another warehouse of this company has this short name already.");
@@ -277,7 +280,6 @@ struct FStockPickingType : Strata::TModel<FStockPickingType>
 	Strata::FInteger Sequence = Integer("sequence");
 	Strata::FChar Barcode = Char("barcode").Copy(false);
 	Strata::FSelection Step = Selection("step", {{"receive", "Receive"}, {"inspect", "Inspect"}, {"put_away", "Put away"}, {"pick", "Pick"}, {"pack", "Pack"}, {"ship", "Ship"}, {"transfer", "Between warehouses"}, {"internal", "Internal"}});
-	Strata::FFloat StepDays = Float("step_days").String("Step Days").Help("How long this step takes.");
 	Strata::FMany2one DefaultLocationSrcId = Many2one("default_location_src_id", "stock.location").String("Default Source Location").CheckCompany().Help("Where its transfers take goods from, unless a transfer says otherwise.");
 	Strata::FMany2one DefaultLocationDestId = Many2one("default_location_dest_id", "stock.location").String("Default Destination Location").CheckCompany().Help("Where its transfers bring goods, unless a transfer says otherwise.");
 	Strata::FMany2one ReturnPickingTypeId = Many2one("return_picking_type_id", "stock.picking.type").String("Operation Type for Returns").CheckCompany().Help("What goods of this operation come back with, or go back with, when they are returned.");
@@ -352,6 +354,7 @@ struct FStockRoute : Strata::TModel<FStockRoute>
 	Strata::FBoolean ProductSelectable = Boolean("product_selectable").String("Selectable on Products");
 	Strata::FBoolean ProductCategSelectable = Boolean("product_categ_selectable").String("Selectable on Product Categories");
 	Strata::FBoolean WarehouseSelectable = Boolean("warehouse_selectable").String("Selectable on Warehouses");
+	Strata::FBoolean PackageTypeSelectable = Boolean("package_type_selectable").String("Selectable on Package Types").Groups("stock.group_tracking_lot").Help("A package type may name it: what arrives in such a package then goes this way.");
 	Strata::FMany2many WarehouseIds = Many2many("warehouse_ids", "stock.warehouse").String("Warehouses");
 	Strata::FMany2one SuppliedWhId = Many2one("supplied_wh_id", "stock.warehouse").String("Supplied Warehouse");
 	Strata::FMany2one SupplierWhId = Many2one("supplier_wh_id", "stock.warehouse").String("Supplier Warehouse");
@@ -487,7 +490,23 @@ struct FProductProduct : Strata::TModel<FProductProduct>
 	Strata::FRecordset OnCreate_Implementation(Strata::FSuper Super, Strata::FVals Vals);
 	STRATA_METHOD("write", OnWrite)
 	bool OnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+
+	// What orders ask of a product, and another app may answer for those it makes (Stock.cpp, 1086).
+	STRATA_METHOD("_name_on_papers", NameOnPapers)
+	std::string NameOnPapers_Implementation(std::string_view Called);
+	STRATA_METHOD("_priced_as", PricedAs)
+	Strata::FRecordset PricedAs_Implementation() noexcept(false);
+	STRATA_METHOD("_check_may_be_ordered", CheckMayBeOrdered)
+	void CheckMayBeOrdered_Implementation();
 };
+
+namespace Stock
+{
+	// Asked of one product each, as whoever makes the order, and not callable from outside.
+	inline constexpr Strata::TMethod<std::string_view(std::string_view)> NameOnPapers{"_name_on_papers"}; // what an order's line calls it, or makes of what a vendor calls it (empty: nothing of their own)
+	inline constexpr Strata::TMethod<Strata::FRecordset()> PricedAs{"_priced_as"};                        // the products whose prices are its own as well, the nearest first
+	inline constexpr Strata::TMethod<void()> CheckMayBeOrdered{"_check_may_be_ordered"};                  // refuses one that nobody can sell or buy as it is
+} // namespace Stock
 
 // class IrSetting(models.Model):
 //     _inherit = 'ir.setting'

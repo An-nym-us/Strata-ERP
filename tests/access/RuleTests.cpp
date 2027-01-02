@@ -5,6 +5,10 @@
 #include "Strata/Model.h"
 #include "Strata/Sdk.h"
 #include "Strata/sdk/SdkSlot.h"
+#include "base/models/ir_model.h"
+#include "mounting/ServersAtStart.h"
+#include "worlds/HeardLog.h"
+#include "worlds/LoginWorld.h"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +16,7 @@
 #include <functional>
 #include <initializer_list>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -103,6 +108,36 @@ STRATA_STATIC_APP(AppTrulesw1, "trulesw1", "1.0", "truled")
 STRATA_STATIC_APP(AppTrulesw2, "trulesw2", "1.0", "truled")
 {
 	App.Model("t.trulesw2").Field("name", Char()).RuleOn("truled.t_ruled_nowhere", "base.group_user", ST_RULE_ALLOW);
+}
+// Record rules that were another app's: "truleold" has none in its code any more, "trulenew" has taken two over, and names one that
+// is truled's still, and one that is trulerole's. "truleuser" says one by its older id. "trulerole" is there to be switched off.
+STRATA_STATIC_APP(AppTruleold, "truleold", "1.0", "truled")
+{
+	App.Model("t.truleold").Field("name", Char());
+}
+STRATA_STATIC_APP(AppTrulenew, "trulenew", "1.0", "truleold")
+{
+	App.Extend("t.ruled")
+		.Rule("moved", NSLOCTEXT("TRuled", "Moved", "Drafts"), FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "draft"}})
+		.RuleFormerly("moved", "truleold.moved")
+		.Rule("wider", NSLOCTEXT("TRuled", "Wider", "All"), FDomain{{.Field = "state", .OperatorCode = ST_NE, .Value = "none"}})
+		.RuleFormerly("wider", "trulerole.narrow")
+		.Rule("alike", NSLOCTEXT("TRuled", "Alike", "Done ones"), FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "done"}})
+		.RuleFormerly("alike", "truled.t_ruled_nowhere")
+		.Rule("again", NSLOCTEXT("TRuled", "Again", "Ones with a state"), FDomain{{.Field = "state", .OperatorCode = ST_NE, .Value = "lost"}})
+		.RuleFormerly("again", "trulerole.still");
+}
+STRATA_STATIC_APP(AppTruleuser, "truleuser", "1.0", "truleold")
+{
+	App.Model("t.truleuser").Field("name", Char()).RuleOn("truleold.moved", "base.group_erp_manager", ST_RULE_ALLOW);
+}
+STRATA_STATIC_APP(AppTrulelost, "trulelost", "1.0", "truled")
+{
+	App.Extend("t.ruled").RuleFormerly("nothing", "truleold.moved");
+}
+STRATA_STATIC_APP(AppTrulerole, "trulerole", "1.0", "")
+{
+	App.Model("t.trulerole").Field("name", Char()).Rule("still", NSLOCTEXT("TRuled", "Still", "Named ones"), FDomain{{.Field = "name", .OperatorCode = ST_NE, .Value = "none"}});
 }
 // Totals of children (SumOf, CountOf) over items each user sees only their own of.
 namespace
@@ -373,6 +408,19 @@ namespace
 				const FRecordset Boxes = Env["t.box"].Browse({Box, Empty});
 				Then(Boxes, Boxes.Browse({Box}));
 			};
+			AsCy([&](const FRecordset&, const FRecordset& Full) { // nor does an app's direct read find what another reader had (596)
+				constexpr TField<double> Total{"total"};
+				constexpr TField<int64_t> SeenItems{"seen"};
+				for (int Twice = 0; Twice < 2; ++Twice)
+				{
+					CHECK_EQ(Full.Sudo().Get(Total), 7.0);
+					CHECK_EQ(Full.Get(Total), 2.0);
+					CHECK_EQ(Full.Sudo().Sum(Total), 7.0);
+					CHECK_EQ(Full.Sum(Total), 2.0);
+					CHECK_EQ(Full.Sudo().Get(SeenItems), int64_t{2});
+					CHECK_EQ(Full.Get(SeenItems), int64_t{1});
+				}
+			});
 			AsCy([&](const FRecordset&, const FRecordset& Full) { // a field the same method sets beside it comes from the same run
 				GSeenRuns = 0;
 				CHECK(Full.Get("seen").AsInt() == 1 && Full.Get("seen_too").AsInt() == 1 && GSeenRuns == 1);
@@ -810,11 +858,163 @@ namespace
 		});
 	}
 
+	bool Holds(const FEnv& Env, const char* Role, const char* Way, const char* Rule)
+	{
+		const std::vector<st_id> Rules = Env.Ref(Role).Related(Way).Ids();
+		return std::ranges::find(Rules, Env.Ref(Rule).Id()) != Rules.end();
+	}
+	// Gives an external id back to the app that had it.
+	st_id GiveBack(const FEnv& Env, const char* App, const char* Name, const char* FormerApp, const char* FormerName)
+	{
+		const FRecordset Row = Base::Search(Env["ir.model.data"], FDomain{{.Field = "module", .OperatorCode = ST_EQ, .Value = App}, {.Field = "name", .OperatorCode = ST_EQ, .Value = Name}});
+		Base::Write(Row, Env.Vals({{"module", FormerApp}, {"name", FormerName}}));
+		return Row.Get("res_id").AsInt();
+	}
+	// A rule about a model under an app's name, as an older version of it gave one.
+	st_id MakeOldRule(const FEnv& Env, const char* Id, const char* Model, bool bGlobal)
+	{
+		const FRecordset Out = Base::Create(Env["ir.rule"], Env.Vals({{"name", Id}, {"model_id", FValue::Ref(Env.Ref(Model).Id())}, {"domain_force", "[]"}, {"global", bGlobal}}));
+		FIrModelData::Assign(Env, Id, Out);
+		return Out.Id();
+	}
+	void ReopenWith(const std::string& Database, const char* App, const char* Choice)
+	{
+		std::string Why;
+		FStrings Changed;
+		CHECK(Host::Close(Why));
+		CHECK(Host::ChooseForApp(Database, App, Choice, Changed, Why));
+		CHECK_EQ(Reopen(Database), std::string());
+	}
+
+	void TakenOverTests()
+	{
+		Run("record rules: one that has moved to another app stays the same rule for every role, also where its app is switched off", []
+		{
+			const std::string Database = Reopenable("rulemoved");
+			std::string Why;
+			CHECK_EQ(Reopen(Database), std::string());
+			CHECK(!Install({"truleuser"}, &Why)); // nobody is let see more, or less, without a word because the app that has it now is not there
+			CHECK(Has(Why, "the record rule 'truleold.moved' is switched on for the role 'base.group_erp_manager', but no installed app declares that rule"));
+			CHECK(Install({"trulenew", "trulerole"}, &Why));
+			CHECK(Install({"truleuser"}, &Why));
+			st_id Moved = 0;
+			st_id Still = 0;
+			st_id Wider = 0;
+			AsSystem([&](FEnv& Env)
+			{
+				CHECK(Holds(Env, "base.group_erp_manager", "rule_groups", "trulenew.moved")); // named by its older id
+				CHECK(!Env.Ref("truled.t_ruled_nowhere", false).IsEmpty());
+				Still = Env.Ref("trulerole.still").Id();
+				Moved = GiveBack(Env, "trulenew", "moved", "truleold", "moved");
+				Wider = GiveBack(Env, "trulenew", "wider", "trulerole", "narrow");
+				Base::Write(Env.Ref("base.group_user"), Env.Vals({{"rule_groups", FValue::Link(Env["ir.rule"].Browse({Moved, Wider}))}}));
+				Base::Write(Env.Ref("base.group_system"), Env.Vals({{"forbid_rule_ids", FValue::Link(Env["ir.rule"].Browse({Moved}))}}));
+				const FRecordset Role = Base::Create(Env["res.groups"], Env.Vals({{"name", "Of an app that is off"}, {"remove_rule_ids", FValue::Link(Env["ir.rule"].Browse({Moved}))}}));
+				FIrModelData::Assign(Env, "trulerole.group", Role);
+				Env.Commit();
+			});
+			ReopenWith(Database, "trulerole", "off");
+			AsSystem([&](FEnv& Env)
+			{
+				CHECK_EQ(Env.Ref("trulenew.moved").Id(), Moved);
+				CHECK_EQ(Env.Ref("trulenew.wider").Id(), Wider);
+				CHECK(Env.Ref("truleold.moved", false).IsEmpty() && Env.Ref("trulerole.narrow", false).IsEmpty());
+				CHECK_EQ(Base::SearchCount(Env["ir.rule"], FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = static_cast<int64_t>(Wider)}}), 1); // in sight, as it is trulenew's
+				CHECK(Holds(Env, "base.group_user", "rule_groups", "trulenew.moved") && Holds(Env, "base.group_system", "forbid_rule_ids", "trulenew.moved"));
+				CHECK(!Env.Ref("truled.t_ruled_nowhere", false).IsEmpty() && !Env.Ref("trulenew.alike", false).IsEmpty()); // truled declares it still
+				CHECK_EQ(Base::SearchCount(Env["ir.rule"], FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = static_cast<int64_t>(Still)}}), 0); // as every one of an app that is off
+			});
+			ReopenWith(Database, "trulerole", "on");
+			AsSystem([](FEnv& Env)
+			{ CHECK(Holds(Env, "trulerole.group", "remove_rule_ids", "trulenew.moved") && !Env.Ref("trulerole.still").Exists().IsEmpty()); });
+			CHECK(Host::Upgrade({"truleuser"}, Why)); // whose code still says the older id
+			CHECK_EQ(Why, std::string());
+			ReopenWith(Database, "trulenew", "off");
+			AsSystem([](FEnv& Env)
+			{
+				Base::Write(Env.Ref("base.group_erp_manager"), Env.Vals({{"rule_groups", FValue::Unlink(Env.Ref("trulenew.moved"))}}));
+				Env.Commit();
+			});
+			const auto IsGiven = []
+			{
+				bool bGiven = false;
+				AsSystem([&](FEnv& Env)
+				{ bGiven = Holds(Env, "base.group_erp_manager", "rule_groups", "trulenew.moved"); });
+				return bGiven;
+			};
+			CHECK(Host::Upgrade({"truleuser"}, Why)); // switched on all the same, for when trulenew is back
+			CHECK_EQ(Why, std::string());
+			ReopenWith(Database, "trulenew", "on");
+			CHECK(IsGiven());
+			ReopenWith(Database, "trulenew", "off");
+			CHECK(Host::Uninstall("truleuser", Why)); // and off
+			ReopenWith(Database, "trulenew", "on");
+			CHECK(!IsGiven());
+			CHECK(!Install({"trulelost"}, &Why));
+			CHECK(Has(Why, "the record rule 'nothing', which was 'truleold.moved', is not one the app declares"));
+		});
+
+		Run("record rules: where the older one and the newer are both there the older goes if no role has it, and else stays shut and is named", []
+		{
+			const std::string Database = Reopenable("ruleboth");
+			std::string Why;
+			CHECK_EQ(Reopen(Database), std::string());
+			CHECK(Install({"trulenew", "trulerole"}, &Why));
+			AsSystem([](FEnv& Env)
+			{
+				MakeOldRule(Env, "truleold.moved", "truled.model_t_ruled", true);
+				const st_id Held = MakeOldRule(Env, "trulerole.narrow", "truled.model_t_ruled", false);
+				Base::Write(Env.Ref("base.group_user"), Env.Vals({{"forbid_rule_ids", FValue::Link(Env["ir.rule"].Browse({Held}))}}));
+				Env.Commit();
+			});
+			CHECK(Host::Close(Why));
+			const FHeardLog Log;
+			CHECK_EQ(Reopen(Database), std::string());
+			AsSystem([](FEnv& Env)
+			{
+				CHECK(Env.Ref("truleold.moved", false).IsEmpty() && !Env.Ref("trulenew.moved", false).IsEmpty());
+				CHECK_EQ(Base::SearchCount(Env["ir.rule"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = "truleold.moved"}}), 0);
+				CHECK(Holds(Env, "base.group_user", "forbid_rule_ids", "trulerole.narrow"));
+			});
+			CHECK(Has(Log.Text(), "the record rule 'trulerole.narrow' is in no app's code"));
+			CHECK(!Has(Log.Text(), "'trulenew.moved' is in no app's code"));
+		});
+
+		Run("record rules: one a switched-off app has no more stays shut for its roles while another app runs the model", []
+		{
+			const std::string Database = Reopenable("ruleshut");
+			std::string Why;
+			CHECK_EQ(Reopen(Database), std::string());
+			CHECK(Install({"truled", "trulerole"}, &Why));
+			AsSystem([](FEnv& Env)
+			{
+				MakeOldRule(Env, "trulerole.of_role", "truled.model_t_ruled", false);
+				MakeOldRule(Env, "trulerole.of_all", "truled.model_t_ruled", true);
+				MakeOldRule(Env, "trulerole.of_own", "trulerole.model_t_trulerole", false);
+				Env.Commit();
+			});
+			const auto InSight = [](const char* Name)
+			{
+				int64_t Out = 0;
+				AsSystem([&](FEnv& Env)
+				{ Out = Base::SearchCount(Env["ir.rule"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = Name}}); });
+				return Out;
+			};
+			ReopenWith(Database, "trulerole", "off");
+			CHECK_EQ(InSight("trulerole.of_role"), 1);
+			CHECK_EQ(InSight("trulerole.of_all"), 0);
+			CHECK_EQ(InSight("trulerole.of_own"), 0);
+			ReopenWith(Database, "trulerole", "on");
+			CHECK_EQ(InSight("trulerole.of_all"), 1);
+		});
+	}
+
 	void AccessRuleTestsEach()
 	{
+		TakenOverTests();
 		SudoTests();
 	}
 } // namespace
 
 extern const FArea AccessRuleTests;
-constinit const FArea AccessRuleTests("rules", {&AppTruled, &AppTruleid, &AppTtotals, &AppTrulefile, &AppTrulesw1, &AppTrulesw2, &AppTrulebad1, &AppTrulebad2, &AppTrulebad3, &AppTrulenotin, &AppTrulebad4, &AppTrulebad5, &AppTrulebad6, &AppTrulebad7, &AppTrulebad8}, AccessRuleTestsEach);
+constinit const FArea AccessRuleTests("rules", {&AppTruled, &AppTruleid, &AppTtotals, &AppTrulefile, &AppTrulesw1, &AppTrulesw2, &AppTruleold, &AppTrulenew, &AppTruleuser, &AppTrulelost, &AppTrulerole, &AppTrulebad1, &AppTrulebad2, &AppTrulebad3, &AppTrulenotin, &AppTrulebad4, &AppTrulebad5, &AppTrulebad6, &AppTrulebad7, &AppTrulebad8}, AccessRuleTestsEach);

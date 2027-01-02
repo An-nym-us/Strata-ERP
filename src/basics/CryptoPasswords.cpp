@@ -41,14 +41,15 @@ namespace Strata::Core::Crypto
 
 		// Costs a kept text may ask for at most. A kept text is data: one that asks for
 		// terabytes of memory or a billion passes must not be able to stop the server.
-		// No more memory than a new password gets: the Argon2idAtOnce turns count runs, so
+		// No more memory than a new password gets: the HashesAtOnce turns count runs, so
 		// this is what bounds what they hold together (4 x 64 MiB). More passes than a new one has
 		// are for less memory: all in all no check costs more than four times a new one's.
 		constexpr uint32_t MostMemoryKiB = MemoryNowKiB;
 		constexpr uint32_t MostPasses = 64;
 		constexpr uint64_t MostPassesTimesMemory = uint64_t{4} * PassesNow * MemoryNowKiB;
 		constexpr uint32_t MostLanes = 16;
-		constexpr uint32_t MostRounds = 10'000'000;
+		// Odoo's own is 600,000 rounds, unless its password.hashing.rounds asks for more. Four times that take a second or two.
+		constexpr uint32_t MostRounds = 2'400'000;
 
 		// The pieces of a kept text between '$' signs; the first is empty.
 		std::vector<std::string_view> Pieces(std::string_view Text)
@@ -91,39 +92,38 @@ namespace Strata::Core::Crypto
 		};
 
 		// Kept: a login may still wait for its turn when the program ends.
-		std::counting_semaphore<Argon2idAtOnce>& Argon2idTurns() noexcept
+		std::counting_semaphore<HashesAtOnce>& HashTurns() noexcept
 		{
-			static TKeptToTheEnd<std::counting_semaphore<Argon2idAtOnce>> const Turns(Argon2idAtOnce);
+			static TKeptToTheEnd<std::counting_semaphore<HashesAtOnce>> const Turns(HashesAtOnce);
 			return *Turns;
 		}
-		std::atomic<int> GArgon2idRunning{0};
-		std::atomic<int> GArgon2idMost{0};
+		std::atomic<int> GHashesRunning{0};
+		std::atomic<int> GMostHashes{0};
 		std::atomic<uint64_t> GArgon2idRuns{0};
 		std::atomic<EFault> GFault{EFault::None};
 
-		// One of the Argon2idAtOnce turns, held while it lives: an Argon2id run waits here
-		// for a free turn before it takes its memory.
-		struct FArgon2idTurn
+		// One of the HashesAtOnce turns, held while it lives: a slow hash waits here for a free turn before it takes its memory
+		// or its processor.
+		struct FHashTurn
 		{
-			FArgon2idTurn() noexcept
+			FHashTurn() noexcept
 			{
-				Argon2idTurns().acquire();
-				++GArgon2idRuns;
-				const int Now = ++GArgon2idRunning;
-				int Most = GArgon2idMost.load();
-				while (Now > Most && !GArgon2idMost.compare_exchange_weak(Most, Now))
+				HashTurns().acquire();
+				const int Now = ++GHashesRunning;
+				int Most = GMostHashes.load();
+				while (Now > Most && !GMostHashes.compare_exchange_weak(Most, Now))
 				{
 				}
 			}
-			~FArgon2idTurn()
+			~FHashTurn()
 			{
-				--GArgon2idRunning;
-				Argon2idTurns().release();
+				--GHashesRunning;
+				HashTurns().release();
 			}
-			FArgon2idTurn(const FArgon2idTurn&) = delete;
-			FArgon2idTurn& operator=(const FArgon2idTurn&) = delete;
-			FArgon2idTurn(FArgon2idTurn&&) = delete;
-			FArgon2idTurn& operator=(FArgon2idTurn&&) = delete;
+			FHashTurn(const FHashTurn&) = delete;
+			FHashTurn& operator=(const FHashTurn&) = delete;
+			FHashTurn(FHashTurn&&) = delete;
+			FHashTurn& operator=(FHashTurn&&) = delete;
 		};
 
 		// Bytes given to OpenSSL, whose parameters are of a kind it could write to: so it gets a copy, and since they may be a
@@ -193,7 +193,8 @@ namespace Strata::Core::Crypto
 		Params.push_back(OSSL_PARAM_construct_end());
 		std::string Out(Length, '\0');
 		{
-			const FArgon2idTurn Turn;
+			const FHashTurn Turn;
+			++GArgon2idRuns;
 			if (EVP_KDF_derive(Ctx.get(), Detail::RoomIn(Out).data(), Length, Params.data()) != 1)
 			{
 				Fail("Argon2id");
@@ -225,9 +226,9 @@ namespace Strata::Core::Crypto
 		return false;
 	}
 
-	int Argon2idMostAtOnce() noexcept
+	int MostHashesAtOnce() noexcept
 	{
-		return GArgon2idMost.exchange(GArgon2idRunning.load());
+		return GMostHashes.exchange(GHashesRunning.load());
 	}
 
 	uint64_t Argon2idRuns() noexcept
@@ -244,6 +245,7 @@ namespace Strata::Core::Crypto
 	{
 		std::string Out(Length, '\0');
 		const TListView<const char> Given(Password);
+		const FHashTurn Turn;
 		if (PKCS5_PBKDF2_HMAC(Given.data(), NumberAs<int>(Given.size()), Detail::BytesOf(Salt).data(), NumberAs<int>(Salt.size()),
 		                      NumberAs<int>(Rounds), EVP_sha512(), NumberAs<int>(Length), Detail::RoomIn(Out).data()) != 1)
 		{

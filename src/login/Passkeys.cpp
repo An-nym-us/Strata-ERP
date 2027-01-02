@@ -267,7 +267,7 @@ namespace Strata::Core::Auth::Passkeys
 		}
 		const std::string Id = InUrl(Says.NewId);
 		// Counted with the user locked, so that two made at once are counted one after the other (F19).
-		// untested: only two registrations at the same instant tell the order apart
+		// untested (never so): only two registrations at the same instant tell the order apart
 		if (!IsStillLoggedIn(SystemLogin.Env, Uid, Token))
 		{
 			return "this passkey was not made for this server, or too long ago: begin again";

@@ -65,7 +65,7 @@ namespace Strata
 			: FValue(std::string_view(Text))
 		{
 		}
-		FValue(const std::string& Text)
+		FValue(const std::string& Text STRATA_NOT_COPIED)
 			: FValue(std::string_view(Text))
 		{
 		}

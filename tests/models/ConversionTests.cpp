@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -23,6 +24,7 @@ struct FTTurned : TModel<FTTurned>
 	FInteger Count = Integer("count");
 	FFloat Weight = Float("weight");
 	FDate Day = Date("day");
+	FDatetime Moment = Datetime("moment");
 	TMany2one<FTTurned> NextId = Many2one("next_id", "t.turned");
 	FMany2many OtherIds = Many2many("other_ids", "t.turned").Relation("t_turned_other_rel", "one_id", "other_id");
 };
@@ -136,6 +138,48 @@ namespace
 			CHECK_ERROR("expected one record of 't.turned', got 2", One.NextId = One | Two); // two are not one
 			One.Ready = One.Count == Two.Count;
 			CHECK(!One.Ready);
+		});
+
+		Run("turning: a day or moment worked out to lie past the year 9999, or before the first year, is the last or the first there is; a text of one is refused (936)", []
+		{
+			CHECK(Fresh({"tturned"}));
+			const auto Handle = Host::NewEnv();
+			const FEnv Env(Handle.get());
+			const FRecordset One = Base::Create(Env["t.turned"], Env.Vals({{"name", "One"}}));
+			const auto Kept = [&](const char* Field, const FValue& Value)
+			{
+				Base::Write(One, Env.Vals({{Field, Value}}));
+				Env.Commit();
+				const auto Later = Host::NewEnv(); // as storage gives it back
+				const FEnv Anew(Later.get());
+				const FValue Read = Anew["t.turned"].Browse({One.Id()}).Get(Field);
+				return Read.IsNull() ? std::string("none") : Read.Raw.type == ST_DATE ? Read.AsDate().ToString()
+				                                                                      : Read.AsDatetime().ToString();
+			};
+			const FDatetimeValue Began = FDatetimeValue::Of(2026, 12, 31);
+			const std::string Last = "9999-12-31 23:59:59.999999";
+			CHECK_EQ(Kept("moment", FValue(Began.AddDays(9999999999.0))), Last);
+			CHECK_EQ(Kept("moment", FValue(Began.AddDays(-9999999999.0))), "0001-01-01 00:00:00");
+			CHECK_EQ(Kept("moment", FValue(FDatetimeValue::Of(10000, 1, 1))), Last); // one too many
+			CHECK_EQ(Kept("moment", FValue(FDatetimeValue::Of(10000, 1, 1).AddSeconds(-1))), "9999-12-31 23:59:59");
+			CHECK_EQ(Kept("moment", FValue(FDateValue{INT64_MAX})), "9999-12-31 00:00:00");
+			CHECK_EQ(Kept("moment", FValue(FDateValue{INT64_MIN})), "0001-01-01 00:00:00");
+			CHECK_EQ(Kept("day", FValue(FDatetimeValue{INT64_MIN})), "0001-01-01");
+			CHECK_EQ(Kept("day", FValue(FDatetimeValue{INT64_MAX})), "9999-12-31");
+			CHECK_EQ(Kept("day", FValue(FDateValue::Of(10000, 1, 1))), "9999-12-31");
+			CHECK_EQ(Kept("day", FValue(FDateValue::Of(1, 1, 1) - 1)), "0001-01-01");
+			CHECK_EQ(Kept("day", "0001-01-01") + Kept("moment", "0001-01-01 00:00:00"), "0001-01-010001-01-01 00:00:00");
+			CHECK_ERROR("expects a date, like", Kept("day", "0000-12-31"));
+			CHECK_ERROR("expects a date and time, like", Kept("moment", "0000-12-31 23:59:59"));
+			// A number that is none is refused where it is written: every total over it would be none (567).
+			for (const double None : {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+			{
+				CHECK_ERROR("expects a finite number", Base::Write(One, Env.Vals({{"weight", None}})));
+			}
+			Base::Write(One, Env.Vals({{"weight", std::numeric_limits<double>::max()}}));
+			// Sought by a moment as far away, everything before it is found.
+			Base::Write(One, Env.Vals({{"moment", FValue(Began)}}));
+			CHECK_EQ(Base::Search(Env["t.turned"], FDomain{{.Field = "moment", .OperatorCode = ST_LE, .Value = FValue(Began.AddDays(1e300))}}).Num(), 1U);
 		});
 	}
 

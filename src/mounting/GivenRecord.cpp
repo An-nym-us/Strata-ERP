@@ -1,11 +1,13 @@
 // The values of a record in a data file, read for the fields they are for: plain text, external ids, and Python.
 #include "mounting/GivenRecord.h"
+#include "Strata/Base.h"
 #include "Strata/Sdk.h"
 #include "basics/PythonText.h"
 #include "basics/Text.h"
 #include "basics/Values.h"
 #include "models/Field.h"
 #include "mounting/DataLoad.h"
+#include "mounting/WrittenConditions.h"
 #include "records/Environment.h"
 
 #include <algorithm>
@@ -133,13 +135,83 @@ namespace Strata::Core
 
 	void FGivenRecord::SetRecord(const FField& Field, std::string_view Id)
 	{
-		const FReferred& Target = Load.RecordOf(Id);
+		GiveRecord(Field, Load.RecordOf(Id));
+	}
+
+	void FGivenRecord::GiveRecord(const FField& Field, const FReferred& Target)
+	{
 		if (Field.Type == ST_F_REFERENCE)
 		{
 			Give(Field, Load.AppEnv().Hold(Target.Text()));
 			return;
 		}
 		Give(Field, Field.Type == ST_F_MANY2ONE ? FValue::Ref(Target.Id) : FValue(Target.Id));
+	}
+
+	void FGivenRecord::SetBytes(const FField& Field, std::string_view Bytes)
+	{
+		Give(Field, FValue::Bytes(Bytes));
+	}
+
+	const FField* FGivenRecord::UsedField(const FField& Field, const FModelClass* Found, const std::string& Name) const
+	{
+		const FField* const Used = Name.empty() || Name == "id" ? nullptr : RequirePointed(Found).FieldNamed(FindPermanentName(Name));
+		if (Used == nullptr && !Name.empty() && Name != "id")
+		{
+			Load.Fail("model '" + RequirePointed(Found).NameText + "' has no field '" + Name + "' to use");
+		}
+		const bool bGivesLink = (Used == nullptr) || Used->Type == ST_F_MANY2ONE;
+		const FModelClass* const LeadsTo = (Used == nullptr) ? Found : Used->LinkedModel;
+		const bool bTakesLink = Field.Type == ST_F_MANY2ONE || IsMany(Field.Type);
+		const bool bFits = bTakesLink ? bGivesLink && LeadsTo == Field.LinkedModel : (Used == nullptr) || (!bGivesLink && !IsMany(Used->Type));
+		if (!bFits)
+		{
+			Load.Fail("what is found is not what the field takes: " + ((Used == nullptr) ? "records of " + RequirePointed(Found).NameText : "'" + Name + "' of " + RequirePointed(Found).NameText));
+		}
+		return Used;
+	}
+
+	void FGivenRecord::SetFound(const FField& Field, const FSearched& Asked)
+	{
+		const std::string Of = Asked.Model.empty() && (Field.LinkedModel != nullptr) ? Field.LinkedModel->NameText : Asked.Model;
+		if (Of.empty())
+		{
+			Load.Fail("the field leads to no records of one model: say whose are looked for with model=\"...\"");
+		}
+		const FModelClass* const Found = Load.ModelOf(Of, "search=\"...\"");
+		const FField* const Used = UsedField(Field, Found, Asked.Use);
+		// fuzzed: DataXml
+		const FPythonValue Written = ReadPython(Asked.Conditions, [this](std::string_view Id)
+		{ return Load.RecordOf(Id).Id; }, "search");
+		const FWrittenConditions Conditions(Written);
+		const bool bMany = IsMany(Field.Type);
+		const FRecordset Records = Base::Search(Load.AppEnv()[Of], FDomain(Conditions.Domain()).Limit(bMany ? 0 : 2));
+		if (bMany)
+		{
+			std::vector<st_id> Ids;
+			Ids.reserve(Records.Num());
+			for (uint32_t Index = 0; Index < Records.Num(); ++Index)
+			{
+				Ids.push_back((Used == nullptr) ? Records[Index].Id() : Records[Index].Get(NameToText(Used->Name)).AsInt()); // 0, where the link is empty, is no record's
+			}
+			SetRecords(Field, Ids);
+		}
+		else if (Records.Num() > 1)
+		{
+			Load.Fail("several records of " + Of + " meet the conditions, where one is wanted: narrow them, or name the record with ref=\"...\"");
+		}
+		else if (Records.IsEmpty())
+		{
+			Give(Field, {});
+		}
+		else if (Used == nullptr)
+		{
+			GiveRecord(Field, {.Model = Of, .Id = Records.Id()});
+		}
+		else
+		{
+			Give(Field, Records.Get(NameToText(Used->Name)));
+		}
 	}
 
 	void FGivenRecord::SetRecords(const FField& Field, const std::vector<st_id>& Ids)

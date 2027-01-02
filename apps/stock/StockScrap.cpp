@@ -239,6 +239,19 @@ bool FStockScrap::RefuseUnlink_Implementation(FSuper Super)
 
 // The document first, then the engine's own order: two who press the button at once scrap the goods once, the second
 // being told that it is done. Stock below zero is refused by the engine, and nothing of the step stays.
+FVals FScrapTransfer::ScrapGoods_Implementation()
+{
+	EnsureOne();
+	RequireSeen(*this);
+	RequireMayChange(*this); // as for validating what is written in the window
+	const std::string Stands(Get("state").AsStr());
+	if (Stands == "draft" || Stands == "cancel")
+	{
+		throw FError(LOCTEXT("ScrapNeedsGoods", "This transfer has no goods to scrap: it is a draft or was cancelled."));
+	}
+	return Env().Vals({{"type", "ir.actions.act_window"}, {"name", Env().Hold(LOCTEXT("ScrapWindow", "Scrap").ToString())}, {"res_model", "stock.scrap"}, {"view_mode", "form"}, {"target", "new"}, {"default_picking_id", FValue::Ref(Id())}});
+}
+
 FVals FStockScrap::ActionValidate_Implementation()
 {
 	RequireSeen(*this);

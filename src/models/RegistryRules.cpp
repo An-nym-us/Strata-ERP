@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -126,6 +127,23 @@ namespace Strata::Core
 			return StoreTerms(&Model, st_domain{.terms = Terms.data(), .n = NumberAs<uint32_t>(Terms.size()), .limit = 0, .offset = 0, .norder = 0, .order = nullptr});
 		}
 
+		// The next column of an index: "date", or "date desc" where it is kept from the highest down. The record's own number, "id",
+		// is no field, and an index in the order of a list ends with it.
+		void AddToIndex(FStoreConstraint& Made, const FModelClass& Model, std::string_view Field, const std::string& RuleName)
+		{
+			constexpr std::string_view FromHighest = " desc";
+			const bool bFalling = Field.ends_with(FromHighest);
+			if (bFalling)
+			{
+				Field.remove_suffix(FromHighest.size());
+			}
+			Made.Columns.push_back(Field == "id" ? "id" : OwnColumn(Model, MakePermanentName(Field), RuleName));
+			if (bFalling)
+			{
+				Made.Falling.push_back(Made.Columns.back());
+			}
+		}
+
 		// A rule the store keeps, as an app declared it.
 		FModelClass::FRule StoreRuleOf(FModelClass& Model, const FConstraintDef& Declared)
 		{
@@ -145,7 +163,14 @@ namespace Strata::Core
 			}
 			for (const st_name Name : Declared.Fields)
 			{
-				Rule.Store.Columns.push_back(OwnColumn(Model, Name, RuleName));
+				if (Declared.Kind == ST_C_INDEX)
+				{
+					AddToIndex(Rule.Store, Model, NameToText(Name), RuleName);
+				}
+				else
+				{
+					Rule.Store.Columns.push_back(OwnColumn(Model, Name, RuleName));
+				}
 			}
 			Rule.Store.bEmptyIsValue = Declared.Kind == ST_C_UNIQUE_KEY;
 			Rule.Store.bIndexOnly = Declared.Kind == ST_C_INDEX;

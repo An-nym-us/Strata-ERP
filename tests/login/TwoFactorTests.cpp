@@ -283,6 +283,22 @@ namespace
 			}
 		});
 
+		Run("two-factor: backup codes that are kept as no list are none, and the phone's codes still let in (593)", []
+		{
+			const FLoginWorld World;
+			const Server::FHeaders Sal = LogIn("sal", SalPw);
+			const FPhone Phone(Sal, SalPw);
+			for (const char* const Text : {R"("no list")", "[1]", R"({"a": "b"})"})
+			{
+				PutTwoFactor(World.Sal, "backup_codes", Text);
+				const FRemote State = AskAs(Sal, "GET", "/api/session/twofactor");
+				CHECK(State.Status == 200 && State.Body["codes_left"] == 0);
+				CHECK_EQ(CodeOfReply(InWith("sal", SalPw, {{"code", Phone.Codes.at(3)}})), std::string("wrong_code"));
+				ForgetLastCode(World.Sal);
+				CHECK_EQ(InWith("sal", SalPw, {{"code", Shown(Phone.Secret)}}).Status, 200);
+			}
+		});
+
 		Run("two-factor: wrong codes are slowed like wrong passwords, then locked for longer and longer, except where the user logged in before", []
 		{
 			FLoginWorld World;
@@ -331,6 +347,46 @@ namespace
 			std::string Why;
 			CHECK(Core::Auth::SetPassword("sal", "another horse", Why));
 			CHECK_EQ(InWith("sal", "another horse", {{"code", Phone.Codes.at(4)}}).Status, 200);
+		});
+
+		Run("two-factor: a mistyped code makes nobody wait, also when a server whose clock is ahead noted it", []
+		{
+			FLoginWorld World;
+			const FPhone Phone(LogIn("sal", SalPw), SalPw);
+			World.OwnClock();
+			PutTwoFactor(World.Sal, "wrong_codes", FValue(int64_t{4}));
+			PutTwoFactor(World.Sal, "wrong_at", FValue(FDatetimeValue::Now().AddSeconds(600)));
+			CHECK_EQ(InWith("sal", SalPw, {{"code", Phone.Codes.at(0)}}).Status, 200);
+		});
+
+		Run("two-factor: five wrong codes make a browser known from before a stranger, whom the lock holds up (505)", []
+		{
+			FLoginWorld World;
+			const FPhone Phone(LogIn("sal", SalPw), SalPw);
+			const auto Cookie = [&](size_t Code, const std::string& From)
+			{ return CookieSet(InWith("sal", SalPw, {{"code", Phone.Codes.at(Code)}}, From), "strata_device"); };
+			const auto Guess = [](const std::string& From)
+			{ return CodeOfReply(InWith("sal", SalPw, {{"code", "nothing"}}, From)); };
+			World.OwnClock();
+			std::string Known = Cookie(0, {});
+			for (int Round = 0; Round < 2; ++Round) // a right one begins the count anew
+			{
+				for (int Tries = 0; Tries < 4; ++Tries)
+				{
+					CHECK_EQ(Guess(Known), std::string("wrong_code"));
+				}
+				PutTwoFactor(World.Sal, "wrong_codes", FValue(int64_t{500})); // strangers are locked out all the while
+				CHECK_EQ(Guess({}), std::string("code_locked"));
+				Known = Cookie(NumberAs<size_t>(Round + 1), Known);
+			}
+			for (int Tries = 0; Tries < 5; ++Tries)
+			{
+				CHECK_EQ(Guess(Known), std::string("wrong_code"));
+			}
+			CHECK_EQ(Guess(Known), std::string("code_locked"));
+			CHECK_EQ(InWith("sal", SalPw, {{"code", Phone.Codes.at(3)}}, Known).Status, 429);
+			PutTwoFactor(World.Sal, "wrong_at", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - (int64_t{3601} * 1000000)}));
+			CHECK_EQ(InWith("sal", SalPw, {{"code", Phone.Codes.at(3)}}, Known).Status, 200);
 		});
 
 		Run("two-factor: a trusted browser is trusted no more once the login there, or every other one, is ended", []

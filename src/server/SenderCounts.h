@@ -1,11 +1,14 @@
 // How often one sender asked for a public route that limits them (FPublicRoute::AtMost). Kept in memory, each server for itself.
 #pragma once
 
+#include "Strata/Server.h"
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -74,4 +77,8 @@ namespace Strata::Server
 
 	// The one of this server.
 	FSenderCounts& SenderCounts();
+	// Counts a request for `Route` that came from `Address`; why it is not answered when its sender made all they may, else nothing.
+	std::optional<FReply> RefusedForMany(const std::string& Route, const std::string& Address, const FSenderCounts::FLimit& Limit);
+	// What a sender is told who has to wait that many seconds.
+	FReply TooManyFromHere(int64_t Wait);
 } // namespace Strata::Server

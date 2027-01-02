@@ -425,6 +425,12 @@ namespace
 			auto Handle = Host::NewEnv();
 			const FRecordset First = Base::Create(FEnv(Handle.get())["t.a"], FEnv(Handle.get()).Vals({{"size", "xl"}}));
 			CHECK_EQ(First.Get("size").AsStr(), std::string_view("xl"));
+			// A search for text takes a piece of a choice's word, which is no choice itself.
+			const auto Found = [&](st_op Operator, std::string_view Text)
+			{ return Base::SearchCount(First.Env()["t.a"], FDomain{{.Field = "size", .OperatorCode = Operator, .Value = Text}}); };
+			CHECK(Found(ST_LIKE, "x") == 1 && Found(ST_ILIKE, "L") == 1 && Found(ST_EQ_LIKE, "x%") == 1 && Found(ST_NOT_ILIKE, "X") == 0 && Found(ST_LIKE, "s") == 0);
+			CHECK_ERROR("does not have the choice 'x'", Found(ST_EQ, "x"));
+			CHECK_ERROR("without zero bytes", Found(ST_LIKE, std::string_view("x\0", 2)));
 		});
 
 		Run("resolution order through another model matches Odoo's documented example", []
@@ -651,12 +657,12 @@ namespace
 {
 	// The same test on a stack of 1 MB, which is what a program begins with on Windows. Linux gives as much as whoever starts the
 	// program allows, often 8 MB, on GitHub more and somewhere without end: there it runs on a thread of its own with that much.
-	std::function<void()> OnSmallStack(std::function<void()> InBody)
+	std::function<void()> OnSmallStack(const std::function<void()>& InBody)
 	{
 #ifdef _WIN32
 		return InBody;
 #else
-		return [Body = std::move(InBody)]
+		return [Body = InBody]
 		{
 			struct FWork
 			{
@@ -717,7 +723,7 @@ namespace
 				CHECK(NothingOfADeleteLeft(Env));
 			}
 		}));
-		Run("delete rules: the top of a chain far longer than a thread's stack could follow goes with all of it, also on a thread of its own as the jobs have (520)", []
+		Run("delete rules: the top of a chain far longer than a thread's stack could follow goes with all of it, also on a thread of its own as the jobs have (520)", OnSmallStack([]
 		{
 			CHECK(Fresh({"tdel"}));
 			const auto DeleteChain = []
@@ -725,7 +731,7 @@ namespace
 				auto Handle = Host::NewEnv();
 				const FEnv Env(Handle.get());
 				const FRecordset Top = Base::Create(Env["t.folder"], Env.Vals({{"name", "top"}}));
-				MakeFolderChain(Env, Top.Id(), bAddressSanitized ? 5000 : 20000); // the sanitizer takes several times the stack for a level, and the time
+				MakeFolderChain(Env, Top.Id(), NumberAs<int>(ManyLevels)); // the store in memory reads the whole table at each level: 20,000 took minutes (1061)
 				const bool bDone = Base::Unlink(Top);
 				const int64_t Left = Base::SearchCount(Env["t.folder"], FDomain{});
 				Env.Commit();
@@ -737,7 +743,7 @@ namespace
 			{ bOnThread = DeleteChain(); })
 				.join(); // a job runs on a thread like this one (ServerJobs.cpp)
 			CHECK(bOnThread);
-		});
+		}));
 		Run("delete rules: an app's unlink that counts what is left below a parent once the base's has run counts without what went, in a cascade of two levels and of three (520)", []
 		{
 			CHECK(Fresh({"tdeep"}));

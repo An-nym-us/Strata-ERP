@@ -58,6 +58,11 @@ namespace Strata::Server
 
 	IAnswers::~IAnswers() = default;
 
+	std::optional<FReply> IAnswers::AnswerToKey(const std::string& /*Path*/, const FHeaders& /*In*/) const noexcept(false)
+	{
+		return std::nullopt;
+	}
+
 	namespace
 	{
 		// The request this thread is answering, while it is (FAnswering).
@@ -588,6 +593,10 @@ namespace Strata::Server
 					return AnswerFront(HttpRequest, HttpResponse);
 				}
 				std::optional<FReply> Refusal = RefuseOtherSites(HttpRequest);
+				if (!Refusal && HttpRequest.method == "GET")
+				{
+					Refusal = Answers->AnswerToKey(HttpRequest.path, WhoOf(HttpRequest));
+				}
 				if (!Refusal && !Answers->IsThere(WhoOf(HttpRequest)))
 				{
 					Refusal = Problem(404, "there is nothing here");

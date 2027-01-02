@@ -247,11 +247,13 @@ namespace Strata::Core
 				return Id >= FirstDraftId; // untested (>= as >): that very number is never drawn
 			}
 
+			// A field that is not there for the user is not worked out either: what it reads may be closed to them, and the whole
+			// form would be refused for something they are never shown.
 			void NoteDifferences()
 			{
 				for (const FField& Field : Model->Fields)
 				{
-					if (Field.Type == ST_F_ONE2MANY || Model->IsKeptByHost(NumberAs<int>(Field.Slot)))
+					if (Field.Type == ST_F_ONE2MANY || Model->IsKeptByHost(NumberAs<int>(Field.Slot)) || !FieldShown(Env, Model, Field))
 					{
 						continue;
 					}

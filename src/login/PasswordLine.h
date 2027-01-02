@@ -1,5 +1,5 @@
 // Strata: the line logins wait in for the password hash. Argon2id takes a core for a tenth of a second or more, and Crypto
-// lets only Argon2idAtOnce runs go at once; a crowd of logins used to wait for them inside Crypto, holding every thread
+// lets only HashesAtOnce runs go at once; a crowd of logins used to wait for them inside Crypto, holding every thread
 // of the server and an open transaction each, and the hash went on for askers who had long gone (problem 430). Here an
 // attempt waits with nothing open, in the order it came, one whose asker goes away leaves the line without its password
 // being checked, and when the line is full one more is told at once that the server is busy: a crowd of logins cannot
@@ -23,8 +23,8 @@
 namespace Strata::Core::Auth
 {
 	// How many logins may wait for the hash at once, those hashing apart; the next one is answered "busy". Each waits
-	// at most this many hashes divided by Argon2idAtOnce, a second or two.
-	inline constexpr size_t MostInLine = size_t{4} * Crypto::Argon2idAtOnce;
+	// at most this many hashes divided by HashesAtOnce, a second or two.
+	inline constexpr size_t MostInLine = size_t{4} * Crypto::HashesAtOnce;
 	// Of the places to wait in, how many are kept for people at browsers they logged in from before (FWaiter::Known):
 	// everybody else together holds the others at the most.
 	inline constexpr size_t KeptForKnown = MostInLine / 2;
@@ -39,7 +39,7 @@ namespace Strata::Core::Auth
 	// network holds.
 	struct FLineSize
 	{
-		int Turns = Crypto::Argon2idAtOnce;
+		int Turns = Crypto::HashesAtOnce;
 		size_t Places = MostInLine;
 		size_t ForKnown = KeptForKnown;
 		size_t ForStrangers = KeptForStrangers;

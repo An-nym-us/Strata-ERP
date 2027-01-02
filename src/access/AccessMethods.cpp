@@ -6,6 +6,7 @@
 #include "access/RoleRights.h"
 #include "access/ShippedRecords.h"
 #include "models/Definitions.h"
+#include "records/Environment.h"
 
 #include <Strata/BaseModels.h>
 
@@ -50,11 +51,13 @@ namespace Strata::Core
 				// (A forbid added to the role itself is not checked against them: the forbid wins over their allows.)
 				.Method(CheckBases, [](TCall<void()>& Self)
 			{
+				HoldRoles(Self.Env());
 				RequireRolesAgree(Self.Env(), WithBuiltOn(Self.Env(), Self.Ids()));
 				RequireLimitsAllowed(Self.Env().Sudo());
 			}).Constrains("_check_implied_ids", {"implied_ids"})
 				.Method(CheckBuiltOnThis, [](TCall<void()>& Self)
 			{
+				HoldRoles(Self.Env());
 				RequireRolesAgree(Self.Env(), WithBuiltOn(Self.Env(), Self.Related("implied_by_ids").Ids()));
 				RequireLimitsAllowed(Self.Env().Sudo());
 			}).Constrains("_check_implied_by_ids", {"implied_by_ids"})
@@ -88,6 +91,16 @@ namespace Strata::Core
 				const bool bDone = Self.Super();
 				RequireAdministrator(Env);
 				return bDone;
+			});
+		}
+
+		// res.groups: what an app asks about roles.
+		void DefineRoleQuestions(FAppDef& App)
+		{
+			FModelBuilder(ModelDefOf(App, "res.groups")).Method(Base::IsRoleHeldAnywhere, [](TCall<bool()>& Self)
+			{
+				const FEntry Env = HostEnv(Self);
+				return HoldsAny(Env, Self.Ids());
 			});
 		}
 
@@ -187,6 +200,7 @@ namespace Strata::Core
 	void DefineAccessMethods(FAppDef& App)
 	{
 		DefineRoleMethods(App);
+		DefineRoleQuestions(App);
 		DefineExternalIdMethods(App);
 		DefineAccessRowMethods(App);
 		DefineRuleMethods(App);

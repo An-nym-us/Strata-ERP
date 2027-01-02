@@ -2,12 +2,14 @@
 #include "documents/Pages.h"
 #include "Strata/Sdk.h"
 #include "documents/Document.h"
+#include "documents/LayoutValues.h"
 #include "documents/Paper.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -42,16 +44,45 @@ namespace Strata::Documents
 			return Words;
 		}
 
+		constexpr double PartAbove = 0.8; // of the margin below, where the layout asks for none
+
+		// The margin beside a page, in points: what the layout asks for, but something is left between the two.
+		double MarginBeside(const FSheet& Sheet, double Width) noexcept
+		{
+			return Sheet.Margins ? std::min(Sheet.Margins->first * PointsPerMillimetre, Width / 3) : std::clamp(Width * 0.08, 14.0, 50.0);
+		}
+		// The one above and below: what the layout asks for, or as beside the page. Beside the company's head and foot, which on small paper
+		// take 0.3 of the height and 44 points at the most, a quarter of the height is left to write on, however low and wide the sheet.
+		double MarginAbove(const FSheet& Sheet, double Height, double Beside) noexcept
+		{
+			const double Most = Sheet.bBare ? Height / 4 : std::clamp((Height * 0.225) - 22, 0.0, Height / 4);
+			return std::min(Sheet.Margins ? Sheet.Margins->second * PointsPerMillimetre : Beside, Sheet.Margins ? Most : Most / PartAbove);
+		}
+
+		// How far from the end of the paper the first line of a page's foot ends. Two stand there, so on a sheet that is low for its width the
+		// second needs room for its tails.
+		double RoomUnderFoot(double Edge, double Beside, double OfLine) noexcept
+		{
+			return Edge < Beside ? std::max(Edge * 0.7, OfLine + 3) : Edge * 0.7;
+		}
+
 	} // namespace
 
-	FLookOnPaper::FLookOnPaper(const FLook& Look, double PaperWidth)
-		: Primary(Look.Primary), Secondary(Look.Secondary), Shape(ShapeOf(Look.Name)), Side(std::clamp(PaperWidth * 0.08, 14.0, 50.0)), Right(PaperWidth - Side), Inside(Right - Side)
+	FLookOnPaper::FLookOnPaper(const FLook& Look, const FSheet& Sheet, double PaperWidth, double PaperHeight) noexcept
+		: Primary(Look.Primary), Secondary(Look.Secondary), Shape(ShapeOf(Look.Name)), Side(MarginBeside(Sheet, PaperWidth)), Right(PaperWidth - Side), Inside(Right - Side),
+		  Edge(MarginAbove(Sheet, PaperHeight, Side)), Above(Sheet.Margins ? Edge : Edge * PartAbove),
+		  Foot(PaperHeight - (Sheet.Margins ? Edge + Step(Small) : RoomUnderFoot(Edge, Side, Step(Small))) - Step(Small)),
+		  Under(PaperHeight - (Sheet.bBare ? Above : (Sheet.Margins ? Edge + 8 : Edge) + (Step(Small) * 2.2)))
 	{
 	}
 
-	FPages::FPages(IPaper& InPaper, const FSender& InSender, const FLook& InLook)
-		: Paper(InPaper), Sender(InSender), Look(InLook, InPaper.Width)
+	FPages::FPages(IPaper& InPaper, const FSender& InSender, const FLook& InLook, const FSheet& Sheet)
+		: Paper(InPaper), Sender(InSender), Look(InLook, Sheet, InPaper.Width, InPaper.Height), bBare(Sheet.bBare), First(InPaper.Pages())
 	{
+		if (bBare)
+		{
+			return;
+		}
 		const double Gap = std::min(12.0, Paper.Height * 0.04);
 		const double Most = (Look.Inside * 0.5) - 10;
 		// On a label the head leaves room for what the page is about.
@@ -81,6 +112,10 @@ namespace Strata::Documents
 
 	void FPages::WriteAt(std::string_view Text, double FromLeft, double Top, const FTextStyle& Style, bool bToRight)
 	{
+		if (FromLeft >= Paper.Width) // untested (>= as >): what begins at the very edge is not seen either
+		{
+			return; // of so many columns that the last ones have no room for a letter
+		}
 		const IPaper::FBeginning Fits = Paper.BeginningOf(Text, Style, bToRight ? FromLeft : Paper.Width - FromLeft);
 		Paper.Write(Text.substr(0, Fits.Size), bToRight ? FromLeft - Fits.Width : FromLeft, Top + (Style.Size * 1.05), Style);
 	}
@@ -119,7 +154,8 @@ namespace Strata::Documents
 
 	void FPages::MakeRoom(double Needed)
 	{
-		if (Written + Needed > Bottom()) // untested (> as >=): what fits to the last point stays well either way
+		const bool bBegun = Written > Began;       // where a page has only just begun no other has more room
+		if (bBegun && Written + Needed > Bottom()) // untested (> as >=): what fits to the last point stays well either way
 		{
 			StartPage();
 		}
@@ -128,8 +164,12 @@ namespace Strata::Documents
 	void FPages::StartPage()
 	{
 		Paper.AddPage();
+		Written = Began = Look.Above + HeadDeep;
+		if (bBare)
+		{
+			return;
+		}
 		DrawHead();
-		Written = HeadTop() + HeadDeep;
 		if (!Look.Shape.bBand)
 		{
 			Paper.DrawLine(Look.Side, Written, Look.Right, Written, Look.Shape.bStripes ? 2 : 0.8, Look.Shape.bStripes ? Look.Primary : Look.Secondary.Lighter(0.4F));
@@ -141,7 +181,7 @@ namespace Strata::Documents
 	// The company at the head of a page: its logo or its name, and how to reach it.
 	void FPages::DrawHead()
 	{
-		const double Top = HeadTop();
+		const double Top = Look.Above;
 		const FTextStyle Style = AddressStyle();
 		if (Look.Shape.bBand)
 		{
@@ -160,10 +200,10 @@ namespace Strata::Documents
 		WriteBroken(Address, Look.Right, Reach, Style, true);
 	}
 
-	void FPages::DrawFeet(const std::string& Words, size_t First)
+	void FPages::DrawFeet(const std::string& Words)
 	{
-		const size_t Pages = Paper.Pages() - First;
-		const double Top = Paper.Height - (Look.Side * 0.7) - Step(Look.Small);
+		const size_t Pages = bBare ? 0 : Paper.Pages() - First;
+		const double Top = Look.Foot;
 		// The last page's words are the widest.
 		const double Beside = Paper.BeginningOf(PageWordsOf(Words, Pages, Pages), Look.Small, Look.Right).Width;
 		const std::vector<std::string> Lines = Paper.LinesOf(Sender.Footer, Look.Small, Look.Inside - Beside - 20, 2);

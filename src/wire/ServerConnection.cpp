@@ -394,7 +394,7 @@ namespace Strata::Network
 			const std::unique_ptr<X509, decltype(&X509_free)> Root(Limited == ELimitedRoots::LeaveOut && IsLimitedForServers(One) ? nullptr : d2i_X509(nullptr, &Bytes, NumberCutTo<int32_t>(One->cbCertEncoded)), &X509_free);
 			if (Root)
 			{
-				X509_STORE_add_cert(Trusted, Root.get()); // one already there is kept once
+				X509_STORE_add_cert(Trusted, Root.get()); // one already there may stand in it twice, which changes nothing in what is trusted
 			}
 		}
 		ERR_clear_error(); // a root added twice is no failure for whoever asks OpenSSL next

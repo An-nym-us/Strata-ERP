@@ -43,6 +43,8 @@ namespace Strata::Core
 		}
 		// The value in force for a name; null when nothing gave one.
 		[[nodiscard]] const FVal* Find(st_name Key) const;
+		// The one that was in force before the newest values were given.
+		[[nodiscard]] const FVal* FindBelowNewest(st_name Key) const;
 		// The frame with this number came with a request: whoever sent it chose what it holds, so its default_<field> values are
 		// checked before use (ContextDefault). 0: none did. Gives the one marked before.
 		uint32_t MarkAsked(uint32_t Frame) noexcept

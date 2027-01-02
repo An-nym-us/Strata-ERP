@@ -122,7 +122,7 @@ set(STRATA_GCC_OFF
   -Wsystem-headers # no warning of its own: it asks for those inside the headers of the compiler and of other libraries
   -Wabi= # compares with an older gcc, and nothing here meets a library one built: all of Strata is built at once, and apps speak to it in C (Abi.h)
   -Wlarger-than= -Wframe-larger-than= -Wstack-usage= # ask for a size: STRATA_GCC_SIZES
-  -Wleading-whitespace= # for the next release, by the owner's word (ROADMAP 860): it asks which of tabs, spaces and a mix is right, and each forbids .clang-format's
+  -Wleading-whitespace= # off in base 1.6 too, by the owner's word (2027-01-01, "Yes, 1.6 too"; ROADMAP 860), and asked again for the one after: it asks which of tabs, spaces and a mix is right, and each forbids .clang-format's
   -Wchkp) # nothing since gcc 9, which still takes the name
 # Not asked for yet in third_party, known since 2026-12-24: the owner's word for each by name is that the next release takes them up
 # (ROADMAP 860). The only C here is libharu, and it gets the options of C++, as it always did, so what gcc has for C alone is off

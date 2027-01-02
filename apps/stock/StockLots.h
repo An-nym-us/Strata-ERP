@@ -9,8 +9,6 @@
 #include <string>
 #include <string_view>
 
-#define LOCTEXT_NAMESPACE "Stock"
-
 namespace Stock
 {
 	// Gives every open line of a product stored by lot or serial that has no number yet the next one (StockLotNumbers.cpp).
@@ -67,6 +65,10 @@ namespace StockEngine
 	// with a number before those without, then by the removal strategy of the move's product and place. `Wanted`: how much
 	// is to be taken, which decides which packages are opened (StockRemoval.cpp).
 	std::vector<Strata::FRecordset> InRemovalOrder(const Strata::FRecordset& Move, const Strata::FDomain& Which, double Wanted);
+	// The same of quants found already, in the database's order for the method (StoredOrderOf, RemovalMethodFor).
+	std::vector<Strata::FRecordset> InRemovalOrder(const std::string& Method, const std::vector<Strata::FRecordset>& Quants, double Wanted);
+	std::string RemovalMethodFor(const Strata::FRecordset& Move);
+	std::string_view StoredOrderOf(const std::string& Method) noexcept;
 } // namespace StockEngine
 
 // class RemovalStrategy(models.Model):
@@ -130,6 +132,7 @@ struct FLotProduct : Strata::TExtend<FLotProduct, FProductProduct>
 	// What is asked in place of `store_by` while lots and serial numbers are switched off.
 	Strata::FBoolean IsStorable = Boolean("is_storable").String("Track Quantity").Compute("_compute_is_storable").Inverse("_inverse_is_storable").Search("_search_is_storable").Depends({"store_by"}).Help("Whether it is counted how many there are.");
 	Strata::FChar SerialPrefixFormat = Char("serial_prefix_format").String("Number Format").Groups("stock.group_production_lot").Help("The text new lot and serial numbers begin with. It may hold %(year)s, %(y)s, %(month)s and %(day)s. Empty: the numbers all products share.");
+	Strata::FBoolean HasLots = Boolean("has_lots").String("Has Lots or Serial Numbers").Groups("stock.group_production_lot").Compute("_compute_has_lots").Depends({"type", "store_by"}).Help("Whether each lot or piece of it has a number. Screens ask for a number only then.");
 	Strata::FBoolean UseExpirationDate = Boolean("use_expiration_date").String("Expiration Date").Groups("stock.group_production_lot").Default(false).Help("Its lots have dates, worked out from the days below when they are received.");
 	Strata::FInteger ExpirationTime = Integer("expiration_time").String("Expires After (days)").Groups("stock.group_production_lot").Default(0).Help("Days from the receipt until the goods may be dangerous and must not be used.");
 	Strata::FInteger UseTime = Integer("use_time").String("Best Before (days)").Groups("stock.group_production_lot").Default(0).Help("Days before the expiration from which the goods lose quality.");
@@ -141,6 +144,8 @@ struct FLotProduct : Strata::TExtend<FLotProduct, FProductProduct>
 
 	STRATA_METHOD("_compute_is_storable", ComputeIsStorable)
 	void ComputeIsStorable_Implementation();
+	STRATA_METHOD("_compute_has_lots", ComputeHasLots)
+	void ComputeHasLots_Implementation();
 	STRATA_METHOD("_inverse_is_storable", StoreAsAsked)
 	void StoreAsAsked_Implementation();
 	STRATA_METHOD("_search_is_storable", SearchIsStorable)
@@ -216,6 +221,7 @@ struct FDatedQuant : Strata::TExtend<FDatedQuant, FStockQuant>
 struct FLotMove : Strata::TExtend<FLotMove, FStockMove>
 {
 	STRATA_MODEL_CLASS(FLotMove)
+	Strata::FBoolean HasLots = Boolean("has_lots").String("Has Lots or Serial Numbers").Related("product_id.has_lots").Groups("stock.group_production_lot").Readonly();
 	Strata::FMany2many RestrictLotIds = Many2many("restrict_lot_ids", "stock.lot").Relation("stock_move_restrict_lot_rel", "move_id", "lot_id").String("Only These Lots").Groups("stock.group_production_lot").Help("Only stock of these lots or serials is taken, such as the ones a customer sends back.");
 	Strata::FChar FirstNumber = Char("first_number").String("First Number").Groups("stock.group_production_lot").Copy(false).Help("The lines without a number are numbered from this one on. Empty: from the product's own next number.");
 
@@ -249,6 +255,8 @@ struct FLotTransfer : Strata::TExtend<FLotTransfer, FStockPicking>
 struct FLotLine : Strata::TExtend<FLotLine, FStockMoveLine>
 {
 	STRATA_MODEL_CLASS(FLotLine)
+	Strata::FBoolean HasLots = Boolean("has_lots").String("Has Lots or Serial Numbers").Related("product_id.has_lots").Groups("stock.group_production_lot").Readonly();
+	Strata::FBoolean UseExpirationDate = Boolean("use_expiration_date").String("Has Dates").Related("product_id.use_expiration_date").Groups("stock.group_production_lot").Readonly();
 	Strata::FDatetime ExpirationDate = Datetime("expiration_date").String("Expiration Date").Groups("stock.group_production_lot").Copy(false).Help("Of the lot this line makes. Empty: worked out from the product.");
 	Strata::FFloat ConsignedQuantity = Float("consigned_quantity").String("Consignment Used").Digits(Stock::QuantityDigits).Default(0.0).Readonly().Copy(false).Help("How much of a consignment vendor's stock went out with this line, in the product's unit; below zero when it came back.");
 	Strata::FMany2many CameFromLineIds = Many2many("came_from_line_ids", "stock.move.line").String("Came From").Compute("_compute_trace").Depends({"move_id", "product_id", "lot_id", "location_id", "location_dest_id", "date", "state"});
@@ -275,5 +283,3 @@ struct FConsignmentPartner : Strata::TExtend<FConsignmentPartner, Strata::FResPa
 	STRATA_MODEL_CLASS(FConsignmentPartner)
 	Strata::FBoolean ConsignmentVendor = Boolean("consignment_vendor").String("Consignment Vendor").Default(false).Groups("stock.group_stock_user").Help("Their stock that lies here may be used: it is taken once the company's own is gone. What was used is in Inventory's consignment report.");
 };
-
-#undef LOCTEXT_NAMESPACE

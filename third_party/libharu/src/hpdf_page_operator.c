@@ -359,8 +359,10 @@ HPDF_Page_GSave  (HPDF_Page  page)
     if (!new_gstate)
         return HPDF_CheckError (page->error);
 
-    if (HPDF_Stream_WriteStr (attr->stream, "q\012") != HPDF_OK)
+    if (HPDF_Stream_WriteStr (attr->stream, "q\012") != HPDF_OK) {
+        HPDF_GState_Free (page->mmgr, new_gstate);
         return HPDF_CheckError (page->error);
+    }
 
     attr->gstate = new_gstate;
 

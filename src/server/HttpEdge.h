@@ -72,6 +72,9 @@ namespace Strata::Server
 		IAnswers& operator=(IAnswers&&) = delete;
 		// Whether there is anything at the address a request was sent to, the client's pages included.
 		virtual bool IsThere(const FHeaders& In) = 0;
+		// What a page is asked for with that is answered before anything else, also where nothing is there: an address with a key
+		// in it. Nothing: it is asked like any other.
+		virtual std::optional<FReply> AnswerToKey(const std::string& Path, const FHeaders& In) const noexcept(false); // who answers for databases asks one
 		// Whether the request's login or key is somebody's: a large body is read from nobody else.
 		virtual bool IsKnown(const std::string& Path, const FHeaders& In) = 0;
 		// Why a form of `Length` bytes, sent by nobody in particular, is not read; nothing, when it is (ServerAppRoutes.h).

@@ -11,6 +11,7 @@
 #include "mounting/AppOrder.h"
 #include "mounting/Apps.h"
 #include "mounting/LibraryKeys.h"
+#include "mounting/OpenDefinition.h"
 #include "records/Database.h"
 #include "records/Files.h"
 
@@ -46,10 +47,12 @@ namespace Strata::Core
 		pugi::set_memory_management_functions(&::operator new, &::operator delete);
 		FillAppApi(Functions);
 		FillEnvApi(Functions);
+		FillDeclaredApi(Functions);
 
 		Strata::GApi = &Functions;
 		const FMethodsDeclaredHere Here;
 		FAppDef& Base = Apps.AddBase();
+		const FOpenDefinition Open(Base, FOpenDefinition::EAsked::Code);
 		DefineBaseApp(Base);
 		DefineBaseModels(Base);
 		Strata::FApp BaseApp(AppSide<st_appdef>(&Base));

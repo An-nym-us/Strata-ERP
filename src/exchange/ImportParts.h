@@ -27,6 +27,12 @@ namespace Strata::Server::Exchange
 	// What a cell says, without the spaces around it.
 	std::string TrimmedCell(std::string_view Said);
 
+	// Whether an error is no fault of a line, which would stay out for good, but ends the whole import where it is met. After a
+	// clash it is done again from its reading on, on what is stored now (DoAgainOnClash): saved line by line, what was decided from
+	// records read before would be written over what somebody else made of them, without a word. Where the connection to the
+	// database was lost, or none could be made, every line after it would only fail too.
+	bool EndsImport(const FError& Problem) noexcept;
+
 	// The rows of an import, every cell of which is a text, a number or nothing.
 	class FImportRows
 	{

@@ -8,7 +8,6 @@
 #include "basics/WithoutThrowing.h"
 #include "json.hpp"
 #include "live/ChangeLog.h"
-#include "login/LoginSlowdown.h"
 #include "server/Certificate.h"
 #include "wire/RedisTalk.h"
 
@@ -32,12 +31,16 @@
 namespace Strata::Server
 {
 
+	constinit std::atomic<int> GRedisAskedAfterMs{10000};
+	constinit std::atomic<int> GRedisGivenUpAfterMs{5000};
+
 	namespace
 	{
 
 		using FJson = nlohmann::ordered_json;
 
 		constexpr auto Patience = std::chrono::seconds{5};  // to connect, and for the rest of a message once it began
+		constexpr auto LastTry = std::chrono::seconds{2};   // the same for a server that stops
 		constexpr auto MostRest = std::chrono::seconds{30}; // between two tries while Redis is away
 		constexpr size_t MostWaiting = 1000;                // messages kept while Redis is away; older ones are let go
 		constexpr size_t MostModels = 256, MostIds = 10000;
@@ -55,6 +58,24 @@ namespace Strata::Server
 		}
 
 	} // namespace
+
+	std::string SealedFor(const std::string& Key, const std::string& Channel, const std::string& Message)
+	{
+		return Core::Crypto::Sealed(Key, Channel + "\n" + Message) + Message;
+	}
+
+	// review: a message heard on Redis can be said again as it was. It changes no record and no right: a screen looks once more, a
+	// login is slowed or its wrong tries on this server are forgotten once more
+	std::string OpenedFrom(const std::string& Key, const std::string& Channel, const std::string& Came)
+	{
+		constexpr size_t SealSize = 64;
+		if (Came.size() < SealSize)
+		{
+			return {};
+		}
+		std::string Message = Came.substr(SealSize);
+		return Core::Crypto::SameSecret(SealedFor(Key, Channel, Message), Came) ? Message : std::string();
+	}
 
 	bool IsFromAnother(const std::string& Text, const std::string& ThisServer)
 	{
@@ -91,22 +112,6 @@ namespace Strata::Server
 		return std::make_pair(std::move(Changed), Message["person"].get<int64_t>());
 	}
 
-	std::optional<std::pair<std::string, bool>> LoginInMessage(const std::string& Text, const std::string& ThisServer)
-	{
-		// fuzzed: RedisMessages
-		const FJson Message = Core::ReadOutsideJson(Text); // not a body: what another server says
-		if (!IsAnothers(Message, ThisServer) || !Message.value("key", FJson()).is_string() || !Message.value("right", FJson()).is_boolean())
-		{
-			return std::nullopt;
-		}
-		std::string Key = Message["key"].get<std::string>();
-		if (!Core::Crypto::IsHexOf(Key, 64))
-		{
-			return std::nullopt;
-		}
-		return std::make_pair(std::move(Key), Message["right"].get<bool>());
-	}
-
 	struct FRedisBridge::FState
 	{
 		FState() = default;
@@ -118,7 +123,8 @@ namespace Strata::Server
 
 		Network::FRedisAddress Address{};
 		std::string ThisServer = Core::Crypto::Hex(Core::Crypto::RandomBytes(16)); // what this server signs its messages with
-		std::string ChangesChannel{}, JobsChannel{}, AppsChannel{}, LoginsChannel{};
+		std::string Key{};                                                         // what the messages are sealed with
+		std::string ChangesChannel{}, JobsChannel{}, AppsChannel{};
 		FHeard Heard{};
 		std::mutex Mutex{};
 		std::condition_variable Woken{};
@@ -127,6 +133,7 @@ namespace Strata::Server
 		std::atomic<bool> bListening = false;
 		std::atomic<bool> bSaidAway = false;                       // the log says it once, not at every try
 		std::deque<std::pair<std::string, std::string>> Waiting{}; // channel and message
+		int64_t Lost = 0;                                          // messages let go unsent
 
 		// Waits this long, or until it is to stop; whether it is.
 		bool RestFor(std::chrono::milliseconds Rest)
@@ -142,20 +149,36 @@ namespace Strata::Server
 		}
 		void SayAway(const std::exception& Problem)
 		{
-			if (!bSaidAway.exchange(true)) // untested: only how often the log says that Redis is away
+			if (!bSaidAway.exchange(true)) // untested (always so; never so): only how often the log says that Redis is away
 			{
-				std::cerr << "Redis cannot be reached (" << Core::ForLog(Problem) << "): servers learn of each other's changes from the database alone until it can\n";
+				std::cerr << "Redis cannot be reached (" << Core::ForLog(Problem) << "): until it can, an open screen does not show what is changed at other servers before it is loaded again\n";
 			}
 		}
-		void Hand(std::string Channel, std::string Message)
+		// What tells the others, sealed, that some of this server's changes were not told. Called with the lock held.
+		std::string WordOfLost()
+		{
+			return SealedFor(Key, ChangesChannel, FJson{{"from", ThisServer}, {"missed", ++Lost}}.dump());
+		}
+		void Hand(std::string Channel, const std::string& Message)
+		{
+			std::string Sealed = SealedFor(Key, Channel, Message); // before the channel is handed on: the order of arguments is the compiler's
+			Put(std::move(Channel), std::move(Sealed));
+		}
+		void Put(std::string Channel, std::string Sealed)
 		{
 			{
 				const std::scoped_lock<std::mutex> Lock(Mutex);
+				if (Waiting.size() > MostWaiting)
+				{
+					Waiting.pop_front(); // the word of those lost before
+				}
 				if (Waiting.size() >= MostWaiting)
 				{
-					Waiting.pop_front(); // lost: the screens it was for ask the database in a while all the same
+					// The oldest is lost, and the others are told so in its place. No two of these words are the same: one that is on its
+					// way now does not speak for what is lost after it, and is not taken for the one that does (Send).
+					Waiting.front() = {ChangesChannel, WordOfLost()};
 				}
-				Waiting.emplace_back(std::move(Channel), std::move(Message));
+				Waiting.emplace_back(std::move(Channel), std::move(Sealed));
 			}
 			Woken.notify_all();
 		}
@@ -168,6 +191,15 @@ namespace Strata::Server
 			}
 			Hand(ChangesChannel, FJson{{"from", ThisServer}, {"person", Person}, {"changes", std::move(Changes)}}.dump());
 		}
+		void TellLost()
+		{
+			std::string Word;
+			{
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				Word = WordOfLost();
+			}
+			Put(ChangesChannel, std::move(Word));
+		}
 		void TellJob()
 		{
 			Hand(JobsChannel, FJson{{"from", ThisServer}}.dump());
@@ -176,12 +208,10 @@ namespace Strata::Server
 		{
 			Hand(AppsChannel, FJson{{"from", ThisServer}}.dump());
 		}
-		void TellLogin(const std::string& KeyHash, bool bRight)
-		{
-			Hand(LoginsChannel, FJson{{"from", ThisServer}, {"key", KeyHash}, {"right", bRight}}.dump());
-		}
 		void Hear(const Network::FRedisReply& Said);
+		void SendUntilStopped();
 		void Send();
+		void ListenUntilSilent(Network::FRedisConnection& From);
 		void Listen();
 	};
 
@@ -196,30 +226,39 @@ namespace Strata::Server
 		const std::string& What = Said.Items.at(0).Text;
 		const std::string& Channel = Said.Items.at(1).Text;
 		const Network::FRedisReply& Told = Said.Items.at(2);
+		const std::string Message = What == "message" ? OpenedFrom(Key, Channel, Told.Text) : std::string(); // empty: nobody's, and no channel below takes it
 		if (What == "subscribe")
 		{
-			bListening = Told.Number >= 3; // to all three channels
-			bSaidAway = false;             // untested: as SayAway, only how often the log says it
+			const bool bAll = Told.Number >= 3; // all three channels
+			if (bAll)
+			{
+				Heard.Missed(); // whatever the others said until now
+			}
+			bListening = bAll;
+			bSaidAway = false; // untested: as SayAway, only how often the log says it
 		}
-		else if (What == "message" && Channel == JobsChannel && IsFromAnother(Told.Text, ThisServer))
+		else if (What == "message" && Channel == JobsChannel && IsFromAnother(Message, ThisServer))
 		{
 			Heard.Job();
 		}
-		else if (What == "message" && Channel == AppsChannel && IsFromAnother(Told.Text, ThisServer))
+		else if (What == "message" && Channel == AppsChannel && IsFromAnother(Message, ThisServer))
 		{
 			Heard.Apps();
 		}
-		else if (const auto Changes = What == "message" && Channel == ChangesChannel ? ChangesInMessage(Told.Text, ThisServer) : std::nullopt)
+		else if (What == "message" && Channel == ChangesChannel)
 		{
-			Heard.Changes(Changes->first, Changes->second);
-		}
-		else if (const auto Login = What == "message" && Channel == LoginsChannel ? LoginInMessage(Told.Text, ThisServer) : std::nullopt)
-		{
-			Heard.Login(Login->first, Login->second);
+			if (const auto Changes = ChangesInMessage(Message, ThisServer))
+			{
+				Heard.Changes(Changes->first, Changes->second);
+			}
+			else if (IsFromAnother(Message, ThisServer))
+			{
+				Heard.Missed(); // it lost some (Hand), or changed more at once than is taken from one message
+			}
 		}
 	}
 
-	void FRedisBridge::FState::Send()
+	void FRedisBridge::FState::SendUntilStopped()
 	{
 		std::unique_ptr<Network::FRedisConnection> To;
 		std::chrono::seconds Rest{1};
@@ -242,7 +281,7 @@ namespace Strata::Server
 				To->Ask({"PUBLISH", Next.first, Next.second});
 				Rest = std::chrono::seconds{1}; // untested: how long it rests before trying again shows only in time, which tests do not measure
 				const std::scoped_lock<std::mutex> Lock(Mutex);
-				if (!Waiting.empty() && Waiting.front() == Next) // untested: one let go meanwhile is in its place only while Redis is slow
+				if (!Waiting.empty() && Waiting.front() == Next) // untested (without): one let go meanwhile is in its place only while Redis is slow
 				{
 					Waiting.pop_front();
 				}
@@ -260,6 +299,51 @@ namespace Strata::Server
 		}
 	}
 
+	// A server that stops does not stay for all that still waits: one word in its place, tried once.
+	void FRedisBridge::FState::Send()
+	{
+		SendUntilStopped();
+		std::string Word;
+		{
+			const std::scoped_lock<std::mutex> Lock(Mutex);
+			if (Waiting.empty())
+			{
+				return;
+			}
+			Word = WordOfLost();
+		}
+		Core::WithoutThrowing("telling the other servers that some changes were not told", [&]
+		{ Network::FRedisConnection(Address, LastTry).Ask({"PUBLISH", ChangesChannel, Word}); });
+	}
+
+	// A connection whose other end went away without a word looks like one on which nobody says anything: after a while Redis is asked
+	// whether it is there. Throws where nothing comes then. Its answer is none of the three things Hear() knows.
+	void FRedisBridge::FState::ListenUntilSilent(Network::FRedisConnection& From)
+	{
+		auto Since = std::chrono::steady_clock::now(); // when something was heard last, or Redis asked
+		bool bAsked = false;
+		while (!IsStopping())
+		{
+			const auto Silence = std::chrono::steady_clock::now() - Since; // before it is looked: what came while this thread had no turn counts
+			if (const std::optional<Network::FRedisReply> Said = From.Next(std::chrono::milliseconds{200}))
+			{
+				Hear(*Said);
+				Since = std::chrono::steady_clock::now();
+				bAsked = false;
+			}
+			else if (bAsked && Silence >= std::chrono::milliseconds{GRedisGivenUpAfterMs.load()})
+			{
+				throw Network::FWireError(Network::ETrouble::Later, "Redis says nothing any more.");
+			}
+			else if (!bAsked && Silence >= std::chrono::milliseconds{GRedisAskedAfterMs.load()})
+			{
+				From.Send({"PING"});
+				Since = std::chrono::steady_clock::now();
+				bAsked = true;
+			}
+		}
+	}
+
 	void FRedisBridge::FState::Listen()
 	{
 		std::chrono::seconds Rest{1};
@@ -268,15 +352,9 @@ namespace Strata::Server
 			try
 			{
 				Network::FRedisConnection From(Address, Patience);
-				From.Send({"SUBSCRIBE", ChangesChannel, JobsChannel, AppsChannel, LoginsChannel});
+				From.Send({"SUBSCRIBE", ChangesChannel, JobsChannel, AppsChannel});
 				Rest = std::chrono::seconds{1}; // untested: as above, how long it rests
-				while (!IsStopping())
-				{
-					if (const std::optional<Network::FRedisReply> Said = From.Next(std::chrono::milliseconds{200}))
-					{
-						Hear(*Said);
-					}
-				}
+				ListenUntilSilent(From);
 			}
 			catch (const std::exception& Problem)
 			{
@@ -291,14 +369,14 @@ namespace Strata::Server
 		}
 	}
 
-	FRedisBridge::FRedisBridge(const Network::FRedisAddress& InAddress, const std::string& Space, FHeard InHeard)
+	FRedisBridge::FRedisBridge(const Network::FRedisAddress& InAddress, const std::string& Space, std::string Key, FHeard InHeard)
 		: State(std::make_shared<FState>())
 	{
 		State->Address = InAddress;
+		State->Key = std::move(Key);
 		State->ChangesChannel = "strata:" + Space + ":changes";
 		State->JobsChannel = "strata:" + Space + ":jobs";
 		State->AppsChannel = "strata:" + Space + ":apps";
-		State->LoginsChannel = "strata:" + Space + ":logins";
 		State->Heard = std::move(InHeard);
 		const auto RestFor = [Kept = State](std::chrono::milliseconds Rest)
 		{ return Kept->RestFor(Rest); };
@@ -323,7 +401,6 @@ namespace Strata::Server
 				Live::Changes().TellOthersBy(nullptr);
 				Core::JobBell::TellOthersBy(nullptr);
 				Core::AppsChanged::TellOthersBy(nullptr);
-				Core::Auth::Slowdown().TellOthersBy(nullptr);
 			});
 		}
 		State->Woken.notify_all();
@@ -349,11 +426,6 @@ namespace Strata::Server
 		State->TellJob();
 	}
 
-	void FRedisBridge::TellLogin(const std::string& KeyHash, bool bRight)
-	{
-		State->TellLogin(KeyHash, bRight);
-	}
-
 	bool FRedisBridge::IsListening() const noexcept
 	{
 		return State->bListening;
@@ -372,11 +444,11 @@ namespace Strata::Server
 		{ Kept->TellJob(); });
 		Core::AppsChanged::TellOthersBy([Kept = State]
 		{ Kept->TellApps(); });
-		Core::Auth::Slowdown().TellOthersBy([Kept = State](const std::string& KeyHash, bool bRight)
-		{ Kept->TellLogin(KeyHash, bRight); });
+		// What was saved here before now, or by this server before it was started again, may not have been told.
+		State->TellLost();
 	}
 
-	std::unique_ptr<FRedisBridge> BridgeThroughRedis(const FRedisSetting& Setting, const std::string& Space)
+	std::unique_ptr<FRedisBridge> BridgeThroughRedis(const FRedisSetting& Setting, const std::string& Space, const std::string& Key)
 	{
 		std::unique_ptr<FRedisBridge> Bridge;
 		if (!Setting.IsOn())
@@ -387,14 +459,14 @@ namespace Strata::Server
 		Address.User = Setting.User;
 		Address.Password = Setting.Password;
 		Address.Certificate = Setting.TrustedFile.empty() ? "" : Core::ReadWholeFile(Setting.TrustedFile);
-		Bridge = std::make_unique<FRedisBridge>(Address, Space, FRedisBridge::FHeard{.Changes = [](const Live::FRecordsOf& Changed, int64_t Person)
+		Bridge = std::make_unique<FRedisBridge>(Address, Space, Key, FRedisBridge::FHeard{.Changes = [](const Live::FRecordsOf& Changed, int64_t Person)
 		{ Live::Changes().AddFromElsewhere(Changed, Person); },
-		                                                                             .Job = []
+		                                                                                  .Job = []
 		{ Core::JobBell::RingHere(); },
-		                                                                             .Login = [](const std::string& KeyHash, bool bRight)
-		{ Core::Auth::Slowdown().HearFromAnother(KeyHash, bRight); },
-		                                                                             .Apps = []() noexcept // untested: the slowdown's own hearing is LoginTests'
-		{ Core::AppsChanged::HeardFromAnother(); }});
+		                                                                                  .Apps = []() noexcept
+		{ Core::AppsChanged::HeardFromAnother(); },
+		                                                                                  .Missed = []
+		{ Live::Changes().ForgetPlaces(); }});
 		Bridge->TellThroughThis();
 		return Bridge;
 	}

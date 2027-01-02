@@ -10,9 +10,13 @@
 #include "storage/RenamedColumns.h"
 #include "storage/Store.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <libpq-fe.h>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
@@ -40,6 +44,10 @@ namespace Strata::Core
 	{
 		Types.Forget(Table); // its columns may change here
 		const std::set<std::string> Have = ColumnNames(Table);
+		if (!Have.empty() && !Have.contains("id"))
+		{
+			throw FError(TableOfLinks(Table));
+		}
 		std::vector<const FColumnSpec*> Missing;
 		for (const FColumnSpec& Column : ColumnList)
 		{
@@ -70,6 +78,97 @@ namespace Strata::Core
 			KeepNotes(Table, Before, Plan.Notes);
 		});
 		return std::move(Plan.Moved);
+	}
+
+	namespace
+	{
+		// The sort of the values in a column, by its type as PostgreSQL's format_type writes it without a length.
+		constexpr EColumnSort SortOfType(std::string_view Type) noexcept
+		{
+			using FNamedSort = std::pair<std::string_view, EColumnSort>;
+			constexpr auto Sorts = std::to_array<FNamedSort>({{"boolean", EColumnSort::Flag},
+			                                                  {"smallint", EColumnSort::Whole},
+			                                                  {"integer", EColumnSort::Whole},
+			                                                  {"bigint", EColumnSort::Whole},
+			                                                  {"real", EColumnSort::Decimal},
+			                                                  {"double precision", EColumnSort::Decimal},
+			                                                  {"numeric", EColumnSort::Decimal},
+			                                                  {"text", EColumnSort::Text},
+			                                                  {"character varying", EColumnSort::Text},
+			                                                  {"date", EColumnSort::Day},
+			                                                  {"timestamp without time zone", EColumnSort::Moment},
+			                                                  {"timestamp with time zone", EColumnSort::Moment},
+			                                                  {"bytea", EColumnSort::Bytes},
+			                                                  {"jsonb", EColumnSort::Json}});
+			const auto Found = std::ranges::find(Sorts, Type, &FNamedSort::first);
+			return Found == Sorts.end() ? EColumnSort::Other : Found->second;
+		}
+	} // namespace
+
+	std::map<std::string, std::map<std::string, EColumnSort>> FPostgresSchema::ColumnSorts()
+	{
+		const FQueryResult Result = Statements.RunPrepared("SELECT c.relname, a.attname, format_type(a.atttypid, NULL) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
+		                                                   "WHERE n.nspname = current_schema() AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped",
+		                                                   FParams{}, "reading the kinds of the columns");
+		std::map<std::string, std::map<std::string, EColumnSort>> Out;
+		for (const int Row : RowNumbers(Result.get()))
+		{
+			Out[PQgetvalue(Result.get(), Row, 0)][PQgetvalue(Result.get(), Row, 1)] = SortOfType(PQgetvalue(Result.get(), Row, 2));
+		}
+		return Out;
+	}
+
+	// The table is taken for this transaction alone before anything is asked, so that what `Check` finds stays true.
+	void FPostgresSchema::ChangeColumn(const FColumnChange& Change, const std::function<void()>& Check)
+	{
+		const FSql Table = Connection.QuotedName(Change.Table);
+		const FSql Column = Connection.QuotedName(Change.Column);
+		const FSql Type(Wire::SqlType(Change.Type, Change.Digits));
+		Statements.InTransaction([&]
+		{
+			Statements.RunStatement("LOCK TABLE " + Table + " IN ACCESS EXCLUSIVE MODE", "changing the type of a column");
+			Check();
+			DropWhatStandsOn(Change);
+			Statements.RunStatement("ALTER TABLE " + Table + " ALTER COLUMN " + Column + " TYPE " + Type + " USING " + (Change.bEmptied ? FSql("NULL") : Column) + "::" + Type, "changing the type of a column");
+		});
+		Types.Forget(Change.Table);
+		Connection.ForgetPrepared();
+	}
+
+	std::vector<std::string> FPostgresSchema::NamesOn(const FColumnChange& Change, FSqlView Question)
+	{
+		FParams Params;
+		Params.Add(FVal::OfStr(std::string(Connection.QuotedName(Change.Table).Text())));
+		Params.Add(FVal::OfStr(Change.Column));
+		const FQueryResult Result = Statements.RunPrepared(Question, Params, "looking for what stands on a column");
+		std::vector<std::string> Names;
+		for (const int Row : RowNumbers(Result.get()))
+		{
+			Names.emplace_back(PQgetvalue(Result.get(), Row, 0));
+		}
+		return Names;
+	}
+
+	// A rule, an index or a trigger is written for the type the column has: PostgreSQL refuses the change with some of them,
+	// and carries others over that then compare in another way.
+	void FPostgresSchema::DropWhatStandsOn(const FColumnChange& Change)
+	{
+		const FSql Table = Connection.QuotedName(Change.Table);
+		for (const std::string& Name : NamesOn(Change, "SELECT k.conname FROM pg_constraint k JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey) "
+		                                               "WHERE k.conrelid = to_regclass($1) AND a.attname = $2::text"))
+		{
+			Statements.RunStatement("ALTER TABLE " + Table + " DROP CONSTRAINT " + Connection.QuotedName(Name), "changing the type of a column");
+		}
+		for (const std::string& Name : NamesOn(Change, "SELECT t.tgname FROM pg_trigger t JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = ANY (t.tgattr::smallint[]) "
+		                                               "WHERE t.tgrelid = to_regclass($1) AND a.attname = $2::text AND NOT t.tgisinternal"))
+		{
+			Statements.RunStatement("DROP TRIGGER " + Connection.QuotedName(Name) + " ON " + Table, "changing the type of a column");
+		}
+		for (const std::string& Name : NamesOn(Change, "SELECT DISTINCT c.relname FROM pg_depend d JOIN pg_class c ON c.oid = d.objid AND c.relkind = 'i' JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid "
+		                                               "WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass AND d.refobjid = to_regclass($1) AND a.attname = $2::text"))
+		{
+			Statements.RunStatement("DROP INDEX " + Connection.QuotedName(Name), "changing the type of a column");
+		}
 	}
 
 	FColumnNotes FPostgresSchema::ReadNotes(const std::string& Table)
@@ -131,7 +230,8 @@ namespace Strata::Core
 		{
 			if (One.bOnlyOldLeft)
 			{
-				continue; // the new column is in use: what it holds is newer than the old one's
+				CarryAgain(One); // and no copy: the new column is in use, what it holds is newer than the old one's
+				continue;
 			}
 			RequireSameType(One.Table, One.From, One.To);
 			CarryOver(One);
@@ -149,6 +249,17 @@ namespace Strata::Core
 		Statements.RunStatement("CREATE TRIGGER " + Connection.QuotedName(CarryName(One.From)) + " BEFORE INSERT OR UPDATE OF " + From + " ON " + Connection.QuotedName(One.Table) +
 		                            " FOR EACH ROW EXECUTE FUNCTION strata_carry_over(" + From + ", " + Connection.QuotedName(One.To) + ")",
 		                        "moving a renamed column");
+	}
+
+	// A database brought back from a backup has the old column still, and none of its triggers. A server of the build before
+	// may work with it as well.
+	void FPostgresSchema::CarryAgain(const FMovedColumn& One)
+	{
+		const std::vector<std::string> There = NamesOn({.Table = One.Table, .Column = CarryName(One.From)}, "SELECT t.tgname FROM pg_trigger t WHERE t.tgrelid = to_regclass($1) AND t.tgname = $2::text");
+		if (There.empty() && Types.TypeOf(One.Table, One.From) == Types.TypeOf(One.Table, One.To))
+		{
+			CarryOver(One);
+		}
 	}
 
 	void FPostgresSchema::StopCarrying(const std::string& Table, const std::string& From)
@@ -201,7 +312,7 @@ namespace Strata::Core
 		}
 		if (!Tables.IsEmpty())
 		{
-			Statements.RunStatement("DROP TABLE IF EXISTS " + Tables, "deleting an app's tables"); // all at once, since they may refer to each other; refused while a table that stays refers to one
+			Statements.RunStatement("DROP TABLE IF EXISTS " + Tables, "deleting an app's tables"); // all at once, since they may refer to each other; refused while something that stays refers to one
 		}
 		DropCounters(Parts.Counters);
 	}
@@ -282,7 +393,8 @@ namespace Strata::Core
 		FParams Params;
 		Params.Add(FVal::OfStr(Name));
 		Params.Add(FVal::OfStr(std::string(Connection.QuotedName(Table).Text())));
-		FQueryResult const Have = Statements.RunPrepared("SELECT confdeltype FROM pg_constraint WHERE conname = $1 AND conrelid = to_regclass($2)", Params, "checking a link between tables");
+		Params.Add(FVal::OfStr(std::string(Connection.QuotedName(Target).Text()))); // the field may lead to another model than before
+		FQueryResult const Have = Statements.RunPrepared("SELECT confdeltype FROM pg_constraint WHERE conname = $1 AND conrelid = to_regclass($2) AND confrelid = to_regclass($3)", Params, "checking a link between tables");
 		if (PQntuples(Have.get()) == 1 && std::string_view(PQgetvalue(Have.get(), 0, 0)).starts_with(Want))
 		{
 			return;

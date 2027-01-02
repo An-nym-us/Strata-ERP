@@ -77,6 +77,9 @@ typedef struct st_route_request st_route_request;
 typedef struct st_route_header st_route_header;
 typedef struct st_route_reply st_route_reply;
 typedef struct st_form_field st_form_field;
+typedef struct st_declared_field st_declared_field;
+typedef struct st_declared_model st_declared_model;
+typedef struct st_left_out st_left_out;
 typedef struct st_host_api st_host_api;
 typedef struct st_app_info st_app_info;
 #endif
@@ -451,7 +454,7 @@ typedef struct st_app_info st_app_info;
 		ST_C_ONCHANGE = 4,  /* the method called `name` is run when a form changes one of `fields` */
 		ST_C_CHANGED = 5,   /* the method called `name` is told, after the change, of the records on which one of `fields` changed */
 		ST_C_INDEX = 6,     /* an index over `fields`, in that order, of the records meeting `check` (all when there is none): it
-		                      makes finding them faster and refuses nothing */
+		                      makes finding them faster and refuses nothing. " desc" behind a field's name: from the highest down */
 		ST_C_UNIQUE_KEY = 7 /* as ST_C_UNIQUE, an empty value counting as a value: two records both without one clash */
 	};
 
@@ -476,6 +479,8 @@ typedef struct st_app_info st_app_info;
 		ST_HOOK_READY = 3
 	};
 	STRATA_FUNCTION(void, st_hook_fn, (st_env*));
+	/* Declares models and fields out of the records of a database, with def_model and the like on `made` (def_from_records). (v19) */
+	STRATA_FUNCTION(void, st_declare_fn, (st_env * env, st_appdef* made));
 
 	STRATA_FUNCTION(void, st_event_fn, (st_env*, void* user, const st_value* args, uint32_t nargs));
 
@@ -525,6 +530,55 @@ typedef struct st_app_info st_app_info;
 	{
 		ST_ROUTE_FRONT_PAGE = 1, /* it answers "/" as well, once an administrator chose its app for that in Settings */
 		ST_ROUTE_FORMS = 2       /* it takes what a browser sends of a <form>, files too */
+	};
+
+	/* What is said of a field as it is declared (declared_field). (v19) */
+	enum st_declared_flag STRATA_FLAGS
+	{
+		ST_DF_REQUIRED = 1,
+		ST_DF_READONLY = 2,
+		ST_DF_STORED = 4,
+		ST_DF_COMPUTED = 8,
+		ST_DF_SECRET = 16,    /* only the system is ever told of such a field, unless it is a setting */
+		ST_DF_INDEXED = 32,   /* a search by it alone finds its records by an index */
+		ST_DF_INHERITED = 64, /* kept on a record this one delegates to */
+		ST_DF_FOR_ROLES = 128 /* kept for some roles; which ones, only the system is told */
+	};
+	struct st_declared_field
+	{
+		uint32_t type;          /* st_ftype */
+		uint32_t flags;         /* st_declared_flag */
+		int32_t digits;         /* -1: as many as the number has */
+		uint32_t size;          /* 0: any length */
+		st_name linked_model;   /* 0: none */
+		st_name currency_field; /* 0: none, or not there for whoever asks */
+		st_str label;
+		const st_str* choices; /* value and label in turn: twice nchoices texts */
+		const st_str* roles;
+		uint32_t nchoices;
+		uint32_t nroles;
+	};
+	/* What is said of a model as it is declared (declared_model). (v19) */
+	enum st_declared_model_flag STRATA_FLAGS
+	{
+		ST_DM_ABSTRACT = 1, /* it has no records of its own */
+		ST_DM_PASSING = 2,  /* a wizard: its records go after a while */
+		ST_DM_BY_CODE = 4,  /* its records are changed by code alone */
+		ST_DM_ACCESS = 8,   /* it says who may do what */
+		ST_DM_THROUGH = 16  /* who may reach a record is said by the one it belongs to */
+	};
+	struct st_declared_model
+	{
+		uint32_t flags; /* st_declared_model_flag */
+		uint32_t may;   /* the st_perm whoever asks may do, by their roles alone */
+		st_str label;
+	};
+	/* A part an app declared out of records that is not in the classes now (left_out). (v19) */
+	struct st_left_out
+	{
+		st_str model; /* empty: all the app declares, which could not be read */
+		st_str field; /* empty: the whole model */
+		st_str why;
 	};
 
 	/* One field of a form that was sent (route_form). The texts live while the handler runs. (v18) */
@@ -731,6 +785,22 @@ typedef struct st_app_info st_app_info;
 		/* The fields of the form a public route's handler answers, in the order they were sent; none when it was no form. 0: see
 		   get_error. (v18) */
 		int(STRATA_CALL* route_form)(st_env* env, const st_form_field** fields, uint32_t* count);
+		/* How a field is declared, as whoever env works for may know it. 1: answered, and *there says whether there is one for them: one
+		   that is kept from them is not there, exactly as one that was never declared. 0: see get_error. The texts live as long as env. (v19) */
+		int(STRATA_CALL* declared_field)(st_env* env, const char* model, uint64_t model_len, const char* field, uint64_t field_len, st_declared_field* out, int* there);
+		/* The same of a model, with what they may do to its records. (v19) */
+		int(STRATA_CALL* declared_model)(st_env* env, const char* model, uint64_t model_len, st_declared_model* out, int* there);
+		/* Has fn asked, each time the classes of a database are made, what the app declares out of its records. It works as the
+		   system, reads and saves nothing, and has a minute. `made` takes models and fields and nothing else; it and what def_model
+		   gives for it are good on that thread until fn returns. A set_error or def_fail refuses all of it: the database then goes
+		   on with what was declared before, or opens without it, and keeps what it holds. (v19) */
+		void(STRATA_CALL* def_from_records)(st_appdef* app, st_declare_fn fn);
+		/* On `made` alone: this model, or its field (0: the whole model), is declared and cannot be now, for this reason. What it
+		   holds is kept, and its name; one that is not said at all counts as taken away. (v19) */
+		void(STRATA_CALL* def_leave_out)(st_appdef* made, st_name model, st_name field, const char* why, uint64_t len);
+		/* What the app declared out of records and is not in the classes. For the system and administrators; the texts live as
+		   long as env. 0: see get_error. (v19) */
+		int(STRATA_CALL* left_out)(st_env* env, const char* app, uint64_t app_len, const st_left_out** parts, uint32_t* count);
 	};
 
 	/* ---- what an app library exposes ---- */

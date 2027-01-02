@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<odoo>
-    <!-- Makes the sample projects when the app is first set up on a database without projects (ProjectDemo.cpp). -->
-    <function model="project.project" name="_make_samples"/>
-</odoo>

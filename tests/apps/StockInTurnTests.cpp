@@ -290,6 +290,8 @@ namespace
 					Base::Write(MoveOf(Env, Move), Env.Vals({{"location_final_id", FValue::Ref(World.Customers)}}));
 				}
 				const FRecordset Hub = Env["stock.warehouse"].Browse({World.Warehouse});
+				const FRecordset Inventory = Base::Search(Env["ir.module.module"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = "stock"}});
+				Base::Write(Inventory, Env.Vals({{"latest_version", "1.1"}}));
 				Hub.Call(ApplyChainRoutes);
 				CHECK(OutgoingAndLeft(Env, World.Product) == std::make_pair(4.0, 6.0));
 				const FRecordset Rules = Hub.Related("delivery_route_id").Related("rule_ids");
@@ -298,9 +300,21 @@ namespace
 				{ return Rule.Get("action").AsStr() == "pull"; })
 				             .Num(),
 				         uint32_t{1});
-				// A lead time somebody gives a rule stays, whenever this runs again.
+				// A lead time somebody gives a rule stays, whenever this runs again, and so does a rule they add.
 				Base::Write(Rules, Env.Vals({{"delay", 2}}));
+				Base::Write(Inventory, Env.Vals({{"latest_version", "1.2"}}));
+				const FRecordset ToOrder = Env.Ref("stock.route_warehouse0_mto").Related("rule_ids")[0];
+				Base::Write(ToOrder, Env.Vals({{"procure_method", "make_to_stock"}}));
+				const FRecordset Pull = Rules.Filtered([](const FRecordset& Rule)
+				{ return Rule.Get("action").AsStr() == "pull"; });
+				const FRecordset Added = Base::Create(Env["stock.rule"], Env.Vals({{"name", "Ours"}, {"action", "pull"}, {"procure_method", "make_to_stock"}, {"route_id", Pull.Get("route_id")}, {"warehouse_id", FValue::Ref(World.Warehouse)}, {"company_id", Pull.Get("company_id")}, {"location_src_id", FValue::Ref(World.Quality)}, {"location_dest_id", Pull.Get("location_dest_id")}, {"picking_type_id", Pull.Get("picking_type_id")}}));
 				Hub.Call(ApplyChainRoutes);
+				CHECK(!Added.Exists().IsEmpty());
+				Base::Unlink(Added);
+				Base::Write(Hub, Env.Vals({{"code", "HUBS"}})); // renamed: called anew, and nothing else of it
+				CHECK_EQ(std::string(ToOrder.Get("procure_method").AsStr()), "make_to_stock");
+				CHECK(ToOrder.Get("name").AsStr().starts_with("HUBS: "));
+				Base::Write(ToOrder, Env.Vals({{"procure_method", "make_to_order"}}));
 				CHECK_EQ(Hub.Related("delivery_route_id").Related("rule_ids").Filtered([](const FRecordset& Rule)
 				{ return Rule.Get("delay").AsInt() == 2; })
 				             .Num(),

@@ -8,19 +8,33 @@
 namespace Strata::Core
 {
 
-	const FVal* FContextValues::Find(st_name Key) const
+	namespace
 	{
-		for (const auto& Frame : std::views::reverse(Frames))
+		// The newest value of this name in some frames, the last frame first.
+		const FVal* FindIn(const auto& Frames, st_name Key)
 		{
-			for (const auto& [Name, Value] : Frame)
+			for (const auto& Frame : Frames)
 			{
-				if (IsSameName(Name, Key))
+				for (const auto& [Name, Value] : Frame)
 				{
-					return &Value;
+					if (IsSameName(Name, Key))
+					{
+						return &Value;
+					}
 				}
 			}
+			return nullptr;
 		}
-		return nullptr;
+	} // namespace
+
+	const FVal* FContextValues::Find(st_name Key) const
+	{
+		return FindIn(std::views::reverse(Frames), Key);
+	}
+
+	const FVal* FContextValues::FindBelowNewest(st_name Key) const
+	{
+		return FindIn(std::views::reverse(Frames) | std::views::drop(1), Key);
 	}
 
 } // namespace Strata::Core

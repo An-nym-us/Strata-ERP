@@ -43,7 +43,7 @@ namespace Strata::Core::Auth
 	// Kept in memory: after a restart the person asks again. Beyond MostForgotten at a time they are dropped.
 	inline constexpr size_t MostForgotten = 100;
 	void NoteForgotten(std::string_view Login);
-	// Sends the links asked for since the last time.
+	// Sends the links asked for since the last time, until it was called.
 	void SendForgotLinks();
 	// Sends a link to the user with this login. Nothing, and nothing to tell, when there is no
 	// such user who can log in, when no mail can go out, or when one went to them within ForgotLinkSeconds: a stranger

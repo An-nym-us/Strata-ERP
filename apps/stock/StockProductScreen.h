@@ -9,8 +9,6 @@
 #include <cstdint>
 #include <string_view>
 
-#define LOCTEXT_NAMESPACE "Stock"
-
 // class ProductTag(models.Model):
 //     _name = 'product.tag'
 struct FProductTag : Strata::TModel<FProductTag>
@@ -41,7 +39,7 @@ struct FProductScreen : Strata::TModel<FProductScreen>
 	Strata::FChar DefaultCode = Char("default_code").TextIndex();
 	Strata::FChar Barcode = Char("barcode").TextIndex();
 	Strata::FMany2many ProductTagIds = Many2many("product_tag_ids", "product.tag").String("Tags");
-	Strata::FMany2many RouteIds = Many2many("route_ids", "stock.route").Domain("[('product_selectable', '=', True)]");
+	Strata::FMany2many RouteIds = Many2many("route_ids", "stock.route").String("Routes").Domain("[('product_selectable', '=', True)]");
 	Strata::FText DescriptionPickingIn = Text("description_pickingin").String("Note on Receipts").Help("Stands beside the product on every receipt, for whoever takes it in.");
 	Strata::FText DescriptionPickingOut = Text("description_pickingout").String("Note on Deliveries").Help("Stands beside the product on every delivery, for whoever sends it.");
 	Strata::FText DescriptionPicking = Text("description_picking").String("Note on Internal Transfers").Help("Stands beside the product on every transfer inside the warehouses.");
@@ -68,7 +66,7 @@ struct FProductScreen : Strata::TModel<FProductScreen>
 struct FCategoryScreen : Strata::TExtend<FCategoryScreen, FProductCategory>
 {
 	STRATA_MODEL_CLASS(FCategoryScreen)
-	Strata::FMany2many OfferedRouteIds = Many2many("route_ids", "stock.route").Domain("[('product_categ_selectable', '=', True)]");
+	Strata::FMany2many OfferedRouteIds = Many2many("route_ids", "stock.route").String("Routes").Domain("[('product_categ_selectable', '=', True)]");
 	Strata::FInteger ProductCount = Integer("product_count").String("Products").Compute("_compute_product_count").Help("In this category and those under it.");
 	Strata::FOne2many PutawayRuleIds = One2many("putaway_rule_ids", "stock.putaway.rule", "category_id").String("Putaway Rules").Groups("stock.group_stock_user").Readonly();
 	Strata::FInteger PutawayRuleCount = Integer("putaway_rule_count").String("Putaway Rules").CountOf("putaway_rule_ids").Groups("stock.group_stock_user");
@@ -97,5 +95,3 @@ struct FProductNoteOnMove : Strata::TExtend<FProductNoteOnMove, FStockMove>
 	STRATA_AFTER_CHANGE("_take_product_note", TakeProductNote, "product_id", "picking_type_id")
 	void TakeProductNote_Implementation();
 };
-
-#undef LOCTEXT_NAMESPACE

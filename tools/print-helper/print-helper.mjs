@@ -56,14 +56,14 @@ async function refusalCodeFrom(answer) {
   }
 }
 
-// Keeps only the session cookie, never the remembered-device cookie. Strata prefixes the same cookie with __Secure-
-// when it answers over HTTPS.
+// Keeps only the session cookie, never the remembered-device cookie. Strata prefixes the same cookie with __Host-
+// when it answers over HTTPS (__Secure- before version 1.6).
 function sessionCookieFrom(answer) {
   for (const header of answer.headers.getSetCookie()) {
     const pair = header.split(';', 1)[0].trim()
     const equal = pair.indexOf('=')
     const name = equal < 0 ? '' : pair.slice(0, equal)
-    if ((name === 'session_id' || name === '__Secure-session_id') && equal < pair.length - 1) {
+    if (['session_id', '__Host-session_id', '__Secure-session_id'].includes(name) && equal < pair.length - 1) {
       return pair
     }
   }

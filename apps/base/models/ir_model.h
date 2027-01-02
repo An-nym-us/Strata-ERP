@@ -48,7 +48,8 @@ namespace Strata
 		FChar Module = Char("module").Required().Index();
 		FChar Model = Char("model").String("Model Name").Required().Index();
 		FInteger ResId = Integer("res_id").String("Record ID").Index();
-		FBoolean Noupdate = Boolean("noupdate").String("Non Updatable").Default(false).Help("Set on ids given from code (FIrModelData::Assign). A record a data file made follows its file on every upgrade.");
+		FBoolean Noupdate = Boolean("noupdate").String("Non Updatable").Default(false).Help("Set on ids given from code (FIrModelData::Assign). A record a data file made follows its file on every upgrade, until somebody changes it.");
+		FBoolean Changed = Boolean("changed").String("Changed by People").Readonly().Default(false).Help("Set on a record of a data file that somebody has changed since: upgrades leave it as it is.");
 		FChar CompleteName = Char("complete_name").String("Complete ID").Compute("_compute_complete_name").Depends({"module", "name"});
 
 		FConstraint NameUnique = Unique("module_name_uniq", {"module", "name"}, "Another record of this app already has that external id");

@@ -11,6 +11,7 @@
 #include "basics/Values.h"
 #include "basics/WorkMeasure.h"
 #include "models/Registry.h"
+#include "mounting/Runtime.h"
 #include "records/EnvParts.h"
 #include "records/Environment.h"
 #include "records/Files.h"
@@ -45,6 +46,7 @@ namespace
 	constexpr TMethod<void()> Nap{"nap"};
 	constexpr TMethod<int64_t()> Clash{"clash"};
 	constexpr TMethod<int64_t()> Hoard{"hoard"};
+	constexpr TMethod<void()> LoseRoles{"lose_roles"};
 	constexpr TMethod<void()> MakeShown{"_t_make_shown"}, KeepShown{"_t_keep_shown"};
 	std::atomic<int> GClashes{0};
 	std::atomic<size_t> GHoarded{0}; // how many bytes "hoard" takes for itself, which nothing counts
@@ -113,6 +115,14 @@ STRATA_STATIC_APP(AppTlimit, "tlimit", "1.0", "sale")
 			throw FError(std::string(Core::RefusalWords("40001")));
 		}
 		return int64_t{7};
+	}).Method(LoseRoles, [](TCall<void()>& Self) { // as another server does it, whose user manager takes every role from whoever asks
+		Core::FDatabase& Database = Core::TheRuntime().OwningDatabase();
+		const Core::FModelClass& Users = RequirePointed(Database.ModelRegistry->Get(Core::MakePermanentName("res.users")));
+		const Core::FField& Roles = RequirePointed(Users.FieldNamed(Core::MakePermanentName("group_ids")));
+		const std::unique_ptr<Core::IStore> Other = Database.Connections.Schema().Connect();
+		Other->Begin();
+		Other->RelRemove({.Table = Roles.RelationTableName, .HolderColumn = Roles.RelationColumn1, .LinkedColumn = Roles.RelationColumn2}, {Self.Env().Uid()}, nullptr);
+		Other->Commit();
 	});
 	App.Model("t.sealed").ParentStore().Field("name", Char()).Field("parent_id", Many2one("t.sealed")).Field("key", Char().Secret());
 	App.Data("security/ir.model.access.csv", "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\nnode,Nodes,model_t_node,base.group_user,1,1,1,1\n");
@@ -292,6 +302,24 @@ namespace
 			GClashes = 2;
 			const FJsonDoc AfterClash = World.Batch({Two, {"call/clash", FJsonDoc(FJsonDoc::value_t::object)}}, "/api/rpc/atomic");
 			CHECK(GClashes < 0 && AfterClash[0].contains("result") && AfterClash[1].contains("result"));
+		});
+
+		Run("limits: calls that are kept together go on by the rights there are when each begins, whichever server took some away (602)", []
+		{
+			const FLimitWorld World;
+			if (Program().Postgres.empty())
+			{ // the store in memory is this process's alone: there is no other server
+				Skip("nobody else can change what this process keeps in memory");
+				return;
+			}
+			const auto Call = [](int Id, const char* Method)
+			{ return FJsonDoc{{"jsonrpc", "2.0"}, {"id", Id}, {"method", Method}, {"params", FJsonDoc::object()}}; };
+			const auto Sent = [&](const FJsonDoc& Calls)
+			{ return AskAs(LogIn("sal", SalPw), "POST", "/api/rpc/atomic", Calls).Body; };
+			CHECK(Sent({Call(1, "t.node.count"), Call(2, "t.node.count")})[1].contains("result"));
+			const FJsonDoc After = Sent({Call(1, "t.node.count"), Call(2, "t.node.lose_roles"), Call(3, "t.node.count")});
+			CHECK(Has(ErrorOf(After[0]), "call 3 of this batch failed"));
+			CHECK_EQ(After[2].contains("result"), false);
 		});
 
 		Run("limits: a list longer than a piece counts a piece at a time", []

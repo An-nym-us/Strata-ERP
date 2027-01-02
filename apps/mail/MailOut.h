@@ -110,6 +110,21 @@ namespace Mail
 		return Wire::IsAddress(Address) && !ServerFor(Root, Address).IsEmpty() ? Address : "";
 	}
 
+	// Why a company can send no letters, for whoever can do something about it; empty: it can.
+	inline std::string WhyNoSender(const Strata::FRecordset& Company)
+	{
+		const std::string Address = AddressOf(Company);
+		if (Address.empty())
+		{
+			return LOCTEXT("NoSenderToWriteFrom", "No sender address is set: letters to customers need one.").ToString();
+		}
+		if (!Wire::IsAddress(Address))
+		{ // one kept from before the Settings screen refused it
+			return Strata::FLocText::Format(LOCTEXT("SenderIsNone", "The sender address \"{0}\" is not an email address. Write it whole and alone, such as office@example.com."), Address);
+		}
+		return SendingAddress(Company.Env().Sudo(), Address).empty() ? Strata::FLocText::Format(LOCTEXT("NoServerForSender", "No mail server sends for {0}. Set one up, or write the address or its domain under Sends for on the one there is."), Address) : std::string();
+	}
+
 	// In whose name the user's letters about a record go out. Their own mailbox first; for what Strata tells colleagues
 	// always the company's address. No address: none can be sent.
 	inline FSender SenderOf(const Strata::FRecordset& Record, bool bOwnMailbox)
@@ -139,6 +154,10 @@ namespace Mail
 	}
 
 	inline constexpr Strata::TMethod<bool(int64_t, int64_t, std::string_view, std::string_view)> SendAutomatic{"_message_automatic"}; // MailWrite.h
+	// What a record does once its own document (a quotation, say) has been sent to a customer, and once that was taken back. The
+	// first says whether it did anything. An app overrides them on its model (MailWrite.h).
+	inline constexpr Strata::TMethod<bool()> DocumentSent{"_document_sent"};
+	inline constexpr Strata::TMethod<void()> DocumentTakenBack{"_document_taken_back"};
 
 	// Something to press in a letter: what stands on it, and where it leads.
 	struct FButton
@@ -195,6 +214,7 @@ struct FMailMail : Strata::TModel<FMailMail>
 	Strata::FMany2one PartnerId = Many2one("partner_id", "res.partner").String("Contact").OnDelete(Strata::SetNull).Index();
 	Strata::FMany2one UserId = Many2one("user_id", "res.users").String("Colleague").OnDelete(Strata::Cascade);
 	Strata::FMany2one MailboxId = Many2one("mailbox_id", "mail.mailbox").String("Own mailbox").OnDelete(Strata::SetNull);
+	Strata::FMany2one ServerId = Many2one("server_id", "ir.mail_server").String("Through").OnDelete(Strata::SetNull).Index().Help("The mail server it went out through, or was to go out through when it was last tried.");
 	Strata::FBoolean Own = Boolean("own").String("From the writer's own mailbox").Default(false);
 	Strata::FChar FromName = Char("from_name").String("Sender");
 	Strata::FChar EmailFrom = Char("email_from").String("From").Required();

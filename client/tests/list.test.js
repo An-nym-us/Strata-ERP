@@ -12,6 +12,7 @@ const { api } = await import('../src/server/api.js')
 const { setFormats } = await import('../src/server/moments.js')
 const { parseXml } = await import('../src/views/xml.js')
 const { holds } = await import('../src/views/pyexpr.js')
+const { device } = await import('../src/shared/device.js')
 
 setFormats({ tz: 'America/Chicago' })
 
@@ -143,6 +144,7 @@ function listScreen({ rows, list = '<list editable="bottom"><field name="name"/>
     crumbs: [],
   }
   globalThis.__listSearch = () => ({
+    typing: { words: () => [] },
     view,
     domain,
     fields,
@@ -152,6 +154,7 @@ function listScreen({ rows, list = '<list editable="bottom"><field name="name"/>
     keep: () => {},
     follow: () => {},
     open: async () => {},
+    orderBy: (chosen) => (view.order = chosen),
     opening: (id, reload) => ({ trail: props.trail, id, query: {}, reload }),
     live: { begin: () => {}, ask, state: { lit: new Set() } },
   })
@@ -407,7 +410,8 @@ test('a button for the rows picked follows what its method said: read again, or 
     ids.forEach((id) => given.toggle(id))
     const before = searches()
     globalThis.location = { hash: '' }
-    await given.acts.value.find((one) => one.label === 'Pack').run()
+    assert.deepEqual([given.own.map((node) => node.attrs.string), given.acts.value.some((one) => one.label === 'Pack')], [['Pack'], false]) // beside the title, so not in the gear as well
+    await given.pressOwn(given.own[0])
     assert.deepEqual(calls.filter(([action]) => action.startsWith('call/')), [['call/pack', { ids }]])
     return { hash: globalThis.location.hash, readAgain: searches() > before }
   }
@@ -415,6 +419,59 @@ test('a button for the rows picked follows what its method said: read again, or 
   const action = { type: 'ir.actions.act_window', id: 9, name: 'Packs', res_model: 'pack', view_mode: ['list'], views: [], target: 'current' }
   assert.equal((await press(action, [2])).hash, '#/a/1/2/t/9?b=') // under the row it was for
   assert.equal((await press(action, [1, 2])).hash, '#/a/9') // of several there is none
+})
+
+test('on a phone the list\'s own buttons stand in the gear, first', () => {
+  device.phone = true
+  const { given } = listScreen({ rows: [{ id: 1, name: 'One' }], list: '<list><header><button name="pack" type="object" string="Pack"/></header><field name="name"/></list>' })
+  assert.equal(given.acts.value[0].label, 'Pack')
+  device.phone = false
+  assert.equal(given.acts.value.some((one) => one.label === 'Pack'), false)
+})
+
+test('a list stands in the order its view says until a heading is pressed, and comes back to it', async () => {
+  const orders = []
+  const { given, asks, view } = listScreen({ rows: [{ id: 1, name: 'One' }], list: '<list default_order="amount desc, name"><field name="name"/><field name="amount"/></list>' })
+  const asked = async () => {
+    await given.load()
+    orders.push(asks.findLast(([action]) => action === 'search')[1].order)
+    return given.columns.map((column) => given.sortMark(column))
+  }
+  const press = (name) => given.sortBy(given.columns.find((column) => column.name === name))
+  assert.deepEqual(await asked(), ['', ' ▼'])
+  press('name')
+  assert.deepEqual(await asked(), [' ▲', ''])
+  press('name')
+  assert.deepEqual(await asked(), [' ▼', ''])
+  press('name') // the third press: what the view says stands again
+  assert.deepEqual([await asked(), view.order], [['', ' ▼'], ''])
+  press('amount') // down already: up is next, and is not taken for the list's own
+  assert.deepEqual(await asked(), ['', ' ▲'])
+  assert.deepEqual(orders, ['amount desc, name', 'name', 'name desc', 'amount desc, name', 'amount'])
+  const plain = listScreen({ rows: [{ id: 1, name: 'One' }], list: '<list><field name="name"/></list>' })
+  await plain.given.load()
+  assert.equal(plain.asks.find(([action]) => action === 'search')[1].order, undefined)
+})
+
+test('totals are asked from the server as the view names them, each with its words, and only of numbers', async () => {
+  const { given, asks } = listScreen({ rows: [{ id: 1, name: 'One', amount: 3 }], list: '<list><field name="name" sum="No"/><field name="amount" sum="Total"/><field name="color" avg="On average" width="90"/></list>' })
+  await given.load()
+  await waitUntil(() => given.data.sums.amount === 3)
+  assert.deepEqual(asks.find(([action]) => action === 'read_group')[1].aggregates, ['amount:sum', 'color:avg'])
+  assert.deepEqual(given.columns.slice(1).map(given.wordsOfTotal), ['Total', 'On average'])
+  assert.deepEqual(given.columns.map(given.widthOf), [null, null, { width: '90px', minWidth: '90px' }])
+})
+
+test('Duplicate is offered for the records picked, but where the view leaves it out', async () => {
+  const offers = async (said) => {
+    const { given } = listScreen({ rows: [{ id: 1, name: 'One' }], list: `<list ${said}><field name="name"/></list>` })
+    await given.load()
+    given.toggle(1)
+    return given.acts.value.map((one) => one.label).filter((label) => ['Duplicate', 'Archive'].includes(label))
+  }
+  assert.deepEqual(await offers(''), ['Duplicate', 'Archive'])
+  assert.deepEqual(await offers('duplicate="0"'), ['Archive'])
+  assert.deepEqual(await offers('create="0"'), ['Archive'])
 })
 
 test('a list draws the columns ticked and reads what a cell\'s condition names', async () => {

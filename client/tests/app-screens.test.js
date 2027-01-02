@@ -13,7 +13,7 @@ const { bugScreen } = await import('../src/debug/debug-screen.js')
 const { givenTo, openOwnScreen, ownScreen, program, screensInBar } = await import('../src/app/app-screens.js')
 const { followAction, followMenu } = await import('../src/shared/actions.js')
 const { firstDeed, state } = await import('../src/shared/store.js')
-const { leaveWithChanges } = await import('../src/forms/leaving.js')
+const { answerUnsaved, leaveWithChanges, registerUnsaved, unsavedQuestion } = await import('../src/forms/leaving.js')
 
 const editor = { tag: 'studio.editor', name: 'Edit', module: '/studio/editor.js', icon: '', bar: 'view' }
 const map = { tag: 'map', name: 'Map', module: '/map/map.js', icon: '', bar: 'always' }
@@ -66,6 +66,16 @@ test('a client action opens a screen by its tag, and one the person is not told 
   assert.match(state.message.text, /not part of Strata: secret/u)
 })
 
+test('the menu of the app stays over a screen opened from it, and over none that the bar opened', () => {
+  const chart = { model: 'ir.actions.client', tag: 'map', params: {} }
+  followMenu(chart, 9)
+  assert.equal(globalThis.location.hash, '#/s/map?m=9')
+  followAction({ type: 'ir.actions.client', tag: 'quiet' }, { query: { m: '3', q: 'ada' } }) // a button on a screen of the app 3
+  assert.equal(globalThis.location.hash, '#/s/quiet?m=3')
+  openOwnScreen('studio.editor')
+  assert.equal(globalThis.location.hash, '#/s/studio.editor')
+})
+
 test('an app that lists no records opens the first thing its menu does', () => {
   const url = { model: 'ir.actions.act_url', url: '/site' }
   assert.equal(firstDeed({ action: null, children: [{ action: null, children: [] }, { action: url }] }), url)
@@ -76,7 +86,6 @@ test('a screen with changes that are not saved is asked about until it has gone'
   const { given, end } = givenTo(map)
   let saved = 0
   given.unsaved(() => true, async () => (saved += 1) > 0)
-  const { answerUnsaved, unsavedQuestion } = await import('../src/forms/leaving.js')
   const going = leaveWithChanges()
   await nextTick()
   assert.ok(unsavedQuestion.answer)
@@ -128,7 +137,14 @@ test('the program of a screen is started in a place of its own, and ended when t
   await settled()
   app.unmount()
   assert.deepEqual(deeds.slice(3), [['end', 'quiet']])
-  assert.equal(globalThis.__asked, leaveWithChanges)
+  const beside = registerUnsaved(() => true, async () => true, true) // what stands beside the screen stays when it goes
+  assert.equal(await globalThis.__asked({ path: '/' }), true)
+  beside()
+  const typed = registerUnsaved(() => true, async () => true)
+  const asked = globalThis.__asked({ path: '/' })
+  answerUnsaved('stay')
+  assert.equal(await asked, false)
+  typed()
 })
 
 test('one that comes when the person has gone already is ended at once, or not started', async () => {

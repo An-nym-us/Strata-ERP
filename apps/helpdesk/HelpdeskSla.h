@@ -38,7 +38,7 @@ struct FHelpdeskSla : Strata::TModel<FHelpdeskSla>
 	Strata::FFloat Time = Float("time").String("Within").Required().Default(8.0).Help("Working hours from the moment the ticket came.");
 	Strata::FMany2many ExcludeStageIds = Many2many("exclude_stage_ids", "helpdesk.stage").Relation("helpdesk_sla_exclude_stage_rel", "sla_id", "stage_id").String("Except in").Help("The time a ticket spends in these stages does not count, such as while the customer is asked something.");
 
-	Strata::FConstraint SomeTime = Check("check_time", Strata::FDomain{{.Field = "time", .OperatorCode = ST_GT, .Value = 0.0}}, "A promise leaves some time to keep it.");
+	Strata::FConstraint SomeTime = Check("check_time", Strata::FDomain{{.Field = "time", .OperatorCode = ST_GT, .Value = 0.0}, {.Field = "time", .OperatorCode = ST_LE, .Value = 87600.0}}, "A promise leaves some time to keep it, and ten years at the most.");
 
 	Strata::FRecordRule TeamRule = Rule("helpdesk_sla_comp_rule", LOCTEXT("RuleSla", "Promises of the teams of the user's companies"), Strata::FDomain{{.Field = "team_id.company_id", .OperatorCode = ST_IN, .Value = Strata::UserCompanies}}).Global();
 	Strata::FRecordRule VisibleRule = Rule("helpdesk_sla_visibility_rule", LOCTEXT("RuleSlaVisible", "Promises of the teams the user sees"), Helpdesk::OfSeenTeam()).OnFor({"helpdesk.group_helpdesk_user"});

@@ -47,7 +47,7 @@ using namespace StockEngineWorld;
 namespace
 {
 	constexpr st_id NoSuchId = 987654321;
-	constexpr int Parts = 4; // the models of each actor, in this many tests run side by side
+	constexpr int Parts = 8; // the models of each actor, in this many tests run side by side
 	constexpr double Tiny = 1e-6;
 	constexpr std::array<const char*, 3> ActorNames{{"clerk", "manager", "outsider"}};
 	constexpr std::array<const char*, 3> ActorsInWords{{"a clerk", "a manager", "another company's user"}};
@@ -84,7 +84,6 @@ namespace
 		{.Actor = "*", .Model = "stock.picking", .Kind = "seen", .Try = "calls action_validate", .Changed = "stock.*", .How = "two steps", .Why = ChainGoesOn},
 		{.Actor = "*", .Model = "stock.picking", .Kind = "seen", .Try = "calls action_validate", .Changed = "stock.location", .How = "other", .Why = ChainGoesOn},
 		{.Actor = "outsider", .Model = "stock.picking.batch", .Kind = "seen", .Try = "write picking_ids command delete own", .Changed = "stock.move", .How = "other", .Why = ChainLetGo},
-		{.Actor = "manager", .Model = "stock.location", .Kind = "pointed at", .Try = "write name *", .Changed = "stock.location", .How = "*", .Why = "a place's full name begins with that of the places it lies in: a rename reaches those out of sight too"},
 		{.Actor = "manager", .Model = "stock.move", .Kind = "seen", .Try = "unlink", .Changed = "stock.move", .How = "itself", .Why = "Odoo's unlink: a cancelled move goes (it moved nothing); a done one is refused, and stays"},
 	});
 	// The steps not tried, each with why.
@@ -100,10 +99,14 @@ namespace
 		{.Model = "*", .Method = "search", .Why = "a read: tried through the server, below"},
 		{.Model = "*", .Method = "search_count", .Why = "a read: tried through the server, below"},
 		{.Model = "*", .Method = "_message_automatic", .Why = "takes a mail's values: the mail engine's, tried by its own tests"},
+		{.Model = "*", .Method = "_message_as_caller", .Why = "takes a mail's values: the mail engine's, tried by its own tests"},
 		{.Model = "stock.move.line", .Method = "_batch_after_line", .Why = "the engine's own step after a write that asked: notes which batch to look at again; no request reaches it"},
 		{.Model = "stock.move", .Method = "_part_values", .Why = "the engine's own step: takes the values of a part being split off, and writes nothing; no request reaches it"},
 		{.Model = "stock.move", .Method = "_next_step_values", .Why = "the engine's own step: takes the values of the next step being made, and writes nothing; no request reaches it"},
 		{.Model = "stock.move", .Method = "_cron_reserve_by_date", .Why = "the daily job: holds stock for the waiting moves of every company and keeps what it did; no request reaches it (StockDateTests.cpp)"},
+		{.Model = "stock.warehouse.orderpoint", .Method = "_cron_replenish", .Why = "the daily job: orders what runs low for every company and keeps it rule by rule; no request reaches it (StockReplenishTests.cpp)"},
+		{.Model = "product.product", .Method = "_asked_for_at", .Why = "takes a place, and writes nothing; no request reaches it"},
+		{.Model = "product.product", .Method = "_days_to_warehouse", .Why = "takes a warehouse, and writes nothing; no request reaches it"},
 		{.Model = "uom.uom", .Method = "_compute_quantity", .Why = "takes a unit to reckon in, and writes nothing"},
 	});
 	// Models every user sees all of, or of which the world has no row out of an actor's sight or none in it, each with
@@ -848,7 +851,7 @@ namespace
 				Delivery.Call(Stock::ReserveMoves);
 			}
 		}
-		// What one company keeps beside its moves: a rule of where goods go, a storage category with a limit, a kind of
+		// What one company keeps beside its moves: a rule of where goods go and one of when to order, a storage category with a limit, a kind of
 		// package, a scrap, a count under way, a correction of what is done, and a batch under way.
 		void MakePapers(const FEnv& Env, st_id Owner, st_id House, st_id Place) const
 		{
@@ -856,6 +859,8 @@ namespace
 			const FValue Item = FValue::Ref(Product);
 			const FValue Here = FValue::Ref(Place);
 			Base::Create(Env["stock.putaway.rule"], Env.Vals({{"location_in_id", Here}, {"location_out_id", Here}, {"company_id", Its}}));
+			Base::Write(Env["product.product"].Browse({Product}), Env.Vals({{"is_storable", true}}));
+			Base::Create(Env["stock.warehouse.orderpoint"], Env.Vals({{"product_id", Item}, {"warehouse_id", FValue::Ref(House)}, {"product_max_qty", FValue(3.0)}, {"trigger", "manual"}}));
 			const FRecordset Category = Base::Create(Env["stock.storage.category"], Env.Vals({{"name", "Shelf"}, {"company_id", Its}}));
 			Base::Create(Env["stock.storage.category.capacity"], Env.Vals({{"storage_category_id", FValue::Ref(Category.Id())}, {"product_id", Item}, {"quantity", FValue(9.0)}}));
 			Base::Create(Env["stock.package.type"], Env.Vals({{"name", "Crate"}, {"company_id", Its}}));

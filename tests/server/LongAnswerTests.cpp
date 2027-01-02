@@ -11,6 +11,9 @@
 #include "server/HttpEdge.h"
 #include "server/PersonsShare.h"
 #include "server/ServerReply.h"
+#include "storage/PostgresConnection.h"
+#include "storage/PostgresQuery.h"
+#include "storage/PostgresSql.h"
 #include "worlds/LoginWorld.h"
 #include "worlds/OfTest.h"
 #include "worlds/PretendMail.h"
@@ -134,6 +137,16 @@ namespace
 			const FRemote Out = On(Who, Model, Action, Body);
 			CHECK_EQ(Out.Status, 200);
 			return Out.Body;
+		}
+		// Asks over the network and closes the connection at once, without waiting for the answer.
+		void AskAndLeave(int Port, const std::string& Path, const std::string& Body) const
+		{
+			std::string Head = "POST " + Path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\n";
+			for (const auto& [Name, Value] : Who)
+			{
+				Head.append(Name).append(": ").append(Value).append("\r\n");
+			}
+			Pretend::SentAsWritten(Port, {Head + "Content-Length: " + std::to_string(Body.size()) + "\r\n\r\n" + Body}, {}, true);
 		}
 		std::vector<st_id> Ids{};
 		Server::FHeaders Who{};
@@ -491,15 +504,53 @@ namespace
 				{ return Server::HasAskerGone(); });
 			};
 			GComputed = 0;
-			std::string Head = "POST " + Path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\n";
-			for (const auto& [Name, Value] : World.Who)
-			{
-				Head.append(Name).append(": ").append(Value).append("\r\n");
-			}
-			Pretend::SentAsWritten(Http.Port(), {Head + "Content-Length: " + std::to_string(Body.size()) + "\r\n\r\n" + Body}, {}, true);
+			World.AskAndLeave(Http.Port(), Path, Body);
 			CHECK(Becomes([&]
 			{ return bGone && Server::PersonsTurns().Held() == 0; }));
 			CHECK_EQ(GComputed.load(), 1000); // the first piece, and none after it
+			Http.Stop();
+		});
+	}
+
+	void LeavingTests()
+	{
+		Run("long answers: PostgreSQL stops a search once whoever asked for it has left, and what somebody saves is saved though they left (1049)", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("only PostgreSQL has a statement to stop");
+				return;
+			}
+			const FLongWorld World;
+			Server::FServer Http;
+			std::string ErrorText;
+			CHECK(Http.Start("127.0.0.1", 0, ErrorText));
+			const std::string& Where = Program().Opened;
+			Core::FPostgresConnection Looking(Program().Postgres, Where.substr(Where.find('[') + 1, Where.find(']') - Where.find('[') - 1), false);
+			const auto Says = [&](Core::FSqlView Question)
+			{
+				const Core::FQueryResult Found = Looking.RunPrepared(Question, Core::FParams{}, "looking");
+				return std::string(PQgetvalue(Found.get(), 0, 0));
+			};
+			RunByHand(Where, "CREATE FUNCTION t_slow_row() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN NULL; END $$; "
+			                 "CREATE TRIGGER t_slow_row AFTER INSERT ON tlong_row FOR EACH STATEMENT EXECUTE FUNCTION t_slow_row()");
+			World.AskAndLeave(Http.Port(), "/api/models/tlong.row/create", R"({"values": {"name": "saved", "place": 1}})");
+			CHECK(Becomes([&]
+			{ return Says("SELECT count(*) FROM tlong_row WHERE name = 'saved'") == "1"; }));
+
+			RunByHand(Where, "CREATE SEQUENCE t_begun; ALTER TABLE tlong_row RENAME TO tlong_kept; "
+			                 "CREATE VIEW tlong_row AS SELECT * FROM tlong_kept WHERE (SELECT CASE WHEN nextval('t_begun') > 0 THEN pg_sleep(3600)::text IS NOT NULL END)");
+			for (const char* const Body : {R"({"limit": 5, "fields": ["name"]})", R"({"limit": 5, "fields": ["name"], "live": true})"})
+			{
+				const std::string Before = Says("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM t_begun");
+				World.AskAndLeave(Http.Port(), "/api/models/tlong.row/search", Body);
+				CHECK(Becomes([&]
+				{ return Says("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM t_begun") != Before; }));
+				CHECK(Becomes([&]
+				{ return Says("SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%tlong_row%'") == "0"; }));
+			}
+			RunByHand(Where, "DROP VIEW tlong_row; ALTER TABLE tlong_kept RENAME TO tlong_row");
+			CHECK_EQ(World.Ask("search", {{"limit", 5}, {"fields", {"name"}}})["records"].size(), size_t{5});
 			Http.Stop();
 		});
 	}
@@ -638,6 +689,7 @@ namespace
 	{
 		SearchTests();
 		SendingTests();
+		LeavingTests();
 		LargeTextTests();
 		SeveralTests();
 	}

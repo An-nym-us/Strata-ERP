@@ -217,6 +217,15 @@ namespace Mail
 		return Model;
 	}
 
+	// Whether letters to one of our users go to this address (Base's EmailInUse): that of their contact, or, while a new one
+	// there waits to be confirmed, the one before it (754).
+	inline bool IsColleague(const Strata::FEnv& Root, const std::string& Address)
+	{
+		const Strata::FDomain Waits{{.Field = "email_awaits_confirmation", .OperatorCode = ST_EQ, .Value = true}};
+		const Strata::FDomain Counts{{.Field = "email_awaits_confirmation", .OperatorCode = ST_NE, .Value = true}};
+		return !WithAddress(Root["res.users"], "email", Address, Counts).IsEmpty() || !WithAddress(Root["res.users"], "email_until_confirmed", Address, Waits).IsEmpty();
+	}
+
 	// The rows whose `Field` holds an address of the mailbox this one is of, whatever "+" stands before its "@" (S31).
 	inline Strata::FDomain OfSameMailbox(const char* Field, std::string_view Address)
 	{
@@ -248,25 +257,29 @@ namespace Mail
 
 	inline constexpr Strata::TMethod<std::string_view(std::string_view, int64_t, int64_t, std::string_view, Strata::FValue)> TellColleaguesKey{"_tell_colleagues"};
 	// Tells those of `People` by email who chose that instead of the inbox (mail.mail's _tell_colleagues), and says who they are.
-	inline std::set<st_id> TellByEmail(const Strata::FRecordset& Record, std::set<st_id> People, std::string_view Reason, st_id Message)
+	// The person doing it is told only with `bDoerToo`.
+	inline std::set<st_id> TellByEmail(const Strata::FRecordset& Record, std::set<st_id> People, std::string_view Reason, st_id Message, bool bDoerToo = false)
 	{
-		People.erase(Record.Env().Uid());
+		if (!bDoerToo)
+		{
+			People.erase(Record.Env().Uid());
+		}
 		const std::vector<st_id> Asked(People.begin(), People.end());
 		// not fuzzed: written by TellColleagues
 		return Asked.empty() ? People : FDocument::parse(TellColleaguesKey(Record.Env().Sudo()["mail.mail"], Record.Model(), Record.Id(), Message, Reason, Strata::FValue::Ids(Asked))).get<std::set<st_id>>();
 	}
 
 	// Writes the inbox entries (mail.notification) about one record: for each of `People`, but not for the person doing
-	// it nor for those who were `Written` to by email. By itself it sends nothing: what a machine wrote is told this way,
+	// it (without `bDoerToo`) nor for those who were `Written` to by email. By itself it sends nothing: what a machine wrote is told this way,
 	// so that no letter of ours answers one (498).
-	inline void AddInboxEntries(const Strata::FRecordset& Record, const std::set<st_id>& People, const std::set<st_id>& Written, std::string_view Reason, st_id Message)
+	inline void AddInboxEntries(const Strata::FRecordset& Record, const std::set<st_id>& People, const std::set<st_id>& Written, std::string_view Reason, st_id Message, bool bDoerToo = false)
 	{
 		const Strata::FEnv Env = Record.Env();
 		const std::string Model = Record.Model();
 		std::vector<Strata::FVals> Rows;
 		for (const st_id Uid : People)
 		{
-			if (Uid != Env.Uid() && !Written.contains(Uid))
+			if ((bDoerToo || Uid != Env.Uid()) && !Written.contains(Uid))
 			{
 				Rows.push_back(Env.Vals({{"user_id", Strata::FValue::Ref(Uid)},
 				                         {"res_model", Model},
@@ -283,12 +296,12 @@ namespace Mail
 	}
 
 	// Puts something in people's inboxes (mail.notification) about one record: to each of `People`, but
-	// not to the person doing it. `Message` is the message it is about, 0 for none. Whether they may open
+	// not to the person doing it unless `bDoerToo`. `Message` is the message it is about, 0 for none. Whether they may open
 	// the record was asked before (NamedIn, AddFollowers); a follower could once, and an inbox shows
 	// nothing of a record its owner cannot open any more. Who chose email is written to instead.
-	inline void PutInInboxes(const Strata::FRecordset& Record, const std::set<st_id>& People, std::string_view Reason, st_id Message)
+	inline void PutInInboxes(const Strata::FRecordset& Record, const std::set<st_id>& People, std::string_view Reason, st_id Message, bool bDoerToo = false)
 	{
-		AddInboxEntries(Record, People, TellByEmail(Record, People, Reason, Message), Reason, Message);
+		AddInboxEntries(Record, People, TellByEmail(Record, People, Reason, Message, bDoerToo), Reason, Message, bDoerToo);
 	}
 
 	// A tracked value as it was at one moment, kept apart from the record: the write to come may
@@ -501,7 +514,7 @@ struct FMailThread : Strata::TModel<FMailThread>
 
 	Strata::FOne2many MessageIds = One2many("message_ids", "mail.message", "res_id").String("Messages").OwnTable();
 	Strata::FMany2many MessageFollowerIds = Many2many("message_follower_ids", "res.users").Relation("%_follower_rel", "res_id", "user_id").String("Followers").Readonly().Copy(false).Aside();
-	Strata::FMany2many AttachmentIds = Files("attachment_ids").String("Files");
+	Strata::FMany2many AttachmentIds = Files("attachment_ids").String("Files").Copy(false);
 
 	// Writes a comment ("comment") or an internal note ("note") on one record. Whoever may open the
 	// record may. The people named in it are told, and for a comment its followers too; who writes a

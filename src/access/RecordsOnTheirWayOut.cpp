@@ -118,7 +118,7 @@ namespace Strata::Core
 			}
 			if (!Env->Access.IsWritten()) // untested (never so): they are then read again, which is only slower
 			{
-				if (const std::shared_ptr<const FDeletionsUnderWay> Known = Env->OwningDatabase->Access.Deletions(); Now.StillHolds(Known.get())) // untested: reading them again gives the same, only later
+				if (const std::shared_ptr<const FDeletionsUnderWay> Known = Env->OwningDatabase->Access.Deletions(); Now.StillHolds(Known.get())) // untested (never so): reading them again gives the same, only later
 				{
 					Env->Access.KeepDeletions(Known);
 					return *Env->Access.Deletions();
@@ -128,7 +128,7 @@ namespace Strata::Core
 			ReadDeletions(Env, *Built);
 			FindWhatGoesWith(*Env->ModelRegistry, *Built);
 			Env->Access.KeepDeletions(Built);
-			if (!Env->Access.IsWritten()) // untested: others would take up what is not saved yet, and only for as long as it is not
+			if (Now.MayBeShared()) // untested (always so; never so): others would take up what is not saved yet, and only for as long as it is not
 			{
 				Env->OwningDatabase->Access.KeepDeletions(Env->Access.Deletions()); // untested: without it everyone reads them for themselves, which only takes longer
 			}
@@ -209,7 +209,7 @@ namespace Strata::Core
 	void DropOnTheirWayOut(FEnv* Env, const FModelClass* Model, std::vector<st_id>& Ids)
 	{
 		std::vector<FStoreTerm> Terms = NotOnTheirWayOut(Env, Model);
-		if (Terms.empty() || Ids.empty()) // untested: storage is then asked which of them are there, and says the same
+		if (Terms.empty() || Ids.empty()) // untested (without): storage is then asked which of them are there, and says the same
 		{
 			return;
 		}
