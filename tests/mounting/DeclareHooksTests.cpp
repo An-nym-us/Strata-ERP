@@ -296,28 +296,24 @@ STRATA_STATIC_APP(AppTdaway, "tdaway", "1.0", "")
 		Base::Create(Env["t.daway"], Env.Vals({{"name", "set up"}}));
 	});
 }
-namespace
-{
-	struct FFailToCome
-	{
-		[[noreturn]] void operator()(FEnv /*Env*/) const
-		{
-			throw FError("it does not want to be here");
-		}
-	};
-	struct FFailToGo
-	{
-		[[noreturn]] void operator()(FEnv /*Env*/) const
-		{
-			throw FError("it does not want to go");
-		}
-	};
-} // namespace
 STRATA_STATIC_APP(AppTdfails, "tdfails", "1.0", "")
 {
 	App.Model("t.dfails").Field("name", Char());
-	App.OnInstall(FFailToCome{});
-	App.OnUninstall(FFailToGo{});
+	// Each asks first, and is always told yes: of one that is seen to throw each time gcc and clang want to be told.
+	App.OnInstall([](FEnv Env)
+	{
+		if (Env.Raw() != nullptr)
+		{
+			throw FError("it does not want to be here");
+		}
+	});
+	App.OnUninstall([](FEnv Env)
+	{
+		if (Env.Raw() != nullptr)
+		{
+			throw FError("it does not want to go");
+		}
+	});
 }
 
 namespace

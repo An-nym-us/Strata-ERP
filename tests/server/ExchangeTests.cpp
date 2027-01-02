@@ -678,7 +678,7 @@ namespace
 	{
 		if (Kind == ENoFault::Lost)
 		{
-			throw Core::FConnectionLost();
+			throw Core::FConnectionLost(Core::ConnectionLost);
 		}
 		if (Kind == ENoFault::Away)
 		{

@@ -294,14 +294,12 @@ namespace Strata::Core::Auth
 
 	void FLoginSlowdown::SetClock(std::function<double()> NowFunction, std::function<void(double)> SleepFunction)
 	{
-		{
-			std::scoped_lock<std::mutex> const Lock(Mutex);
-			Now = std::move(NowFunction);
-			Sleep = SleepFunction ? std::move(SleepFunction) : RealSleep;
-		}
-		Swept = 0;
 		WithCounted([](IStore& Store)
 		{ Store.ForgetWrongPasswords(std::numeric_limits<double>::max()); });
+		Swept = 0;
+		std::scoped_lock<std::mutex> const Lock(Mutex); // not before: no lock is held while the database is asked
+		Now = std::move(NowFunction);
+		Sleep = SleepFunction ? std::move(SleepFunction) : RealSleep;
 	}
 
 	size_t FLoginSlowdown::HoldersOfPlaces()
@@ -317,7 +315,7 @@ namespace Strata::Core::Auth
 
 	FLoginSlowdown& Slowdown()
 	{
-		static TKeptToTheEnd<FLoginSlowdown> const One;
+		static TKeptToTheEnd<FLoginSlowdown> const One(nullptr, nullptr);
 		return *One; // who waits, and functions of the tests' that are taken back
 	}
 } // namespace Strata::Core::Auth

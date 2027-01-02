@@ -362,6 +362,7 @@ barcodes cl 26473 2026-12-28 a pointer is cast to the type it has
 barcodes cl 26481 2026-12-28 a pointer is counted on by a number
 barcodes cl 26482 2026-12-28 a list is asked for a place known only when it runs
 barcodes cl 26490 2026-12-28 memory is read as another type
+barcodes cl 26492 2026-12-25 a const is taken away from a value that has none (found on 2027-01-02, under the owner's word for all code of others)
 barcodes cl 26493 2026-12-28 a cast as C writes it
 barcodes cl 26494 2026-12-28 a variable has no first value
 barcodes cl 26496 2026-12-28 a variable that never changes is not const

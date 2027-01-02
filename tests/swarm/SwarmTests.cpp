@@ -23,6 +23,7 @@
 #include <stop_token>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -139,10 +140,9 @@ namespace
 			FOneServer One(*World.Store);
 			FOneServer Two(*World.Store);
 			FOneServer Three(*World.Store);
-			for (FOneServer* const Each : {&One, &Two, &Three})
-			{
-				Each->Beat();
-			}
+			One.Beat();
+			Two.Beat();
+			Three.Beat();
 			const FStrings Before = World.Listed();
 			SetLastBeat(World.Where, *World.Store, Before.at(0), TwoHours);
 			InTransactionOf(*World.Store, [](IStore& Own)
@@ -220,15 +220,17 @@ namespace
 			{ One.Beat(); Two.Beat(); return World.Listed().size() == 2 && std::ranges::count(World.Listed(), "gone") == 0; }));
 			const FStrings Both = World.Listed();
 			std::this_thread::sleep_for(Short + milliseconds(100));
-			for (FOneServer* const Each : {&Two, &One})
+			const auto BeatsAfterSilence = [&](FOneServer& Each)
 			{
 				for (const std::string& Mark : Both)
 				{
 					SetLastBeat(World.Where, *World.Store, Mark, TwoHours);
 				}
-				Each->Beat();
+				Each.Beat();
 				CHECK_EQ(World.Listed(), Both);
-			}
+			};
+			BeatsAfterSilence(Two);
+			BeatsAfterSilence(One);
 			CHECK(One.IsDom() != Two.IsDom());
 		});
 		Run("swarm: a server that had to wait for long before it could take out silent ones takes out nobody", []
@@ -433,7 +435,7 @@ namespace
 				for (int Piece = 0; bLong && Piece < 8; ++Piece)
 				{
 					std::this_thread::sleep_for(milliseconds(LongestStill / 3));
-					(void)Own.ClockMicros();
+					std::ignore = Own.ClockMicros();
 				}
 				const bool bFroze = Freezes(12);
 				Own.Update("counter", {Shared.Counter}, {{"turn", FVal::OfInt(Turn.IntValue + 1)}});
@@ -460,7 +462,7 @@ namespace
 			const bool bAnotherPlans = Beside.IsNameKeptByOneThatRuns();
 			try
 			{
-				(void)Own.ClockMicros(); // asked last: this one's own transaction was there all the while
+				std::ignore = Own.ClockMicros(); // asked last: this one's own transaction was there all the while
 			}
 			catch (const std::exception&)
 			{
@@ -543,7 +545,7 @@ namespace
 				// What went wrong until here holds nobody up for good.
 				EndServersIdleAfter(10000);
 				Shared.bWild = false;
-				CHECK(Becomes([&, Wanted = Shared.Planned + 10]
+				CHECK(Becomes([&, Wanted = Shared.Planned + 10]() noexcept
 				{ return Shared.Planned >= Wanted; }));
 			}
 			CHECK_EQ(Shared.Overlaps.load(), 0);

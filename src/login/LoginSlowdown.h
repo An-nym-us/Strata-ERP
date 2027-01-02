@@ -104,8 +104,8 @@ namespace Strata::Core::Auth
 	class FLoginSlowdown
 	{
 	public:
-		// For tests: the clock it reads, in seconds, and how it waits. Empty ones: the database's clock, and a real wait.
-		explicit FLoginSlowdown(std::function<double()> NowFunction = nullptr, std::function<void(double)> SleepFunction = nullptr);
+		// The clock it reads, in seconds, and how it waits, as tests give them. Empty ones: the database's clock, and a real wait.
+		FLoginSlowdown(std::function<double()> NowFunction, std::function<void(double)> SleepFunction);
 		FLoginSlowdown(const FLoginSlowdown&) = delete;
 		FLoginSlowdown& operator=(const FLoginSlowdown&) = delete;
 		FLoginSlowdown(FLoginSlowdown&&) = delete;

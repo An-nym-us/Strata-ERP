@@ -10,5 +10,5 @@ namespace Strata::Core
 {
 	// Whether PQgetResult() can be asked without waiting, for the next part of an answer or for what went wrong, before so much time
 	// has passed. What is still to be sent on the connection, which is one that never blocks (PQsetnonblocking), is sent meanwhile.
-	bool AnswersWithin(PGconn* Connection, std::chrono::milliseconds Patience);
+	bool AnswersWithin(PGconn* Connection, std::chrono::milliseconds Patience) noexcept;
 } // namespace Strata::Core

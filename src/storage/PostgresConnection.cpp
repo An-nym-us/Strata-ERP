@@ -26,6 +26,7 @@
 #include <iostream>
 #include <libpq-fe.h>
 #include <memory>
+#include <new>
 #include <postgres_ext.h>
 #include <string>
 #include <string_view>
@@ -43,11 +44,6 @@ namespace Strata::Core
 	bool IsNoConnection(const FError& Problem) noexcept
 	{
 		return dynamic_cast<const FNoConnection*>(&Problem) != nullptr || std::string_view(Problem.what()) == NoConnection;
-	}
-
-	FConnectionLost::FConnectionLost()
-		: FFault(ConnectionLost)
-	{
 	}
 
 	const char* FConnectionLost::what() const noexcept
@@ -434,7 +430,7 @@ namespace Strata::Core
 		}
 	}
 
-	void FPostgresConnection::StopStatement()
+	void FPostgresConnection::StopStatement() noexcept
 	{
 #ifdef LIBPQ_HAS_ASYNC_CANCEL
 		const std::unique_ptr<PGcancelConn, decltype(&PQcancelFinish)> Stop(PQcancelCreate(Handle.get()), &PQcancelFinish);
@@ -445,7 +441,14 @@ namespace Strata::Core
 			Next = PQcancelPoll(Stop.get());
 		}
 #else
-		Stopper()(); // untested: only with a libpq older than 17, which waits for the server without an end
+		try
+		{
+			Stopper()(); // untested: only with a libpq older than 17, which waits for the server without an end
+		}
+		catch (const std::bad_alloc&)
+		{ // untested: a stop that could not be sent leaves the statement to end by itself
+			return;
+		}
 #endif
 	}
 
@@ -557,10 +560,10 @@ namespace Strata::Core
 
 	// review: whether a connection that broke is always found here. libpq gives no code where no answer came, and PostgreSQL one of
 	// the class 57P0 as it ends a connection: it stops, it crashed, somebody ended it.
-	bool FPostgresConnection::IsBroken(const char* SqlState) const noexcept
+	bool FPostgresConnection::IsBroken(std::string_view SqlState) const noexcept
 	{
 		// untested (without): a connection that breaks shows more than one of them at once
-		return SqlState == nullptr || PQstatus(Handle.get()) == CONNECTION_BAD || std::string_view(SqlState).starts_with("57P0");
+		return PQstatus(Handle.get()) == CONNECTION_BAD || SqlState.starts_with("57P0");
 	}
 
 	void FPostgresConnection::Check(const PGresult* Result, const char* Doing) const
@@ -575,9 +578,10 @@ namespace Strata::Core
 			std::cerr << "strata database: while " << Doing << ": " << Message() << "\n";
 		}
 		const char* const SqlState = (Result != nullptr) ? PQresultErrorField(Result, PG_DIAG_SQLSTATE) : nullptr;
-		if (IsBroken(SqlState))
+		// untested (without the first): as in IsBroken
+		if (SqlState == nullptr || IsBroken(SqlState))
 		{
-			throw FConnectionLost();
+			throw FConnectionLost(ConnectionLost);
 		}
 		if (RefusalWords(SqlState).empty())
 		{

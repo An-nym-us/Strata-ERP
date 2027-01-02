@@ -128,7 +128,7 @@ namespace
 			SetAccessList(Own.Path / "sub", L"D:P(A;;0x1f01fe;;;OW)"); // all but to see what is in it
 			const std::string Said = Who(Core::WhoCanChangeWithin(Own.Path / "sub"));
 			SetAccessList(Own.Path / "sub", L"D:P(A;;FA;;;OW)"); // so that it can be removed
-			const bool bLooksAnywhere = false;                   // an administrator is held to the list as well
+			constexpr bool bLooksAnywhere = false;               // an administrator is held to the list as well
 #else
 			FileSystem::permissions(Own.Path / "sub", FileSystem::perms::owner_write | FileSystem::perms::owner_exec);
 			const std::string Said = Who(Core::WhoCanChangeWithin(Own.Path / "sub"));

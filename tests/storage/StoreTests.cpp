@@ -2984,7 +2984,7 @@ namespace
 		const std::unique_ptr<IStore> One = MakeStore(Where);
 		const std::unique_ptr<IStore> Two = One->Connect();
 
-		explicit FServersStored(std::string InWhere = Storage("servers"))
+		explicit FServersStored(std::string InWhere = Storage("servers")) noexcept(false)
 			: Where(std::move(InWhere))
 		{
 			EndServersIdleAfter(0); // however busy the computer is, none is ended for it
@@ -3218,9 +3218,9 @@ namespace
 			Each.emplace_back([](IStore& Own)
 			{ Own.JoinServers("three"); });
 			Each.emplace_back([](IStore& Own)
-			{ (void)Own.BeatAsServer("two"); });
+			{ std::ignore = Own.BeatAsServer("two"); });
 			Each.emplace_back([](IStore& Own)
-			{ (void)Own.HoldFirstPlace("one"); });
+			{ std::ignore = Own.HoldFirstPlace("one"); });
 			Each.emplace_back([](IStore& Own)
 			{ Own.RemoveSilentServers(AnHour.count()); });
 			Each.emplace_back([](IStore& Own)
@@ -3338,7 +3338,7 @@ namespace
 			const FWrongStored World;
 			IStore& Reads = *World.Servers.One;
 			Reads.Begin();
-			(void)Reads.LoadWrongPasswords({{.Key = "key"}});
+			std::ignore = Reads.LoadWrongPasswords({{.Key = "key"}});
 			std::atomic<bool> bStarted = false;
 			{
 				const std::jthread Starting([&]
@@ -3429,7 +3429,7 @@ namespace
 				});
 				return Out;
 			};
-			const double Uneven = 1767243599.0000012; // a moment as the clock gives it: it is found again only if all its digits are kept
+			constexpr double Uneven = 1767243599.0000012; // a moment as the clock gives it: it is found again only if all its digits are kept
 			Arrives({1000}, 1000);
 			Arrives({1000, Uneven, 1001}, 1001);
 			CHECK_EQ(Stands(), "0.0, [1000.0,1767243599.0000012,1001.0] until 1001.0");

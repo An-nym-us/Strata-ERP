@@ -444,7 +444,7 @@ namespace
 			{
 				if (bLost)
 				{
-					throw Core::FConnectionLost();
+					throw Core::FConnectionLost(Core::ConnectionLost);
 				}
 				if (bFault)
 				{

@@ -184,7 +184,7 @@ namespace Strata::Server::Session
 		// system, so that nobody else would know whose change it was.
 		FReply AnswerAndNote(FAnswer Does, const FAsked& Asked, bool bChanges)
 		{
-			FReply Out = Does(Asked);
+			FReply Out = RequirePointed(Does)(Asked);
 			if (bChanges && Asked.Who.Uid != 0 && Out.Status == 200)
 			{
 				Live::Changes().NoteSaver(Asked.Who.Uid);

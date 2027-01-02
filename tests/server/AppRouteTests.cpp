@@ -80,7 +80,7 @@ struct FTRouteVisit : TModel<FTRouteVisit>
 			}
 			if (Given == "lost")
 			{
-				throw Core::FConnectionLost();
+				throw Core::FConnectionLost(Core::ConnectionLost);
 			}
 			if (Given == "fault")
 			{ // reads a field it does not say it depends on: a fault of the app

@@ -38,24 +38,24 @@ namespace Strata::Server
 	{
 		// What is told of records that are not as they were read, those of them the person may still read: each one's stamp now, and
 		// who wrote it last and when.
-		FJson AsTheyAreNow(FRequest& ClientRequest, FModelClass* Model, const std::vector<st_id>& Ids)
+		FJson AsTheyAreNow(FRequest& ClientRequest, FModelClass& Model, const std::vector<st_id>& Ids)
 		{
 			FJson Out = FJson::array();
 			try
 			{
 				const FDomain Those = FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Ids)}}.WithArchived();
-				const Core::FFoundIds Found = Core::SearchIds(ClientRequest.Env(), Model, Those.Raw());
+				const Core::FFoundIds Found = Core::SearchIds(ClientRequest.Env(), &Model, Those.Raw());
 				FJson Names = FJson::array();
 				for (const char* Name : {"write_uid", "write_date"})
 				{
-					const FField* const Field = RequirePointed(Model).FieldNamed(FindPermanentName(Name));
-					if ((Field != nullptr) && IsVisibleToUser(Model, *Field))
+					const FField* const Field = Model.FieldNamed(FindPermanentName(Name));
+					if ((Field != nullptr) && IsVisibleToUser(&Model, *Field))
 					{
 						Names.push_back(Name);
 					}
 				}
-				const std::vector<int64_t> Stamps = StampsOf(ClientRequest, *Model, Found.Ids); // before the rest: never newer than what is told with it
-				WriteRecords(ClientRequest, Core::RecordsFound(ClientRequest.Env(), Model, Found), SlotsFrom(Model, &Names), [&](FJson One)
+				const std::vector<int64_t> Stamps = StampsOf(ClientRequest, Model, Found.Ids); // before the rest: never newer than what is told with it
+				WriteRecords(ClientRequest, Core::RecordsFound(ClientRequest.Env(), &Model, Found), SlotsFrom(&Model, &Names), [&](FJson One)
 				{
 					One["stamp"] = Stamps.at(Out.size());
 					Out.push_back(std::move(One));
@@ -69,7 +69,7 @@ namespace Strata::Server
 			return Out;
 		}
 
-		bool MayReadAll(FRequest& ClientRequest, FModelClass* Model, const std::vector<st_id>& Ids)
+		bool MayReadAll(const FRequest& ClientRequest, FModelClass* Model, const std::vector<st_id>& Ids)
 		{
 			try
 			{
@@ -98,11 +98,11 @@ namespace Strata::Server
 		}
 		Core::FEnv& Env = RequirePointed(ClientRequest.Env());
 		// access: rows are kept as they are; whoever may not read one is told the same as of one that is gone
-		const std::vector<st_id> Others = Env.Store().LockUnchanged(Model->Table, Ids, Stamps);
+		const std::vector<st_id> Others = Env.Store().LockUnchanged(RequirePointed(Model).Table, Ids, Stamps);
 		if (!Others.empty() || !MayReadAll(ClientRequest, Model, Ids))
 		{
 			Live::Changes().NoteSaver(Env.Who.Uid); // it may be their own save, whose answer was lost: what they read next is to have it
-			throw FProblem(409, NSLOCTEXT("Server", "OutOfDate", "This record was changed since it was read. Nothing was done.").ToString(), "OutOfDate", {{"records", AsTheyAreNow(ClientRequest, Model, Others)}});
+			throw FProblem(409, NSLOCTEXT("Server", "OutOfDate", "This record was changed since it was read. Nothing was done.").ToString(), "OutOfDate", {{"records", AsTheyAreNow(ClientRequest, RequirePointed(Model), Others)}});
 		}
 		const auto Values = In.find("values");
 		Env.AskedOn.push_back({.Model = Model, .Ids = Ids, .Stamps = std::move(Stamps), .bSettles = Values != In.end() && Values->empty()});

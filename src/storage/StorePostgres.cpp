@@ -1161,7 +1161,7 @@ namespace Strata::Core
 			bool BeatAsServer(const std::string& Mark) override
 			{
 				LimitIdling();
-				return HasChanged(Statements.RunPrepared("UPDATE strata_server SET last_beat = clock_timestamp() WHERE mark = $1", ServerParams(Mark), "saying that the server lives"));
+				return HasChanged(Statements.RunPrepared("UPDATE strata_server SET last_beat = clock_timestamp() WHERE mark = $1", ServerParams(Mark), "saying that the server lives").get());
 			}
 			// review: that there are never two Doms, both told yes. Whoever was told yes holds its row, so nobody can take that out
 			// before its transaction ends, and until then every other server sees a row before its own; none is ever added before one
@@ -1169,7 +1169,7 @@ namespace Strata::Core
 			bool HoldFirstPlace(const std::string& Mark) override
 			{
 				LimitIdling();
-				return HasChanged(Statements.RunPrepared("UPDATE strata_server SET last_beat = clock_timestamp() WHERE mark = $1 AND number = (SELECT min(number) FROM strata_server)", ServerParams(Mark), "holding the first place"));
+				return HasChanged(Statements.RunPrepared("UPDATE strata_server SET last_beat = clock_timestamp() WHERE mark = $1 AND number = (SELECT min(number) FROM strata_server)", ServerParams(Mark), "holding the first place").get());
 			}
 			void RemoveSilentServers(int64_t Milliseconds) override
 			{
@@ -1335,9 +1335,9 @@ namespace Strata::Core
 				Params.Add(FVal::OfStr(Mark));
 				return Params;
 			}
-			static bool HasChanged(const FQueryResult& Result) noexcept
+			static bool HasChanged(PGresult* Result) noexcept
 			{
-				return std::string_view(PQcmdTuples(Result.get())) != "0";
+				return std::string_view(PQcmdTuples(Result)) != "0";
 			}
 
 			FIdPairs PairsOf(FSqlView Sql, const FParams& Params, const char* Doing)

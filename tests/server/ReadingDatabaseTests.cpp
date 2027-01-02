@@ -134,7 +134,7 @@ namespace
 			});
 		}
 		// So much time passes; without a number, so much that nothing saved before may be missing any more.
-		static void Later(std::chrono::seconds Passed = Live::MayBeMissing + std::chrono::seconds(1))
+		static void Later(std::chrono::seconds Passed = Live::MayBeMissing + std::chrono::seconds(1)) noexcept
 		{
 			MovedOn = MovedOn.load() + Passed;
 			StandsAt = StandsAt.load() + Passed;
@@ -154,7 +154,7 @@ namespace
 			return Readers().TakeTimesSince().size();
 		}
 		// How many requests were done once more on the main one since the last time.
-		[[nodiscard]] int64_t DoneAgain()
+		[[nodiscard]] int64_t DoneAgain() noexcept
 		{
 			const int64_t Now = Server::TimesDoneOnMain();
 			return Now - std::exchange(Before, Now);
@@ -195,7 +195,8 @@ namespace
 		FCopiedDatabase() = default;
 		~FCopiedDatabase()
 		{
-			RemoveTestDatabase(Name);
+			TakeDown("removing a copied database", [this]
+			{ RemoveTestDatabase(Name); });
 		}
 		FCopiedDatabase(const FCopiedDatabase&) = delete;
 		FCopiedDatabase& operator=(const FCopiedDatabase&) = delete;
@@ -618,23 +619,24 @@ namespace
 			};
 			const Core::FCounter Counter{.Table = "tread_note", .Column = "sequence", .Id = World.Notes.at(0)};
 			const std::unique_ptr<Core::IStore> Further = Store->Connect();
-			for (Core::IStore* const One : {Store.get(), Further.get()})
+			for (Core::IStore* const Pointed : {Store.get(), Further.get()})
 			{
+				Core::IStore& One = RequirePointed(Pointed);
 				const std::string OnlyMain = "only the main database can carry out";
-				IsRefused(*One, OnlyMain, [](Core::IStore& On)
+				IsRefused(One, OnlyMain, [](Core::IStore& On)
 				{ On.LockKey("a name"); });
-				IsRefused(*One, OnlyMain, [](Core::IStore& On)
+				IsRefused(One, OnlyMain, [](Core::IStore& On)
 				{ static_cast<void>(On.TakeKeyIfFree("a name")); });
-				IsRefused(*One, OnlyMain, [&](Core::IStore& On)
+				IsRefused(One, OnlyMain, [&](Core::IStore& On)
 				{ static_cast<void>(On.CounterTaken(Counter)); });
-				IsRefused(*One, OnlyMain, [](Core::IStore& On)
+				IsRefused(One, OnlyMain, [](Core::IStore& On)
 				{ static_cast<void>(On.KeptSecret("a secret nobody asked for yet")); });
-				IsRefused(*One, OnlyMain, [&](Core::IStore& On)
+				IsRefused(One, OnlyMain, [&](Core::IStore& On)
 				{ static_cast<void>(On.TakeFromCounter(Counter)); });
-				IsRefused(*One, "could not carry out", [&](Core::IStore& On)
+				IsRefused(One, "could not carry out", [&](Core::IStore& On)
 				{ On.Update("tread_note", {World.Notes.at(0)}, {{"name", Core::FVal::OfStr("Other")}}); });
-				One->Begin();
-				One->Commit();
+				One.Begin();
+				One.Commit();
 			}
 		});
 
@@ -903,7 +905,7 @@ namespace
 			size_t Size = 0;
 			for (const char Byte : Talk.ReadBytes(4))
 			{
-				Size = (Size * 256) + static_cast<unsigned char>(Byte);
+				Size = (Size * 256) + NumberCutTo<uint8_t>(Byte);
 			}
 			return Size > 4 ? Talk.ReadBytes(Size - 4) : std::string();
 		}
@@ -1020,7 +1022,7 @@ namespace
 				Reader.Begin();
 				Hanging.Says = FPretendPostgres::ESays::OneRow;
 				int Rows = 0;
-				const auto Take = [&Rows](const PGresult* Piece)
+				const auto Take = [&Rows](const PGresult* Piece) noexcept
 				{
 					Rows += PQntuples(Piece);
 					Core::GiveUpReadingAfter(20);
@@ -1327,10 +1329,10 @@ namespace
 			const auto WorkOut = [&](const std::function<void()>& Meanwhile)
 			{
 				const Host::FEnvPtr Handle = Host::NewEnvAs(World.Sal);
-				Core::FEnv* const Env = Core::Owner(Handle.get());
-				static_cast<void>(Env->Store());
+				Core::FEnv& Env = RequirePointed(Core::Owner(Handle.get()));
+				static_cast<void>(Env.Store());
 				Meanwhile();
-				CHECK(Core::IsOperationAllowed(Env, Env->ModelRegistry->Get(Core::MakePermanentName("sale.order")), ST_PERM_READ));
+				CHECK(Core::IsOperationAllowed(&Env, Env.ModelRegistry->Get(Core::MakePermanentName("sale.order")), ST_PERM_READ));
 			};
 			WorkOut([]() noexcept {});
 			const std::shared_ptr<const Core::FAccessPlan> Before = Shared();

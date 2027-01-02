@@ -259,7 +259,7 @@ inline size_t SlowedKeys(const FStrings& Networks = {""})
 	int64_t All = 0;
 	AsSystem([&](Strata::FEnv& Env)
 	{ All = Strata::Core::Owner(Env.Raw())->Store().Count("strata_wrong_password", {}); });
-	return static_cast<size_t>(All) - SlowedNetworks(Networks);
+	return Strata::NumberAs<size_t>(All) - SlowedNetworks(Networks);
 }
 
 // The user the administrator logs in as.

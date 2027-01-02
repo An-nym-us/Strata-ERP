@@ -35,7 +35,8 @@ namespace Strata::Core
 	// answered as FNoConnection is, after which nothing was done: a program that asked again would do it twice.
 	struct FConnectionLost : FFault
 	{
-		FConnectionLost();
+		FConnectionLost() = delete; // it says what is wrong
+		using FFault::FFault;
 		[[nodiscard]] const char* what() const noexcept override;
 	};
 	// Whether it is that: by its words, which are always the same and are left where the type is not (IsNoConnection).
@@ -168,11 +169,11 @@ namespace Strata::Core
 		// up on a database that is only read from once it was silent for too long (GiveUpReadingAfter).
 		void WaitForAnswer();
 		// Tells the server that nobody waits for the statement under way any more. One that hangs is not waited for longer than a second.
-		void StopStatement();
+		void StopStatement() noexcept;
 		// Throws unless the statement went well; without a result it did not.
 		void Check(const PGresult* Result, const char* Doing) const;
 		// Whether a statement failed as the connection broke, by the code PostgreSQL gave for it, null when it gave none.
-		[[nodiscard]] bool IsBroken(const char* SqlState) const noexcept;
+		[[nodiscard]] bool IsBroken(std::string_view SqlState) const noexcept;
 		// What libpq says went wrong, on one line, for the log.
 		[[nodiscard]] std::string Message() const;
 

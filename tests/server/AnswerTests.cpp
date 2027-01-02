@@ -153,7 +153,7 @@ namespace
 				{
 					if (bTyped)
 					{
-						throw Core::FConnectionLost();
+						throw Core::FConnectionLost(Core::ConnectionLost);
 					}
 					throw FFault(Core::ConnectionLost);
 				};

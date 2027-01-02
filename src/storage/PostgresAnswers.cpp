@@ -15,10 +15,10 @@ namespace Strata::Core
 	{
 		// Waits until something came on the socket, or can be sent on it where `bSends`, and for a moment at the most: of what came
 		// encrypted a part may be read from the socket already and not be given out yet, and the socket says nothing of that.
-		void WaitAMoment(PGconn* Connection, bool bSends)
+		void WaitAMoment(const PGconn* Connection, bool bSends) noexcept
 		{
 			constexpr int Milliseconds = 50; // untested (another moment): only how often it is looked
-			pollfd One{.fd = NumberCutTo<Network::FSocketHandle>(PQsocket(Connection)), .events = static_cast<int16_t>(bSends ? POLLIN | POLLOUT : POLLIN), .revents = 0};
+			pollfd One{.fd = NumberCutTo<Network::FSocketHandle>(PQsocket(Connection)), .events = NumberCutTo<int16_t>(bSends ? POLLIN | POLLOUT : POLLIN), .revents = 0};
 #ifdef _WIN32
 			std::ignore = WSAPoll(&One, 1, Milliseconds);
 #else
@@ -27,7 +27,7 @@ namespace Strata::Core
 		}
 	} // namespace
 
-	bool AnswersWithin(PGconn* Connection, std::chrono::milliseconds Patience)
+	bool AnswersWithin(PGconn* Connection, std::chrono::milliseconds Patience) noexcept
 	{
 		const auto Ends = std::chrono::steady_clock::now() + Patience;
 		while (true)

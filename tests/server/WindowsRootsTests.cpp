@@ -169,7 +169,7 @@ namespace
 				});
 				for (const FTrustedRoot& Root : All)
 				{
-					if (std::ranges::none_of(Different, [&](const X509* Other)
+					if (std::ranges::none_of(Different, [&](const X509* Other) noexcept
 					{ return X509_cmp(Root.get(), Other) == 0; }))
 					{
 						Different.push_back(Root.get());

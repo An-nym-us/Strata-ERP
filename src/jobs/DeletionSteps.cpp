@@ -166,7 +166,7 @@ namespace Strata
 				Ids.push_back(Row.at(0).IntValue);
 			}
 			Env.StoreToChange().Remove(MarksTable, Marks);
-			if (Core::FModelClass* const Model = Env.ModelRegistry->Get(Core::FindPermanentName(Deletion.Get("res_model").AsStr()))) // none: its app has left, and its records with it
+			if (const Core::FModelClass* const Model = Env.ModelRegistry->Get(Core::FindPermanentName(Deletion.Get("res_model").AsStr()))) // none: its app has left, and its records with it
 			{
 				Core::NoteBackAgain(&Env, Model, Ids);
 			}

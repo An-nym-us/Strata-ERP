@@ -371,9 +371,9 @@ namespace Strata::Server
 		const std::vector<st_id> Ids = IdsFrom(In, true); // each once, or one long text named a million times is a million texts
 		const std::vector<uint32_t> Slots = SlotsFrom(Model, In.contains("fields") ? &In["fields"] : nullptr);
 		FJson Out = FJson::object();
-		if (In.value("stamps", false) && !Model->bAbstract)
+		if (In.value("stamps", false) && !RequirePointed(Model).bAbstract)
 		{ // before the values: where somebody saves in between, the stamp is the older one, and what is asked with it is out of date
-			Out["stamps"] = StampsOf(ClientRequest, *Model, Ids);
+			Out["stamps"] = StampsOf(ClientRequest, RequirePointed(Model), Ids);
 		}
 		Out["records"] = ListInPieces(&ClientRequest, Ids.size(), PerPiece(Model, Slots), [&](size_t At, size_t Many, const FTakeOne& Take)
 		{
@@ -422,8 +422,9 @@ namespace Strata::Server
 	FJson DoNewId(const FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 	{
 		RefuseUnknownKeys(In, {}, "new_id");
-		Core::RequireRight(ClientRequest.Env(), Model, ST_PERM_CREATE);
-		return FJson{{"id", Core::SealSecret(SaveIdPurpose(ClientRequest, RequirePointed(Model)), std::to_string(ClientRequest.Env()->Store().NewId(Model->Table)))}};
+		const FModelClass& Asked = RequirePointed(Model);
+		Core::RequireRight(ClientRequest.Env(), &Asked, ST_PERM_CREATE);
+		return FJson{{"id", Core::SealSecret(SaveIdPurpose(ClientRequest, Asked), std::to_string(ClientRequest.Env()->Store().NewId(Asked.Table)))}};
 	}
 
 	FJson DoCreate(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
@@ -463,8 +464,8 @@ namespace Strata::Server
 		Core::FEnv& Env = RequirePointed(ClientRequest.Env());
 		if (bHasId)
 		{
-			const st_id Id = OpenedSaveId(ClientRequest, *Model, In["save_id"]);
-			if (const bool bMade = IsMade(Env, *Model, Id); bMade || !bHasValues)
+			const st_id Id = OpenedSaveId(ClientRequest, RequirePointed(Model), In["save_id"]);
+			if (const bool bMade = IsMade(Env, RequirePointed(Model), Id); bMade || !bHasValues)
 			{
 				Live::Changes().NoteSaver(Env.Who.Uid); // the answer that said so the first time may have been lost
 				Out["id"] = bMade ? FJson(Id) : FJson();

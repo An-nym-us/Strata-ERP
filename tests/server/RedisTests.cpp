@@ -363,9 +363,9 @@ namespace
 			{ return AtFirst.JobsCount() == 1; }));
 			CHECK_EQ(AtFirst.ChangesCount() + static_cast<size_t>(AtFirst.AppsCount()), 0U);
 			CHECK_EQ(AtOther.ChangesCount() + static_cast<size_t>(AtOther.JobsCount()) + static_cast<size_t>(AtOther.AppsCount()), 0U);
-			for (FHeardHere* const One : {&AtFirst, &AtSecond, &AtOther})
+			for (const auto Missed : {AtFirst.MissedCount(), AtSecond.MissedCount(), AtOther.MissedCount()})
 			{
-				CHECK_EQ(One->MissedCount(), 1U); // what was said before it listened, and nothing since
+				CHECK_EQ(Missed, 1U); // what was said before it listened, and nothing since
 			}
 		});
 
@@ -556,7 +556,7 @@ namespace
 				}
 				const std::scoped_lock<std::mutex> Lock(Here.Mutex);
 				CHECK((Here.Changes.at(Before).first == Live::FRecordsOf{{"res.partner", {Lost}}})); // those before it were let go
-				CHECK((Here.Changes.back().first == Live::FRecordsOf{{"res.partner", {999 + Lost}}}));
+				CHECK((Here.Changes.back().first == Live::FRecordsOf{{"res.partner", {int64_t{999} + Lost}}}));
 				CHECK(Here.Missed == Missed);
 			}
 			CHECK_EQ(Unheard.MissedCount(), 1U); // it knows what it did itself

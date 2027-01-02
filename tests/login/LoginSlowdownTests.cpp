@@ -155,7 +155,7 @@ namespace
 			Two.Fill(Two.First, Office);
 			Two.World.Time -= 3600; // by far: nobody waits an hour for it to come back to where it was
 			CHECK_EQ(Two.WaitOf(Two.First, {.Key = "login\nnia", .From = Office}, EOutcome::Wrong), 0.0);
-			FLoginSlowdown Server;
+			FLoginSlowdown Server(nullptr, nullptr);
 			double Before = 0;
 			double After = 0;
 			std::vector<Core::FWrongKept> Kept;
@@ -601,7 +601,7 @@ namespace
 			const auto HasHeard = [&](const std::string& Part)
 			{
 				return std::ranges::any_of(Redis.Heard(), [&](const FStrings& Words)
-				{ return Words.front() == "PUBLISH" && std::ranges::any_of(Words, [&](const std::string& Word)
+				{ return Words.front() == "PUBLISH" && std::ranges::any_of(Words, [&](const std::string& Word) noexcept
 				  { return Has(Word, Part); }); });
 			};
 			CHECK(Becomes([&]
