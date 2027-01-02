@@ -143,6 +143,11 @@
   margin-bottom: 3px;
 }
 
+/* bold="1" on a field of a card. */
+.card .k-field.bold {
+  font-weight: 600;
+}
+
 /* A label and its value are one line, and what comes after them begins the next. */
 .card .k-label {
   margin-inline-end: 6px;

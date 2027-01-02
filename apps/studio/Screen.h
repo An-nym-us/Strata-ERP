@@ -5,10 +5,20 @@
 #include "Documents.h"
 #include "Version.h"
 
+#include <cstdint>
+#include <set>
+
 namespace Studio
 {
 	// What a version of a screen comes to now: {"content", "unsure": what a person is to look at, in words}.
 	FDocument Standing(const Strata::FRecordset& Version);
+
+	// Waits for whoever arranges a screen or fits them, and has the next one wait until all is saved. `System`: under Sudo, as below.
+	void TakeScreensTurn(const Strata::FEnv& System);
+
+	// Writes anew what is hidden from one of these roles (their numbers), wherever that is: one of them went, or is called otherwise.
+	// What goes wrong is not passed over: whoever takes the role away is refused.
+	void FitHidden(const Strata::FEnv& System, const std::set<int64_t>& Roles);
 
 	// Takes back all that Studio told the operator of screens: it goes.
 	void DropNotices(const Strata::FEnv& Env);
@@ -71,7 +81,8 @@ struct FStudioScreen : Strata::TModel<FStudioScreen>
 	// where it was published so.
 	STRATA_METHOD("fitting", Fitting)
 	std::string Fitting_Implementation(int64_t View, std::string_view Changes);
-	// The roles a part of a screen can be kept to, as JSON: [{"key": "sale.group_sale_manager", "name": "Sales / Administrator"}].
+	// The roles a part of a screen can be kept to, as JSON: [{"key": "sale.group_sale_manager", "name": "Sales / Administrator", "id": 41,
+	// "never": why nothing can be hidden from it (NotToHideFrom in KeptRoles.h), or empty}].
 	STRATA_METHOD("roles", Roles)
 	std::string Roles_Implementation();
 	// What a button on the screen can open, as JSON (OpenableFrom in Buttons.h says what is in it).
@@ -89,6 +100,10 @@ struct FStudioScreen : Strata::TModel<FStudioScreen>
 	// Who needs what these changes take from the screen, as JSON (Needs.h says what is in it).
 	STRATA_METHOD("needed_by", NeededBy)
 	std::string NeededBy_Implementation(int64_t View, std::string_view Changes);
+	// What each role may do with the records of this screen, to be looked at, as JSON: {"records", "alike", "everybody", "rules",
+	// "roles": [{"name", "read", "write", "create", "unlink", "never", "rules"}], "more"} (RightsOn in WhoMay.h says what each is).
+	STRATA_METHOD("who_may", WhoMay)
+	std::string WhoMay_Implementation(int64_t View);
 	// What comes after these changes, as JSON: {"roles": those the parts of the screen ask for without it (RolesByElement in
 	// ScreenFields.h), "views": [{"app": "stock", "name": of the view, "arch": the screen's XML with it and those before it,
 	// "roles": the same of that}]}. Ten are told apart, the rest come together, without a name.
@@ -140,6 +155,16 @@ struct FStudioModule : Strata::TExtend<FStudioModule, Strata::FIrModuleModule>
 	STRATA_MODEL_CLASS(FStudioModule)
 	STRATA_METHOD("write", OnWrite)
 	bool OnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+};
+
+// A part of a screen is hidden from a role by the name that role has, so a name that goes, or is given to another role, closes it.
+struct FStudioRoleName : Strata::TExtend<FStudioRoleName, Strata::FIrModelData>
+{
+	STRATA_MODEL_CLASS(FStudioRoleName)
+	STRATA_METHOD("write", OnWrite)
+	bool OnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+	STRATA_METHOD("unlink", OnUnlink)
+	bool OnUnlink_Implementation(Strata::FSuper Super);
 };
 
 // That something on a screen may be kept from more people than it was, since an app changed that screen.

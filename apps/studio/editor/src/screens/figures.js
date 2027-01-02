@@ -6,7 +6,7 @@ import { findAll } from '@client/views/xml.js'
 import { markOf } from '@client/shared/states.js'
 import { isNumber } from '@client/shared/format.js'
 import { t } from '@client/shared/texts.js'
-import { added, isSetting, put } from './changes.js'
+import { added, isAlways, isSetting, put } from './changes.js'
 import { placeOf } from './places.js'
 import { same } from '../kit/written.js'
 
@@ -22,10 +22,14 @@ const tints = (field) => ['many2one', 'selection'].includes(field.type)
 const shows = (field) => !['one2many', 'binary', 'image'].includes(field.type)
 const SCALES = [['day', t('Day')], ['week', t('Week')], ['month', t('Month')], ['year', t('Year')]]
 const usualMonth = 'month'
+// A switch: what its attribute says for yes and for no. The other way round for one that an app writes to take something away.
+const YES = [['1', t('Yes')], ['', t('No')]]
+const NOT = [['', t('Yes')], ['1', t('No')]]
 const atMoments = (state, fields) => fields[state.attrs.date_start]?.type === 'datetime'
 
 // For each kind of screen: `choices` are attributes of it, `lists` its fields by their type. `of`: which fields fit; `most`: how many; `when`: a choice
-// that says something only then; `ends`: and is taken away as soon as it says nothing any more.
+// that says something only then; `ends`: and is taken away as soon as it says nothing any more; `on`: one that is a switch, and its value while
+// that is on.
 export const FIGURES = {
   kanban: {
     choices: [
@@ -39,6 +43,7 @@ export const FIGURES = {
       { name: 'type', label: t('Shown as'), usual: 'bar', values: [['bar', t('Bars')], ['line', t('A line')], ['pie', t('A pie')]] },
       { name: 'stacked', label: t('Colours of one bar'), usual: '', values: [['', t('On top of each other')], ['0', t('Side by side')]], when: (state) => state.attrs.type === 'bar' && state.fields.filter((field) => field.type === '').length > 1 },
       { name: 'order', label: t('Order'), usual: '', values: [['', t('As they come')], ['desc', t('Largest first')], ['asc', t('Smallest first')]] },
+      { name: 'disable_linking', label: t('A click on a bar opens its records'), values: NOT, on: '' },
     ],
     lists: [
       { type: '', label: t('One bar for each'), and: t('and in colours for each'), of: groups, most: 2 },
@@ -46,7 +51,10 @@ export const FIGURES = {
     ],
   },
   pivot: {
-    choices: [],
+    choices: [
+      { name: 'display_quantity', label: t('Count the records as well'), values: YES, on: '1', when: (state) => state.fields.some((field) => field.type === 'measure') },
+      { name: 'disable_linking', label: t('A click on a number opens its records'), values: NOT, on: '' },
+    ],
     lists: [
       { type: 'row', label: t('A row for each'), of: groups, most: 4 },
       { type: 'col', label: t('A column for each'), of: groups, most: 4 },
@@ -105,8 +113,9 @@ export function stateOf(kind, arch, fields) {
   const typed = lists.some((list) => list.type)
   // A chart takes a number that says nothing of its type for what is added up.
   const typeOf = ({ attrs }) => (typed ? attrs.type || (fields[attrs.name] && isNumber(fields[attrs.name]) ? 'measure' : lists[0].type) : '')
+  const valueOf = ({ name, usual = '', on }) => (on === undefined ? arch.attrs[name] || usual : isAlways(arch.attrs[name]) ? '1' : '')
   return {
-    attrs: Object.fromEntries(choices.map(({ name, usual = '' }) => [name, arch.attrs[name] || usual])),
+    attrs: Object.fromEntries(choices.map((choice) => [choice.name, valueOf(choice)])),
     fields: (lists.length ? drawn(arch) : []).map((node) => {
       const parts = fields[node.attrs.name] ? partsOf(fields[node.attrs.name]) : []
       return { name: node.attrs.name, type: typeOf(node), interval: typed && parts.length ? node.attrs.interval || usualMonth : '' }

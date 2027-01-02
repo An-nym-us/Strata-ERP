@@ -17,3 +17,11 @@
 /* The panel goes to its heading when something was picked from the list. */
 .st-head:focus { outline: 0; }
 .st-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+/* Who may do what (WhoMay.vue): the table has the whole window, as the rules of a role are sentences. */
+.dialog-body .st-who { max-width: none; }
+.st-who td { vertical-align: top; overflow-wrap: anywhere; }
+.st-who td:last-child { min-width: 220px; }
+.st-who-rule { margin: 0; }
+.st-who-rule + .st-who-rule { margin-top: 4px; }
+.st-who-rule.never { color: var(--danger); }
+.st-who-rules { margin: 0 0 12px; padding-inline-start: 20px; }

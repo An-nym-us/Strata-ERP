@@ -10,6 +10,9 @@ import { state } from '@client/shared/store.js'
 const { default: LineColumns } = await editorPart('screens/LineColumns.vue')
 const { default: ScreenEdit } = await editorPart('screens/ScreenEdit.vue')
 const { default: ScreenSettings } = await editorPart('screens/ScreenSettings.vue')
+const { default: WhenRules } = await editorPart('screens/WhenRules.vue')
+const { default: WhoMay } = await editorPart('screens/WhoMay.vue')
+WhoMay.components.DialogBox = WhenRules.components.DialogBox // the window that needs no browser (studio-panel.mjs)
 beforeEach(beginPanel)
 
 const TABLE = { tag: 'field', name: 'line_ids', nth: 1 }
@@ -465,10 +468,59 @@ test('whoever picks the whole form is offered what can be done on it, and of a l
 test('where a later view decides how the whole screen is, that is said and nothing offered', async () => {
   const later = () => [{ app: 'sale', name: 'sale.view', roles: {}, arch: '<list create="0"><field name="name"/></list>' }]
   const { panel } = await settings('<list><field name="name"/></list>', { kind: 'list', later })
-  assert.match(panel.words(), /^What can be done here .* decides this after Studio: .* A change of it here would not be seen\.$/u)
+  assert.match(panel.words(), /^What can be done here .* decides this after Studio: .* A change of it here would not be seen\. Who may do what Show who may do what$/u)
   panel.close()
   const renamed = await settings('<list><field name="name"/></list>', { kind: 'list', later: () => [{ app: 'sale', name: 'sale.view', roles: {}, arch: '<list string="Deals"><field name="name"/></list>' }] })
   assert.ok(!renamed.panel.words().includes('decides this after Studio'), 'what the list is called has nothing to do with it')
   assert.match(renamed.panel.words(), PROTECTS_NOTHING)
   renamed.panel.close()
+})
+
+// ---- who may do what ----
+
+const may = (name, allowed, more = {}) => ({ name, ...Object.fromEntries(['read', 'write', 'create', 'unlink'].map((deed) => [deed, allowed.includes(deed)])), never: [], rules: [], ...more })
+const RIGHTS = { records: true, alike: false, everybody: null, rules: [], roles: [], more: false }
+const rowsSaid = (panel) => panel.found('tr').slice(1).map((row) => panel.said(row))
+
+test('whoever asks who may do what sees a line for each role, in marks and words, and what holds for everybody', async () => {
+  const roles = [may('Sales / User', ['read', 'write', 'create'], { rules: [{ text: 'Own orders', forbid: false }] }), may('Visitors', ['read'], { never: ['unlink'], rules: [{ text: 'Secret ones', forbid: true }] })]
+  let told = { ...RIGHTS, everybody: may('', ['read']), rules: ['Orders of your companies'], roles, more: true, alike: true }
+  const { screen, panel } = await settings('<form><field name="name"/></form>', { rights: () => told })
+  await panel.press('Show who may do what')
+  assert.deepEqual(rowsSaid(panel), ['Everybody ✓ – – –', 'Sales / User ✓ ✓ ✓ – Own orders', 'Visitors ✓ – – ✕ never: Secret ones'])
+  const words = panel.words()
+  const order = ['For everybody, whatever their role:', 'Orders of your companies', 'Somebody with several roles may do what any of them allows, unless one of them says never.', 'This is only to look at.'].map((one) => words.indexOf(one))
+  assert.ok(order.every((at, nth) => at > (order[nth - 1] || 0)), words)
+  assert.ok(words.includes('There are more roles') && words.includes('There are other records of the same name.'), words)
+  await panel.press('Close')
+  assert.deepEqual(panel.found('section'), [])
+  told = { ...RIGHTS, records: false }
+  await panel.press('Show who may do what')
+  assert.deepEqual([panel.found('table'), panel.words().includes('is not kept as records')], [[], true], 'it is asked for anew')
+  assert.deepEqual([contentOf(screen), screen.draft.done.length], [[], 0])
+  panel.close()
+})
+
+test('who may do what can be looked at wherever the whole of a screen is picked, and for a chart, and where it cannot be told that is said', async () => {
+  const has = (panel) => panel.found('button', 'Show who may do what').length
+  const wholes = { form: '<form><field name="name"/></form>', list: '<list><field name="name"/></list>', search: '<search><field name="name"/></search>' }
+  await inTurn(Object.entries(wholes), async ([kind, xml]) => {
+    const screen = await openPanel(xml, { kind })
+    const panel = await drawPanel(ScreenEdit, screen)
+    assert.equal(has(panel), 0, kind)
+    await panel.does(() => screen.pick(screen.arch))
+    assert.equal(has(panel), 1, kind)
+    await panel.does(() => screen.pick(screen.nodeOf({ tag: 'field', name: 'name', nth: 1 })))
+    assert.equal(has(panel), 0, kind)
+    panel.close()
+  })
+  const rights = () => {
+    throw new Error('Not today')
+  }
+  const chart = await openPanel('<graph><field name="state"/></graph>', { kind: 'graph', rights })
+  const panel = await drawPanel(chart.tabs.at(-1).component, chart)
+  await panel.press('Show who may do what')
+  assert.match(panel.words(), /Not today/u)
+  assert.deepEqual(panel.found('table'), [])
+  panel.close()
 })

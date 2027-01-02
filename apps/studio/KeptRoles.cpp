@@ -1,10 +1,13 @@
 // Keeping parts of a screen from people while roles and apps go (KeptRoles.h).
 #include "Changes.h"
 #include "Checks.h"
+#include "Conditions.h"
+#include "FieldKinds.h"
 #include "KeptRoles.h"
 #include "KeptThings.h"
 #include "Layer.h"
 #include "Screen.h"
+#include "Windows.h"
 #include "studio/Documents.h"
 
 #include <Strata/Base.h>
@@ -18,7 +21,10 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
+
+#define LOCTEXT_NAMESPACE "Studio"
 
 using namespace Strata;
 
@@ -275,9 +281,11 @@ namespace
 		}
 	};
 
+	// review: a role something is hidden from counts as there, also once it is gone: a change that names a missing role is left out, and
+	// without this one everybody would see the thing. What is to become of it is WithRolesNow's to say, which closes it
 	bool IsRoleThere(const FEnv& System, const std::string& Role)
 	{
-		return !Studio::RoleCalled(System, Role).IsEmpty();
+		return Studio::NotRoleIn(Role).has_value() || !Studio::RoleCalled(System, Role).IsEmpty();
 	}
 
 	// What the parts are called that these changes keep to roles.
@@ -354,7 +362,169 @@ namespace
 		}
 		return Out;
 	}
+
+	// Whether a switch of the settings answers for a role of this name, which everybody has then, or nobody, whoever holds the role. The
+	// engine does not tell an app: such a switch is a field of the settings called as its role is, but for these two.
+	// review: a switch of an app to come that is called otherwise than its role has to be added here
+	bool IsOfSetting(const FEnv& System, const std::string& Name)
+	{
+		constexpr std::array<std::string_view, 2> CalledOtherwise{{"stock.group_production_lot", "stock.group_tracking_owner"}};
+		return std::ranges::find(CalledOtherwise, Name) != CalledOtherwise.end() || System["res.config.settings"].HasField(std::string_view(Name).substr(Name.find('.') + 1));
+	}
+
+	// The names a role has in code, the oldest first.
+	std::vector<std::string> CodeNamesOf(const FRecordset& Role)
+	{
+		constexpr uint32_t MostNames = 20;
+		std::vector<std::string> Out;
+		for (const FRecordset&& Named : Base::Search(Role.Env()["ir.model.data"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = "res.groups"}, {.Field = "res_id", .OperatorCode = ST_EQ, .Value = Role.Id()}}.OrderBy("id").Limit(MostNames)))
+		{
+			Out.push_back(Studio::TextIn(Named, "module") + "." + Studio::TextIn(Named, "name"));
+		}
+		return Out;
+	}
+
+	// The name a view can hide something from this very role by; empty where there is none, and the thing is closed.
+	std::string NameToHideBy(const FEnv& System, const Studio::FNotRole& Hidden)
+	{
+		const FRecordset Role = System["res.groups"].Browse({Hidden.Number}).Exists();
+		if (Role.IsEmpty())
+		{
+			return "";
+		}
+		const std::vector<std::string> Names = CodeNamesOf(Role);
+		const bool bOfSetting = std::ranges::any_of(Names, [&](const std::string& Name)
+		{ return IsOfSetting(System, Name); });
+		const auto Leading = std::ranges::find_if(Names, [&](const std::string& Name)
+		{ return Studio::IsPlainName(Name) && Studio::RoleCalled(System, Name).Ids() == Role.Ids(); });
+		return bOfSetting || Leading == Names.end() ? std::string() : *Leading;
+	}
+
+	// The role a change hides its part from; none for any other change.
+	std::optional<Studio::FNotRole> HiddenBy(const Studio::FDocument& Change)
+	{
+		const std::vector<std::string> Roles = KeepsToRoles(Change) ? Studio::RolesNamed(Change) : std::vector<std::string>();
+		return Roles.size() == 1 ? Studio::NotRoleIn(Roles.front()) : std::nullopt;
+	}
 } // namespace
+
+// review: this is the only place where a word nobody holds becomes something people can pass. Whatever is in doubt is closed: no such role,
+// another one under its name, no name, a name a setting answers for. The words of a person are escaped in a layer, so the text looked for
+// is always an attribute Studio wrote (RoleSettingOf)
+std::string Studio::WithRolesNow(const FEnv& System, const std::string& Layer)
+{
+	constexpr std::string_view Opening = R"(<attribute name="and_groups">)";
+	std::string Out;
+	size_t Done = 0;
+	for (size_t At = Layer.find(Opening); At != std::string::npos; At = Layer.find(Opening, Done))
+	{
+		const size_t Begin = At + Opening.size();
+		const size_t End = std::min(Layer.find('<', Begin), Layer.size());
+		const std::string Asked = Layer.substr(Begin, End - Begin);
+		const std::optional<FNotRole> Hidden = NotRoleIn(Asked);
+		const std::string Name = Hidden ? NameToHideBy(System, *Hidden) : std::string();
+		const std::string Turned = Name.empty() ? std::string("base.group_system") : "!" + Name;
+		Out += Layer.substr(Done, Begin - Done) + (Hidden ? Turned : Asked);
+		Done = End;
+	}
+	return Out + Layer.substr(Done);
+}
+
+Studio::FDocument Studio::ClosedIn(const FEnv& System, const FDocument& Changes)
+{
+	FDocument Out = FDocument::array();
+	std::ranges::copy_if(Changes, std::back_inserter(Out), [&](const FDocument& Change)
+	{
+		const std::optional<FNotRole> Hidden = HiddenBy(Change);
+		return Hidden && NameToHideBy(System, *Hidden).empty();
+	});
+	return Out;
+}
+
+bool Studio::IsHiddenFrom(const FDocument& Changes, const std::set<int64_t>& Roles)
+{
+	return std::ranges::any_of(Changes, [&](const FDocument& Change)
+	{
+		const std::optional<FNotRole> Hidden = HiddenBy(Change);
+		return Hidden && Roles.contains(Hidden->Number);
+	});
+}
+
+std::map<st_id, std::string> Studio::NotToHideFrom(const FEnv& System)
+{
+	std::map<st_id, std::string> Out;
+	std::vector<st_id> Held = RolesThere(System, {"base.group_user"});
+	for (size_t At = 0; At < Held.size(); ++At)
+	{
+		if (Out.emplace(Held.at(At), "everybody").second) // one that is met again is not followed again
+		{
+			const std::vector<st_id> Below = System["res.groups"].Browse({Held.at(At)}).Related("implied_ids").Ids();
+			Held.insert(Held.end(), Below.begin(), Below.end());
+		}
+	}
+	for (const FRecordset&& Named : Base::Search(System["ir.model.data"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = "res.groups"}}))
+	{
+		if (IsOfSetting(System, TextIn(Named, "module") + "." + TextIn(Named, "name")))
+		{
+			Out.insert_or_assign(Named.Get("res_id").AsInt(), "setting");
+		}
+	}
+	for (const st_id Outside : RolesThere(System, {"base.group_public", "base.group_portal"}))
+	{
+		Out.insert_or_assign(Outside, "outside");
+	}
+	return Out;
+}
+
+void Studio::RequireHideable(const FRecordset& View, const FDocument& Changes)
+{
+	std::map<std::string, std::set<int64_t>> Hidden; // by the place
+	std::set<int64_t> New;
+	for (const FDocument& Change : Changes)
+	{
+		if (const std::optional<FNotRole> Role = HiddenBy(Change))
+		{
+			Hidden[PlaceOf(Change, "what").dump()].insert(Role->Number);
+			New.insert(Role->Number);
+		}
+	}
+	if (New.empty()) // untested (always so): it only spares reading what was published, and the roles
+	{
+		return;
+	}
+	if (std::ranges::any_of(Hidden, [](const auto& One) noexcept
+	{ return One.second.size() > MostRoles; }))
+	{
+		throw FError(FLocText::Format(LOCTEXT("HiddenMost", "Something can be hidden from at most {0} roles."), MostRoles));
+	}
+	for (const FRecordset&& Version : PublishedOn(View, 1))
+	{
+		const FDocument Had = Parsed(Version.Get("content").AsStr());
+		std::erase_if(New, [&](int64_t Role)
+		{ return IsHiddenFrom(Had, {Role}); });
+	}
+	const std::map<st_id, std::string> Never = NotToHideFrom(View.Env());
+	for (const int64_t Role : New)
+	{
+		const auto Found = Never.find(Role);
+		if (Found == Never.end())
+		{
+			continue; // one that is gone by now is closed
+		}
+		if (Found->second == "outside")
+		{
+			RefuseChange();
+		}
+		const std::string Name = TextIn(View.Env()["res.groups"].Browse({Role}), "full_name");
+		throw FError(Found->second == "everybody" ? FLocText::Format(LOCTEXT("HiddenFromAll", "Everybody who works here has the role {0}, so nobody would see this. Hide it instead."), Name)
+		                                          : FLocText::Format(LOCTEXT("HiddenBySetting", "Whether people have the role {0} is a setting, so it cannot be hidden from them alone."), Name));
+	}
+}
+
+std::string Studio::NameHiddenFrom(const FEnv& System, const FNotRole& Hidden)
+{
+	return NameToHideBy(System, Hidden).empty() ? std::string() : TextIn(System["res.groups"].Browse({Hidden.Number}), "full_name");
+}
 
 std::string Studio::MissingRole(const FRecordset& View, const FLook& Look, const FDocument& Changes)
 {
@@ -428,3 +598,5 @@ Studio::FDocument Studio::WithRolesOfLost(const FDocument& Changes, const std::v
 {
 	return FPlacing(Changes).WithRoles(Fits);
 }
+
+#undef LOCTEXT_NAMESPACE

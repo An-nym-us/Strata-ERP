@@ -28,7 +28,7 @@ export default {
 </script>
 
 <template>
-  <p v-if="!modelValue.length" class="st-hint">{{ hint }}</p>
+  <p v-if="hint && !modelValue.length" class="st-hint">{{ hint }}</p>
   <div class="st-chips"><button v-for="key in modelValue" :key="key" type="button" :title="t('Take this role away')" @click="give(modelValue.filter((one) => one !== key))">{{ nameOf(key) }}<StudioIcon name="x" :size="12" /></button></div>
   <label class="st-find"><StudioIcon name="search" /><input ref="finder" v-model="find" type="text" :placeholder="t('Find a role')"></label>
   <button v-for="role in offered" :key="role.key" type="button" class="st-choice" @click="give([...modelValue, role.key])"><StudioIcon name="plus" />{{ role.name }}</button>

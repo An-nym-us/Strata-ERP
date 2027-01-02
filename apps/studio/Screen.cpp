@@ -17,6 +17,7 @@
 #include "ScreenRules.h"
 #include "ScreenWords.h"
 #include "Strata/Model.h"
+#include "WhoMay.h"
 #include "Windows.h"
 #include "studio/Documents.h"
 
@@ -28,6 +29,8 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -348,6 +351,13 @@ namespace
 		return Words;
 	}
 
+	// What a person is told of things that are closed, as the role they were hidden from is not that one any more; empty for none.
+	std::string ClosedInWords(const FEnv& System, const Studio::FDocument& Changes)
+	{
+		const Studio::FDocument Closed = Studio::ClosedIn(System, Changes);
+		return Closed.empty() ? std::string() : FLocText::Format(LOCTEXT("HiddenClosed", "To be safe only administrators see this now: {0}. It was hidden from a role that is not there any more, or that is there again as a new one. Look in Studio, under Who sees it, whom it is to be hidden from, and publish the screen again."), Studio::Listed(Studio::PartsInWords(Changes, Closed)));
+	}
+
 	// What is remembered of what stood on the screen when a version was kept (KeptThings.h); null for nothing.
 	Studio::FDocument ThingsOf(const FRecordset& Version)
 	{
@@ -384,7 +394,10 @@ namespace
 		std::erase_if(Safe.Changes.get_ref<Studio::FDocument::array_t&>(), [&](const Studio::FDocument& Change)
 		{ return std::ranges::find(Elsewhere, Change) != Elsewhere.end(); });
 		Safe.Lost.insert(Safe.Lost.end(), Elsewhere.begin(), Elsewhere.end());
-		return {.Now = {{"content", Safe.Changes}, {"unsure", ToLookAt(View, Changes, Safe.Unsure, std::move(Safe.Lost))}}, .Things = std::move(Safe.Things)};
+		std::string Unsure = ToLookAt(View, Changes, Safe.Unsure, std::move(Safe.Lost));
+		const std::string Closed = ClosedInWords(View.Env(), Safe.Changes);
+		Unsure += (Unsure.empty() || Closed.empty() ? "" : " ") + Closed;
+		return {.Now = {{"content", Safe.Changes}, {"unsure", Unsure}}, .Things = std::move(Safe.Things)};
 	}
 
 	// By what a notice about a screen is known.
@@ -429,7 +442,7 @@ namespace
 	// its window also where the layer stays.
 	void FitLayer(const FRecordset& View, const Studio::FDocument& Changes)
 	{
-		const std::string Wanted = Studio::LayerOf(Changes, Studio::TextIn(View, "type"), Studio::WriteActions(View, Changes));
+		const std::string Wanted = Studio::WithRolesNow(View.Env(), Studio::LayerOf(Changes, Studio::TextIn(View, "type"), Studio::WriteActions(View, Changes)));
 		const FRecordset Layer = Studio::LayersOn(View);
 		if (Layer.IsEmpty() ? !Wanted.empty() : Wanted != Layer.Get("arch_db").AsStr() || !Layer.Get("layer").AsBool())
 		{
@@ -540,6 +553,21 @@ namespace
 			}
 		}
 	}
+
+	// The roles that names which somebody gave say: an export makes such a name ("__export__"). Those of the apps change only while an app
+	// does, after which every screen is fitted (FStudioModule). `Names`: under Sudo.
+	std::set<int64_t> RolesSaid(const FRecordset& Names)
+	{
+		std::set<int64_t> Out;
+		for (const FRecordset&& Named : Names.Exists())
+		{
+			if (Studio::TextIn(Named, "model") == "res.groups" && Studio::TextIn(Named, "module").starts_with("__"))
+			{
+				Out.insert(Named.Get("res_id").AsInt());
+			}
+		}
+		return Out;
+	}
 } // namespace
 
 std::string_view FStudioScreen::ThingField_Implementation() noexcept(false)
@@ -567,6 +595,7 @@ void FStudioScreen::CheckContent_Implementation(int64_t View, std::string_view C
 	{
 		Studio::RequireRoles(Env(), {Missing});
 	}
+	Studio::RequireHideable(Screen, Read);
 	RequireConditions(Env(), Screen, Read);
 	Studio::RequireButtons(Env(), Screen, Read);
 	if (Studio::IsPaper(Screen))
@@ -589,8 +618,11 @@ void FStudioScreen::PutInPlace_Implementation(int64_t View, std::string_view Cha
 	{ // before the layer is on: a view that is written is fitted to the version before this one
 		Base::Write(Screen, Screen.Env().Vals({{"active", true}}));
 	}
-	Studio::PutLayer(Screen, Studio::LayerOf(Read, Studio::TextIn(Screen, "type"), Studio::WriteActions(Screen, Read)));
-	TellOfScreen(Screen, "");               // whoever publishes has looked
+	Studio::PutLayer(Screen, Studio::WithRolesNow(Screen.Env(), Studio::LayerOf(Read, Studio::TextIn(Screen, "type"), Studio::WriteActions(Screen, Read))));
+	if (Studio::ClosedIn(Screen.Env(), Read).empty()) // what stays closed is not told twice
+	{
+		TellOfScreen(Screen, ""); // whoever publishes has looked
+	}
 	FitLayers(ArrangedOf(Screen) - Screen); // a screen made out of this one may have been arranged with what is gone now
 }
 
@@ -698,6 +730,36 @@ void FStudioScreen::TellOfScreens_Implementation()
 	}
 }
 
+void Studio::TakeScreensTurn(const FEnv& System)
+{
+	System.LockKey(ScreensTurn);
+}
+
+// Strictly, unlike FitLayers: nothing that goes wrong here is passed over, and the role or its name stays with it. Also a screen that is at
+// fault itself is written, as it stood: it would show the thing once it is mended.
+void Studio::FitHidden(const FEnv& System, const std::set<int64_t>& Roles)
+{
+	for (const FRecordset& View : AllArranged(System))
+	{
+		for (const FRecordset&& Version : VersionsInUse(View))
+		{
+			const FDocument Stands = Standing(Version)["content"];
+			if (!IsHiddenFrom(Stands, Roles))
+			{
+				continue;
+			}
+			if (Fits(View, FDocument::array()))
+			{
+				FitVersion(View, Version);
+			}
+			else if (TextIn(Version, "state") == "published")
+			{
+				FitLayer(View, Stands);
+			}
+		}
+	}
+}
+
 void Studio::DropNotices(const FEnv& Env)
 {
 	Base::Unlink(Base::Search(Env.Sudo()["ir.notice"], {{.Field = "kind", .OperatorCode = ST_EQ, .Value = NoticeKind}}));
@@ -753,6 +815,12 @@ std::string FStudioScreen::NeededBy_Implementation(int64_t View, std::string_vie
 	return Studio::NeedsOf(Env(), ScreenCalled(View), Read).dump();
 }
 
+std::string FStudioScreen::WhoMay_Implementation(int64_t View)
+{
+	RequireEditor(View);
+	return Studio::RightsOn(Env().Sudo(), Studio::TextIn(ScreenCalled(View), "model")).dump(); // access: RequireEditor, just above: only administrators of the settings, who see the same of every role there
+}
+
 std::string FStudioScreen::Fitting_Implementation(int64_t View, std::string_view Changes)
 {
 	RequireEditor(View);
@@ -769,13 +837,16 @@ std::string FStudioScreen::Roles_Implementation()
 {
 	Studio::RequireSettings(Env());
 	const FEnv System = Env().Sudo();
+	const std::map<st_id, std::string> Never = Studio::NotToHideFrom(System);
 	Studio::FDocument Out = Studio::FDocument::array();
 	for (const FRecordset&& Named : Base::Search(System["ir.model.data"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = "res.groups"}}.OrderBy("module, name")))
 	{
 		const FRecordset Role = System["res.groups"].Browse({Named.Get("res_id").AsInt()}).Exists();
 		if (!Role.IsEmpty())
 		{
-			Out.push_back({{"key", std::string(Named.Get("module").AsStr()) + "." + std::string(Named.Get("name").AsStr())}, {"name", std::string(Role.Get("full_name").AsStr())}});
+			const auto Found = Never.find(Role.Id());
+			const std::string Why = Found == Never.end() ? std::string() : Found->second;
+			Out.push_back({{"key", std::string(Named.Get("module").AsStr()) + "." + std::string(Named.Get("name").AsStr())}, {"name", std::string(Role.Get("full_name").AsStr())}, {"id", Role.Id()}, {"never", Why}});
 		}
 	}
 	return Out.dump();
@@ -836,6 +907,41 @@ bool FStudioModule::OnWrite_Implementation(FSuper Super, FVals Vals)
 		Studio::FitActions(System);
 	}
 	return bDone;
+}
+
+bool FStudioRoleName::OnWrite_Implementation(FSuper Super, FVals Vals)
+{
+	CheckAccess(EPerm::Write); // first: what follows is done as the system
+	const FEnv System = Env().Sudo();
+	std::set<int64_t> Roles = RolesSaid(Sudo());
+	if (!Roles.empty())
+	{
+		Studio::TakeScreensTurn(System);
+	}
+	const bool bDone = Super(Vals);
+	Roles.merge(RolesSaid(Sudo()));
+	if (!Roles.empty())
+	{
+		Studio::FitHidden(System, Roles);
+	}
+	return bDone;
+}
+
+// review: "!name" shows the thing to everybody once that name says nothing: the turn is taken before it goes, and what is hidden is closed
+// before anybody can read it, in the same transaction
+bool FStudioRoleName::OnUnlink_Implementation(FSuper Super)
+{
+	CheckAccess(EPerm::Unlink); // first: what follows is done as the system
+	const std::set<int64_t> Roles = RolesSaid(Sudo());
+	if (Roles.empty())
+	{
+		return Super();
+	}
+	const FEnv System = Env().Sudo();
+	Studio::TakeScreensTurn(System);
+	const bool bGone = Super();
+	Studio::FitHidden(System, Roles);
+	return bGone;
 }
 
 #undef LOCTEXT_NAMESPACE

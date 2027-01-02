@@ -1,6 +1,6 @@
 <script>
-// What can be put on a screen: every field of the records that is not on it yet, and on a form a heading, a group, tabs, a button and the
-// steps at the top. It is dragged to its place, or clicked, which puts it after what is picked. A button asks first what it is to do, and
+// What can be put on a screen: every field of the records that is not on it yet, and on a form a heading, a group, tabs, a button, the
+// steps at the top and another row of them. It is dragged to its place, or clicked, which puts it after what is picked. A button asks first what it is to do, and
 // the steps ask what they show.
 import { computed, ref } from 'vue'
 
@@ -16,7 +16,7 @@ import NewFilter from './NewFilter.vue'
 import SearchParts from './SearchParts.vue'
 import { newName } from './changes.js'
 import { isKept, pictureFor } from './fields.js'
-import { fieldsOn } from './places.js'
+import { fieldsOn, isSteps, parentsOf } from './places.js'
 import { groupableFields } from '@client/search/conditions.js'
 import { searchParts } from '@client/views/views.js'
 import { walk } from '@client/views/xml.js'
@@ -69,14 +69,28 @@ export default {
     const parts = computed(() => (screen.kind === 'form' ? Object.keys(PARTS).filter((tag) => finds(find.value, screen.names[tag], partWords()[tag])) : []))
     const takePart = (event, tag) => (tag === 'button' ? take(event, { tag }, screen.names[tag], begin) : take(event, { tag, name: newName() }, screen.names[tag]))
     const addPart = (tag) => (tag === 'button' ? begin() : screen.add({ tag, name: newName() }))
-    // The steps a record goes through, for a form that has none: stages and choices first, and nothing that leads to files.
+    // The steps a record goes through, for a form that has none, and a second row of them under those in the bar at the top: stages and
+    // choices first, and nothing that leads to files.
     const isAsking = ref(false)
-    const hasSteps = computed(() => walk(screen.arch, ['field']).some((node) => node.tag === 'field' && node.attrs.widget === 'statusbar'))
+    const stepsThere = computed(() => walk(screen.arch, ['field']).filter(isSteps))
+    const stepsName = computed(() => {
+      const [first, ...more] = stepsThere.value
+      if (screen.kind !== 'form' || more.length) {
+        return ''
+      }
+      return first ? (parentsOf(screen.arch).get(first)?.tag === 'header' ? t('Another row of steps') : '') : t('Steps at the top')
+    })
+    const stepsHint = computed(() => (stepsThere.value.length ? t('They stand in a row of their own under the first, with the name of the field before them. They are only looked at: a click on one does nothing.') : t('They say how far a record is. Which steps are there? They are only looked at: a click on one does nothing.')))
     const canStep = (field) => !field.file && !isKept(field) && ((field.type === 'selection' && field.selection?.length) || (field.type === 'many2one' && field.model))
     const rank = (field) => (/stage|state|status/u.test(field.name) ? 0 : field.type === 'selection' ? 1 : 2)
-    const steps = computed(() => (screen.kind === 'form' && !hasSteps.value ? Object.values(screen.fields).filter(canStep).sort((one, other) => rank(one) - rank(other) || one.label.localeCompare(other.label)) : []))
-    const offersSteps = computed(() => steps.value.length > 0 && finds(find.value, t('Steps at the top'), t('status, stage, progress, state, bar')))
-    return { screen, find, fields, lists, isMaking, addFilter, making, begin, addButton, groupings, groupingOf, take, parts, takePart, addPart, isAsking, steps, offersSteps, pictureFor, PARTS, t }
+    const isShownAsSteps = (field) => stepsThere.value.some((node) => node.attrs.name === field.name)
+    const steps = computed(() => (stepsName.value ? Object.values(screen.fields).filter((field) => canStep(field) && !isShownAsSteps(field)).sort((one, other) => rank(one) - rank(other) || one.label.localeCompare(other.label)) : []))
+    const offersSteps = computed(() => steps.value.length > 0 && finds(find.value, stepsName.value, t('status, stage, progress, state, bar')))
+    const addSteps = (field) => {
+      isAsking.value = false
+      screen.addSteps(field.name)
+    }
+    return { screen, find, fields, lists, isMaking, addFilter, making, begin, addButton, groupings, groupingOf, take, parts, takePart, addPart, isAsking, steps, stepsName, stepsHint, offersSteps, addSteps, pictureFor, PARTS, t }
   },
 }
 </script>
@@ -84,10 +98,10 @@ export default {
 <template>
   <PanelPart v-if="parts.length || offersSteps" :title="t('Parts')">
     <div class="st-tiles"><button v-for="tag in parts" :key="tag" type="button" class="st-choice" @pointerdown="takePart($event, tag)" @click="addPart(tag)"><StudioIcon :name="PARTS[tag]" />{{ screen.names[tag] }}</button>
-      <button v-if="offersSteps" type="button" class="st-choice" :aria-expanded="isAsking" @click="isAsking = !isAsking"><StudioIcon name="on" />{{ t('Steps at the top') }}</button></div>
+      <button v-if="offersSteps" type="button" class="st-choice" :aria-expanded="isAsking" @click="isAsking = !isAsking"><StudioIcon name="on" />{{ stepsName }}</button></div>
     <template v-if="offersSteps && isAsking">
-      <p class="st-hint">{{ t('They say how far a record is. Which steps are there? They are only looked at: a click on one does nothing.') }}</p>
-      <button v-for="field in steps" :key="field.name" type="button" class="st-choice" @click="screen.addSteps(field.name)"><StudioIcon :name="pictureFor(field)" />{{ field.label }}</button>
+      <p class="st-hint">{{ stepsHint }}</p>
+      <button v-for="field in steps" :key="field.name" type="button" class="st-choice" @click="addSteps(field)"><StudioIcon :name="pictureFor(field)" />{{ field.label }}</button>
     </template>
   </PanelPart>
   <ButtonWork v-if="making" @close="making = null" @done="addButton" />

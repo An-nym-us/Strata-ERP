@@ -3,7 +3,7 @@
 // screen as the apps ship it, or for one that was added its name and `added`. The server takes places as the changes before
 // each left them: `asWritten` makes those of homes, `asHomes` homes of those.
 import { mainAttrs } from './buttons.js'
-import { filterAttrs, isMade, isPaper, isWithin, keyOf, nodeAt, placeOf, tagOf } from './places.js'
+import { filterAttrs, isMade, isPaper, isWithin, keyOf, nodeAt, placeOrMessages as placeOf, tagOf } from './places.js'
 
 // A copy to move about in; each element remembers the one it was made of.
 function twinOf(node, parent = null) {

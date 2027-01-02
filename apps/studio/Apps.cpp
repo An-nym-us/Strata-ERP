@@ -5,6 +5,7 @@
 #include "Dashboard.h"
 #include "Entries.h"
 #include "FieldKinds.h"
+#include "Screen.h"
 #include "Windows.h"
 
 #include <Strata/Base.h>
@@ -310,13 +311,18 @@ bool FStudioMenu::OnWrite_Implementation(FSuper Super, FVals Vals)
 	return bDone;
 }
 
+// review: what is hidden from a role would be there for everybody once it is gone. So the turn of the screens is taken first: nobody publishes
+// one between, and what is hidden from this role is closed in the same transaction, or the role stays
 bool FStudioRole::OnUnlink_Implementation(FSuper Super)
 {
 	CheckAccess(EPerm::Unlink);
 	const FEnv System = Env().Sudo();
+	const std::vector<st_id> Going = Ids();
+	Studio::TakeScreensTurn(System);
 	const FRecordset Kept = Base::Search(System["ir.ui.menu"], FDomain{{.Field = "group_ids", .OperatorCode = ST_IN, .Value = FValue::Ids(*this)}}.WithArchived());
 	const FRecordset Apps = Base::Search(System["studio.app"], FDomain{{.Field = "root_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Kept)}}) | Studio::EntriesAt(Kept).Related("app_id");
 	const bool bGone = Super();
+	Studio::FitHidden(System, {Going.begin(), Going.end()});
 	Studio::FitApps(Apps);
 	Studio::FitDashboards(Base::Search(System["studio.dashboard"], FDomain()));
 	return bGone;

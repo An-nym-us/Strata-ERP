@@ -62,6 +62,10 @@ export function placeOf(arch, node) {
   return nth ? { tag, ...(name ? { name } : {}), ...(lines ? { lines } : {}), nth } : null
 }
 
+// The same, also of the messages and activities of a record. Nobody picks those or puts anything beside them: where they stand is a choice
+// for the whole form (Messages.vue), and only the changes that say so name them.
+export const placeOrMessages = (arch, node) => (node?.tag === 'chatter' ? { tag: 'chatter', nth: alike(arch, 'chatter').indexOf(node) + 1 } : placeOf(arch, node))
+
 // Whether something put there is within the target, and not beside it.
 export const isWithin = (where) => where === 'inside' || where === 'first'
 
@@ -118,21 +122,27 @@ const ROWS = ['header', 'box', 'notebook', 'list', 'footer', 'title']
 export const isRow = (arch, holder, node) => ROWS.includes(tagOf(holder)) || (node.tag === 'group' && holder.tag === 'group') || (holder.tag === 'group' && isPaper(arch) && holder.attrs.class !== 'totals')
 
 export const holdsGroups = (node) => node.tag === 'group' && node.children.some((child) => child.tag === 'group')
+const isPlainGroup = (node) => node.tag === 'group' && !holdsGroups(node)
 
 // A smart button opens what belongs to the record, and has a box of its own.
 const isSmart = (button) => (button.attrs.class || '').split(' ').includes('oe_stat_button') || button.attrs.type === 'linked'
 
-// What an element may be dragged into. A bar of steps says where the record is: that stands in the bar at the top, and nothing else does.
-const isSteps = (field) => field.attrs.widget === 'statusbar'
+// What an element may be dragged into. A bar of steps says where the record is: that stands in the bar at the top, and nothing else does. A
+// second one has a row of its own under that, into which nothing is dragged.
+export const isSteps = (node) => node.tag === 'field' && node.attrs.widget === 'statusbar'
+export const STEPS_ROW = 'studio_steps'
 export function mayHold(container, moved) {
+  if (container.attrs?.name === STEPS_ROW) {
+    return false
+  }
   switch (moved.tag) {
     case 'field':
       if (isSteps(moved)) {
         return container.tag === 'header'
       }
-      return ['page', 'list', 'card', 'footer', 'search'].includes(container.tag) || (container.tag === 'group' && !holdsGroups(container))
+      return ['page', 'list', 'card', 'footer', 'search'].includes(container.tag) || isPlainGroup(container)
     case 'separator':
-      return ['page', 'search'].includes(container.tag) || (container.tag === 'group' && !holdsGroups(container))
+      return ['page', 'search'].includes(container.tag) || isPlainGroup(container)
     case 'group':
       return container.tag === 'page' || container.tag === 'sheet' || (container.tag === 'group' && (holdsGroups(container) || !container.children.length))
     case 'filter':

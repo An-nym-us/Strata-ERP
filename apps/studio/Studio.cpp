@@ -19,7 +19,7 @@ using namespace Strata;
 
 STRATA_APP()
 {
-	App.Register<FStudioVersion, FStudioScreen, FStudioButton, FStudioView, FStudioModule, FStudioNotice, FStudioSide, FStudioNeed>();
+	App.Register<FStudioVersion, FStudioScreen, FStudioButton, FStudioView, FStudioModule, FStudioRoleName, FStudioNotice, FStudioSide, FStudioNeed>();
 	App.Register<FStudioApp, FStudioAppVersion, FStudioEntry, FStudioMenu, FStudioRole>();
 	App.Register<FStudioAction, FStudioActionVersion, FStudioActionRole>();
 	App.Register<FStudioDashboard, FStudioDashboardVersion>();

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,8 +28,15 @@ namespace Studio
 	//   {"do": "set", "what": <place>, "attribute": "string", "value": "Our words"}     an empty value takes the attribute away
 	//   {"do": "remove", "what": <place>}      a field or a filter: a chart is not drawn from it, a search does not offer it. On
 	//       other screens the editor hides it instead, so that what an app hangs on it still finds it
+	//   {"do": "move", "what": {"tag": "chatter", "nth": 1}, "where": "inside", "at": <tab>}     the messages and activities of the record go
+	//       from beside the form into a tab, which the editor makes for them; or with "remove" off the form. Nothing else is done to them
+	//       here, and they stay where a button of Studio's writes a letter, which it does among them
 	//   {"do": "roles", "what": <place>, "roles": ["sale.group_sale_manager"]}           one at least, beside those the app
 	//       asks for. Whatever is moved out of the element afterwards keeps them, so an arrangement says its roles last
+	//   {"do": "roles", "what": <place>, "roles": ["studio.not.41.own.trainees"]}         hides the thing from who holds a role, and the
+	//       roles built on it, even if another of theirs shows it: the number of the role, and the key it had, which is only for words
+	//       (NotRoleIn). Alone in its list: one change for each role. Nobody holds a role of that name, so whatever forgets to turn it
+	//       into one (WithRolesNow in KeptRoles.h) hides the thing from everybody
 	// A <place> names an element: {"tag": "field", "name": "email", "nth": 1}, the nth such element, counted from 1; one
 	// without a name is the nth of its kind. Counted is every one there is, also inside a field (a list of lines). What is kept to
 	// roles or hidden can be an app's own HTML too, which nobody picks: Studio does so after an app moved it (KeptThings.h). The tag
@@ -41,7 +49,13 @@ namespace Studio
 	// A new column is put "inside" such a list, or beside a column of it; a column never leaves its list. Lines within lines have no place.
 	//
 	// "set" says words, what a chart is drawn from, and what stands in Settings of Changes.cpp: how a field looks ("widget"), whether
-	// people type in the rows ("editable"), whether "New" is there ("create"). Of a button it says three things more:
+	// people type in the rows ("editable"), whether "New" is there ("create"), whether a field on a card is "bold", whether a pivot table
+	// counts the records beside what it adds up ("display_quantity"), and that a click on a number or a bar opens nothing ("disable_linking").
+	//   {"do": "set", "what": {"tag": "field", "name": "sequence", "nth": 1}, "attribute": "widget", "value": "handle"}     people put the rows
+	//       in order by dragging them, by this column: in a list or in the lines on a form, and only by a stored whole number of this name
+	//   {"do": "add", "new": {"tag": "group", "name": "studio_steps"}, "where": "after", "at": <bar at the top>}     a second row of steps, for
+	//       a field that is put into it and looks like steps ("widget": "statusbar"). One at the most
+	// Of a button it says three things more:
 	//   {"do": "set", "what": <button>, "attribute": "help", "value": "Asks the warehouse"}     what is seen when the mouse rests on it:
 	//       one line of at most 200 characters. An empty one shows none where the app has one
 	//   {"do": "set", "what": <button>, "attribute": "icon", "value": "truck"}     its picture, one of those the client draws; only in
@@ -117,7 +131,16 @@ namespace Studio
 	// title of a document, without which the others would have a paper that has no name.
 	bool CanBeKept(std::string_view Tag);
 
-	// Every role a change names.
+	// A role something is hidden from: its number counts, and the key it had is only for words.
+	struct FNotRole
+	{
+		int64_t Number = 0;
+		std::string Key{};
+	};
+	// The role "studio.not.41.own.trainees" stands for; none for the name of a role. One that begins so and is not whole is refused.
+	std::optional<FNotRole> NotRoleIn(const std::string& Role);
+
+	// Every role a change names. One that hides something from a role names that alone: beside others it would say two things at once.
 	std::vector<std::string> RolesNamed(const FDocument& Change);
 
 	// The field a model built on studio.version named; refused when it named none. It is not in Version.cpp: there a compiler

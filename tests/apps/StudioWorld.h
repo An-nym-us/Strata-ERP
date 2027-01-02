@@ -491,6 +491,7 @@ namespace StudioTests
 			        {"filters_at_start", FJsonDoc::array({View})},
 			        {"button_choices", FJsonDoc::array({View})},
 			        {"needed_by", FJsonDoc::array({View, "[]"})},
+			        {"who_may", FJsonDoc::array({View})},
 			        {"after", FJsonDoc::array({View, "[]"})},
 			        {"written", FJsonDoc::array({View, "[]"})},
 			        {"keep_draft", FJsonDoc::array({View, "[]", 0, ""})},

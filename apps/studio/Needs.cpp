@@ -1,6 +1,7 @@
 // Finding out who needs what is taken from a screen (Needs.h): the screen as the apps ship it is compared with the one these
 // changes make, and so is every other screen that is made out of it.
 #include "Changes.h"
+#include "KeptRoles.h"
 #include "Layer.h"
 #include "Needs.h"
 #include "ScreenFields.h"
@@ -147,6 +148,27 @@ namespace
 					Out.push_back(std::string(Role.Get("full_name").AsStr()));
 				}
 				At = End + 1;
+			}
+		}
+		return Out;
+	}
+
+	// The lists without those that hide something from a role, which go to `Hidden` by the role's name. What is closed is for the
+	// administrators alone.
+	Studio::FRoleLists WithoutHidden(const FEnv& Env, const Studio::FRoleLists& Lists, Studio::FDocument& Hidden)
+	{
+		Studio::FRoleLists Out;
+		for (const std::string& List : Lists)
+		{
+			const std::optional<Studio::FNotRole> Role = Studio::NotRoleIn(List);
+			const std::string Name = Role ? Studio::NameHiddenFrom(Env, *Role) : std::string();
+			if (!Name.empty())
+			{
+				Hidden.push_back(Name);
+			}
+			else
+			{
+				Out.insert(Role ? std::string("base.group_system") : List);
 			}
 		}
 		return Out;
@@ -327,7 +349,13 @@ namespace
 				if (bRequired || Studio::IsAskedFor(Was, NameIn(Path)))
 				{
 					Studio::FDocument Need = NeedOf(bRequired ? "required" : "asked_for", Path);
-					Need.update({{"roles", NamesOf(View.Env(), Roles)}, {"stops", bRequired && bGone}});
+					Studio::FDocument Hidden = Studio::FDocument::array();
+					const Studio::FDocument Kept = NamesOf(View.Env(), WithoutHidden(View.Env(), Roles, Hidden));
+					Need.update({{"roles", Kept}, {"stops", bRequired && bGone}});
+					if (!Hidden.empty())
+					{
+						Need.update({{"not_roles", Hidden}});
+					}
 					Needs.push_back(std::move(Need));
 				}
 			}

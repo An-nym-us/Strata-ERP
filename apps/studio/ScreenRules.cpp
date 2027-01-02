@@ -275,7 +275,28 @@ namespace Studio
 				{ return Type == ST_F_INT || Type == ST_F_FLOAT || Type == ST_F_MONETARY; });
 			}
 		}
+
+		// Rows that are dragged are given their numbers by the database, so it has to keep a whole one.
+		void RequireOrder(const FRecordset& Records)
+		{
+			const st_field_slot* const Slot = SlotOf(Records, OrderField);
+			if ((Slot == nullptr) || (Slot->flags & ST_FF_STORED) == 0 || Slot->type != ST_F_INT)
+			{
+				throw FError(LOCTEXT("NoOrder", "These records have no order of their own."));
+			}
+		}
+
+		// Whether a change adds the second row of steps a form can have, under those in the bar at its top.
+		bool AddsSteps(const FDocument& Change)
+		{
+			return TextOf(Change, "do") == "add" && TextOf(PlaceOf(Change, "new"), "name") == "studio_steps";
+		}
 	} // namespace
+
+	bool IsGrip(const FDocument& Change)
+	{
+		return TextOf(Change, "do") == "set" && TextOf(Change, "attribute") == "widget" && TextOf(Change, "value") == "handle";
+	}
 
 	std::string WhenOf(const FDocument& Change)
 	{
@@ -332,9 +353,17 @@ namespace Studio
 
 	void RequireScreenRules(const FRecordset& Records, const FDocument& Changes)
 	{
-		size_t Bars = 0;
+		size_t Bars = 0, Steps = 0;
 		for (const FDocument& Change : Changes)
 		{
+			if (IsGrip(Change))
+			{
+				RequireOrder(RecordsAt(Records, PlaceOf(Change, "what")));
+			}
+			if (AddsSteps(Change) && ++Steps > 1)
+			{
+				RefuseChange();
+			}
 			const std::string Doing = TextOf(Change, "do");
 			if (Doing == "when")
 			{

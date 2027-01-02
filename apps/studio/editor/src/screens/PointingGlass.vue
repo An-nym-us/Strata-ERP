@@ -31,7 +31,7 @@ export default {
       <span v-if="box === pointing.over || box === pointing.pickedBox" :class="sideOf(box)"><StudioIcon name="clock" :size="12" />{{ t('Not shown for this record') }}</span><span v-else><StudioIcon name="clock" :size="12" /></span>
     </div>
     <div v-if="pointing.over" class="st-over" :style="pointing.frame(pointing.over)" />
-    <div v-for="mark in pointing.marks" :key="mark.key" class="st-changed" :style="pointing.frame(mark.box)" :title="mark.kept.length ? t('Only for {0}', mark.kept.map(side.roleName).join(', ')) : ''"><StudioIcon v-if="mark.kept.length" name="lock" :size="13" /></div>
+    <div v-for="mark in pointing.marks" :key="mark.key" class="st-changed" :style="pointing.frame(mark.box)" :title="mark.forWhom"><StudioIcon v-if="mark.forWhom" name="lock" :size="13" /></div>
     <div v-for="(box, nth) in pointing.few" :key="`few ${nth}`" class="st-few" :style="pointing.frame(box)"><StudioIcon name="lock" :size="13" /></div>
     <div v-for="lock in pointing.locks" :key="lock.key" class="st-locked" :class="{showing: side.showingLater}" :style="pointing.frame(lock.box)" :title="lockTitle(lock.lines)"><span><StudioIcon name="lock" :size="11" />{{ lock.lines[0].app }}</span></div>
     <div v-if="pointing.pickedBox" class="st-picked" :class="{loose: pointing.canDrag}" :style="pointing.frame(pointing.pickedBox)" />

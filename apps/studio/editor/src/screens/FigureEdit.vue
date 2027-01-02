@@ -28,8 +28,10 @@ export default {
     const state = computed(() => stateOf(screen.kind, screen.arch, screen.fields))
     const byLabel = (one, other) => one.label.localeCompare(other.label)
     const fitting = (of) => Object.values(screen.fields).filter((field) => of(field, state.value.attrs, screen.fields)).sort(byLabel).map((field) => [field.name, field.label])
+    const fittingNow = computed(() => figure.choices.filter(({ when }) => !when || when(state.value, screen.fields)))
+    const switches = computed(() => fittingNow.value.filter(({ on }) => on !== undefined).map((choice) => ({ ...choice, isOn: state.value.attrs[choice.name] === choice.on })))
     const choices = computed(() =>
-      figure.choices.filter(({ when }) => !when || when(state.value, screen.fields)).map((choice) => ({ ...choice, value: state.value.attrs[choice.name], choices: choice.values || [...(choice.needed ? [] : [['', choice.none]]), ...fitting(choice.of)], listed: !choice.values || choice.values.length > 3 })),
+      fittingNow.value.filter(({ on }) => on === undefined).map((choice) => ({ ...choice, value: state.value.attrs[choice.name], choices: choice.values || [...(choice.needed ? [] : [['', choice.none]]), ...fitting(choice.of)], listed: !choice.values || choice.values.length > 3 })),
     )
     const lists = computed(() =>
       figure.lists.map((list) => {
@@ -41,6 +43,7 @@ export default {
     const change = (next) =>
       screen.change((changes) => changesTo(screen.kind, screen.shipped, next(stateOf(screen.kind, screen.archOf(changes), screen.fields)), screen.fields, changes))
     const setChoice = (name, value) => change((now) => chosen(screen.kind, now, name, value, screen.fields))
+    const turn = (choice, isOn) => setChoice(choice.name, isOn === (choice.on === '1') ? '1' : '')
     const setField = (at, more) => change((now) => ({ ...now, fields: now.fields.map((field, nth) => (nth === at ? { ...field, ...more } : field)) }))
     const removeField = (at) => change((now) => ({ ...now, fields: now.fields.filter((_, nth) => nth !== at) }))
     const addField = (type, name) => change((now) => ({ ...now, fields: [...now.fields, { name, type, interval: figure.lists.some((list) => list.type) && partsOf(screen.fields[name]).length ? 'month' : '' }] }))
@@ -53,13 +56,14 @@ export default {
       screen.change((changes) => withAttribute(changes, root, 'quick_create', value, was))
     }
     const labelOf = (name) => (screen.fields[name] ? screen.fields[name].label : name)
-    return { screen, choices, lists, setChoice, setField, removeField, addField, labelOf, quick, setQuick, t }
+    return { screen, choices, switches, lists, setChoice, turn, setField, removeField, addField, labelOf, quick, setQuick, t }
   },
 }
 </script>
 
 <template>
   <PanelPick v-for="choice in choices" :key="choice.name" :label="choice.label" :model-value="choice.value" :choices="choice.choices" :listed="choice.listed" @update:model-value="setChoice(choice.name, $event)" />
+  <PanelSwitch v-for="one in switches" :key="one.name" :label="one.label" :model-value="one.isOn" @update:model-value="turn(one, $event)" />
   <PanelSwitch v-if="quick" :label="quick.label" :model-value="quick.isOn" @update:model-value="setQuick" />
   <BoardBar v-if="screen.kind === 'kanban'" />
   <PanelPart v-for="list in lists" :key="list.type" :title="list.label">

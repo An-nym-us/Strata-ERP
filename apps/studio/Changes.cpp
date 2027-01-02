@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -44,7 +45,7 @@ namespace Studio
 			std::string_view Attribute, Tags, Values;
 		};
 		constexpr std::string_view Screens = "form list kanban calendar gantt";
-		constexpr std::array<FSetting, 14> Settings{{
+		constexpr std::array<FSetting, 17> Settings{{
 			{"editable", "list", "bottom top"},
 			{"create", Screens, "0"},
 			{"edit", Screens, "0"},
@@ -57,6 +58,9 @@ namespace Studio
 			{"column_invisible", "field", "0"}, // to show a column of lines the app hides
 			{"widget", "field", "radio priority state_selection badge statusbar percentpie float_time color_picker many2one_avatar_user many2many_avatar_user remaining_days avatar"},
 			{"precision", "field", "minute hour day"},
+			{"bold", "field", "1"}, // on a card alone (SetOf)
+			{"display_quantity", "pivot", "1"},
+			{"disable_linking", "graph pivot", "1"},
 			{"icon", "button", "calendar chart clock cube file link list money moves pencil people plus return tasks ticket trash truck"},
 			{"main", "button", "0 1"},
 		}};
@@ -217,13 +221,21 @@ namespace Studio
 			return Opening(Place, "attributes") + "><attribute name=\"class\" " + (Value == "1" ? "add=\"btn-primary\"" : "remove=\"btn-primary oe_highlight\"") + " separator=\" \"/></xpath>";
 		}
 
-		std::string SetOf(const FDocument& Change)
+		// Whether this can be the grip by which people put rows in order: the column of one number alone, in a list or in the lines on a
+		// form. What the number is RequireScreenRules asks.
+		bool CanBeGrip(const FDocument& What, std::string_view Kind)
+		{
+			return TextOf(What, "tag") == "field" && TextOf(What, "name") == OrderField && (Kind == "list" || !TextOf(What, "lines").empty());
+		}
+
+		std::string SetOf(const FDocument& Change, std::string_view Kind)
 		{
 			const std::string Attribute = TextOf(Change, "attribute");
 			const std::string Value = TextOf(Change, "value");
 			const FDocument What = PlaceOf(Change, "what");
 			const std::string Tag = TextOf(What, "tag");
-			if (!CanBeSet(Tag, Attribute, Value) || (Attribute == "column_invisible" && TextOf(What, "lines").empty()))
+			const bool bFits = IsGrip(Change) ? CanBeGrip(What, Kind) : CanBeSet(Tag, Attribute, Value);
+			if (!bFits || (Attribute == "column_invisible" && TextOf(What, "lines").empty()) || (Attribute == "bold" && Kind != "kanban"))
 			{
 				RefuseChange();
 			}
@@ -266,6 +278,57 @@ namespace Studio
 			}
 		}
 
+		// Whether a change takes the messages of a record from beside its form. Nobody picks them, so nothing else is done to them but what
+		// keeps them to roles.
+		bool TakesMessages(const FDocument& Change)
+		{
+			const std::string Doing = TextOf(Change, "do");
+			return (Doing == "remove" || Doing == "move") && TextOf(PlaceOf(Change, "what"), "tag") == "chatter";
+		}
+
+		// Puts the messages into a tab, or takes them off the form.
+		std::string MessagesOf(const FDocument& Change, std::string_view Kind)
+		{
+			const FDocument What = PlaceOf(Change, "what");
+			const bool bRemoved = TextOf(Change, "do") == "remove";
+			RequireOnly(What, {"tag", "nth"});
+			if (Kind != "form" || (!bRemoved && (TextOf(Change, "where") != "inside" || TextOf(PlaceOf(Change, "at"), "tag") != "page")))
+			{
+				RefuseChange();
+			}
+			return bRemoved ? Opening(What, "replace", true) + "/>" : PuttingOf(Change, Opening(What, "move", true) + "/>");
+		}
+
+		// What somebody called a new button last.
+		std::string CalledLast(const FDocument& Changes, const std::string& Button)
+		{
+			std::string Out;
+			for (const FDocument& Change : Changes)
+			{
+				if (TextOf(Change, "do") == "set" && TextOf(Change, "attribute") == "string" && TextOf(PlaceOf(Change, "what"), "name") == Button)
+				{
+					Out = TextOf(Change, "value");
+				}
+			}
+			return Out;
+		}
+
+		// A button of Studio's that gets a letter ready writes it among the messages beside the form: they stay there.
+		void RequireMessagesStay(const FDocument& Changes)
+		{
+			if (!std::ranges::any_of(Changes, TakesMessages))
+			{
+				return;
+			}
+			for (const FButton& Button : ButtonsIn(Changes))
+			{
+				if (Button.Does == "letter")
+				{
+					throw FError(FLocText::Format(LOCTEXT("MessagesStay", "The button \"{0}\" writes a letter there, so messages stay beside the form."), CalledLast(Changes, Button.Name)));
+				}
+			}
+		}
+
 		// A column stays in the table it is in, and nothing but a field can become one.
 		void RequireSameTable(const FDocument& Change, bool bNew)
 		{
@@ -278,10 +341,14 @@ namespace Studio
 		}
 
 		// One change of any other screen as a piece of the view.
-		std::string ScreenChangeOf(const FDocument& Change)
+		std::string ScreenChangeOf(const FDocument& Change, std::string_view Kind)
 		{
 			RefusePaper(Change);
 			const std::string Doing = TextOf(Change, "do");
+			if (TakesMessages(Change))
+			{
+				return MessagesOf(Change, Kind);
+			}
 			if (Doing == "add")
 			{
 				RequireSameTable(Change, true);
@@ -293,7 +360,7 @@ namespace Studio
 			}
 			if (Doing == "set")
 			{
-				return SetOf(Change);
+				return SetOf(Change, Kind);
 			}
 			if (Doing == "roles")
 			{
@@ -419,6 +486,10 @@ namespace Studio
 			RefuseChange();
 		}
 		LinkedNames(Changes); // refuses one that is named twice, or too many
+		if (Kind == "form")
+		{
+			RequireMessagesStay(Changes);
+		}
 		std::string Out;
 		for (const FDocument& Change : Changes)
 		{
@@ -426,13 +497,31 @@ namespace Studio
 			{
 				RequireLineStays(Change);
 			}
-			Out += Kind == PaperKind ? PaperChangeOf(Change) : ScreenChangeOf(Change);
+			Out += Kind == PaperKind ? PaperChangeOf(Change) : ScreenChangeOf(Change, Kind);
 		}
 		for (const auto& [Name, Lead] : Leads)
 		{
 			Out += LeadingOf(Name, Lead);
 		}
 		return Out.empty() ? Out : "<data>" + Out + "</data>";
+	}
+
+	std::optional<FNotRole> NotRoleIn(const std::string& Role)
+	{
+		constexpr std::string_view Beginning = "studio.not.";
+		if (!Role.starts_with(Beginning))
+		{
+			return std::nullopt;
+		}
+		const std::string_view Rest = std::string_view(Role).substr(Beginning.size());
+		const std::string_view Digits = Rest.substr(0, Rest.find('.'));
+		FNotRole Out{.Number = 0, .Key = std::string(Rest.substr(std::min(Digits.size() + 1, Rest.size())))};
+		// One way to write each number: two words for the same role would count as two.
+		if (!ReadNumber(Digits, Out.Number).bWholeText || Out.Number < 1 || std::to_string(Out.Number) != Digits || !IsPlainName(Out.Key))
+		{
+			RefuseChange();
+		}
+		return Out;
 	}
 
 	std::vector<std::string> RolesNamed(const FDocument& Change)
@@ -446,6 +535,12 @@ namespace Studio
 				RefuseChange();
 			}
 			Roles.push_back(Role.get<std::string>());
+		}
+		const bool bHides = std::ranges::any_of(Roles, [](const std::string& Role)
+		{ return NotRoleIn(Role).has_value(); });
+		if (bHides && Roles.size() > 1)
+		{
+			RefuseChange();
 		}
 		return Roles;
 	}

@@ -51,10 +51,18 @@ export function needLine(need, screen) {
   const app = need.app ? titleOf(need.app) : t('A screen made in Settings')
   const called = need.field ? labelOf(screen, need.field, need.label) : ''
   const things = (need.fields || []).map((name) => labelOf(screen, name)).join(', ')
-  const roles = (need.roles || []).join(', ')
+  const [roles, hiddenFrom] = [need.roles, need.not_roles].map((names) => (names || []).join(', '))
+  // Who cannot fill it in any more: those without the roles it is kept to, and those with the roles it is hidden from.
+  const both = (without, having) => [...(roles || !hiddenFrom ? [without()] : []), ...(hiddenFrom ? [having()] : [])].join(' ')
   const said = {
-    required: () => (need.stops ? t('Nothing new can be saved here without "{0}": it always has to be filled in.', called) : t('People without the role {0} cannot save anything new here, because "{1}" always has to be filled in.', roles, called)),
-    asked_for: () => (roles ? t('People without the role {0} cannot fill in "{1}" any more. The app asks for it here, and may refuse to save something new without it.', roles, called) : t('The app asks for "{0}" here, always or in some cases. Without it, it may refuse to save anything new.', called)),
+    required: () => (need.stops ? t('Nothing new can be saved here without "{0}": it always has to be filled in.', called) : both(
+      () => t('People without the role {0} cannot save anything new here, because "{1}" always has to be filled in.', roles, called),
+      () => t('People with the role {0} cannot save anything new here, because "{1}" always has to be filled in.', hiddenFrom, called),
+    )),
+    asked_for: () => both(
+      () => (roles ? t('People without the role {0} cannot fill in "{1}" any more. The app asks for it here, and may refuse to save something new without it.', roles, called) : t('The app asks for "{0}" here, always or in some cases. Without it, it may refuse to save anything new.', called)),
+      () => t('People with the role {0} cannot fill in "{1}" any more. The app asks for it here, and may refuse to save something new without it.', hiddenFrom, called),
+    ),
     // Hidden, only to read or switched off by people: one sentence that is true of each.
     sometimes: () => t('"{0}" always has to be filled in, and now people cannot always do that. Where they cannot, nothing new can be saved.', called),
     not_a_column: () => t('"{0}" always has to be filled in, but not in the rows here. New ones cannot be saved from them.', called),

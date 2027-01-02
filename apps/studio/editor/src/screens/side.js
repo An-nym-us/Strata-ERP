@@ -8,7 +8,7 @@ import { attempt, bindAction, loadAction, loadActionViews, notify, state } from 
 import { t } from '@client/shared/texts.js'
 import { parseXml, walk } from '@client/views/xml.js'
 import { useDraft } from '../kit/draft.js'
-import { areGone } from '../kit/roles.js'
+import { areGone, roleCalled } from '../kit/roles.js'
 import { same } from '../kit/written.js'
 import AddToPaper from './AddToPaper.vue'
 import AddToScreen from './AddToScreen.vue'
@@ -20,6 +20,7 @@ import ScreenEdit from './ScreenEdit.vue'
 import ScreenPicker from './ScreenPicker.vue'
 import ScreenSettings from './ScreenSettings.vue'
 import ScreenXml from './ScreenXml.vue'
+import WhoMay from './WhoMay.vue'
 import { comesAfter, decidedLines } from './after.js'
 import { asker } from './asking.js'
 import { NO_LEAD, countedFor, deedOf, isWork, offerFor, offersOf } from './buttons.js'
@@ -103,8 +104,9 @@ const HAS_SETTINGS = ['form', 'list', 'kanban', 'calendar', 'gantt'] // what can
 function tabsFor(kind, label) {
   const [add, edit] = kind === 'document' ? [AddToPaper, PaperEdit] : [AddToScreen, ScreenEdit]
   const parts = isDrawn(kind) ? [] : [{ key: 'add', label: t('Add'), component: markRaw(add) }, { key: 'edit', label: t('Edit'), component: markRaw(edit) }]
-  const settings = HAS_SETTINGS.includes(kind) ? [ScreenSettings] : []
-  const all = [...(FIGURES[kind] ? [FigureEdit] : []), ...settings]
+  const figure = FIGURES[kind] ? [FigureEdit] : []
+  const last = HAS_SETTINGS.includes(kind) ? [ScreenSettings] : figure.length ? [WhoMay] : [] // the settings end with who may do what
+  const all = [...figure, ...last]
   const whole = all.length ? [{ key: isDrawn(kind) ? 'edit' : 'whole', label, component: markRaw({ name: 'WholeScreen', render: () => all.map((one) => h(one)) }) }] : []
   const xml = debugMode.on ? [{ key: 'xml', label: 'XML', component: markRaw(ScreenXml) }] : []
   return [...parts, ...whole, ...xml]
@@ -171,7 +173,7 @@ function buttonsOf(screen) {
 }
 
 export function side() {
-  const KINDS = { field: t('Field'), group: t('Group'), page: t('Tab'), button: t('Button'), notebook: t('Tabs'), separator: t('Heading'), sheet: t('Sheet'), header: t('Top bar'), form: t('Whole form'), list: t('Whole list'), kanban: t('Whole board'), card: t('Card'), footer: t('Bottom of the card'), search: t('Search'), filter: t('Filter'), box: t('Smart buttons') }
+  const KINDS = { field: t('Field'), group: t('Group'), page: t('Tab'), button: t('Button'), notebook: t('Tabs'), separator: t('Heading'), sheet: t('Sheet'), header: t('Top bar'), form: t('Whole form'), list: t('Whole list'), kanban: t('Whole board'), card: t('Card'), footer: t('Bottom of the card'), search: t('Search'), filter: t('Filter'), box: t('Smart buttons'), chatter: t('Messages and activities') }
   const LABELS = { form: t('Form'), list: t('List'), kanban: t('Board'), graph: t('Chart'), pivot: t('Pivot table'), calendar: t('Calendar'), gantt: t('Timeline'), search: t('Search') }
   const IN_SEARCH = { names: { ...KINDS, separator: t('Line between filters') }, pictures: { ...PICTURES, separator: 'line' } } // where a heading is none
   const NEW = { group: { string: t('New group') }, page: { string: t('New tab') }, separator: { string: t('New heading') } }
@@ -346,6 +348,8 @@ export function side() {
       return needLines(needsToSay(now, before), screen)
     },
     writtenAs: async (changes) => JSON.parse(await call('written', [draft.thing, JSON.stringify(changes)])),
+    // What each role may do with the records of the screen (WhoMay.vue).
+    whoMay: async () => JSON.parse(await call('who_may', [draft.thing])),
     // What comes later decides of an element of the screen, by its home: Map of thing -> app.
     decidedAt: (home) => screen.later.decided.get(screen.nodeOf(home)) || new Map(),
     decidedLines: (home) => decidedLines(screen.decidedAt(home)),
@@ -379,7 +383,8 @@ export function side() {
       })
       screen.tab = 'edit'
     },
-    // Puts the steps a record goes through, a choice or a link, into the bar at the top, which comes along where there is none.
+    // Puts the steps a record goes through, a choice or a link, into the bar at the top, which comes along where there is none; where that
+    // has steps already, into a row of their own under it (siteFor).
     addSteps: (name) => screen.add({ tag: 'field', name }, '', null, { widget: 'statusbar' }),
     fieldOf: known.fieldOf,
     fieldsAt, // those the thing with this home is among, also where it is gone
@@ -447,7 +452,7 @@ export function side() {
     },
     nameNow: (home) => screen.nameAt(home, screen.nodeOf(home)),
     areGone: (roles) => areGone(roles, screen.roles),
-    roleName: (key) => screen.roles.find((role) => role.key === key)?.name || key,
+    roleName: (key) => roleCalled(key, screen.roles),
     sentences() {
       const looked = draft.unsure ? [draft.unsure] : []
       const before = asHomes(screen.shipped, draft.published.content || [])

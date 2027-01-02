@@ -34,7 +34,8 @@ namespace Studio
 {
 	// Everything that needs what these changes take from the screen as the apps ship it, as a JSON list; those that stop
 	// publishing say "stops": true. `Env`: whoever asks. `View`: under Sudo. "why" says which it is, and what else is said:
-	//   required   "field", "label" (empty: the field's own), "stops"; "roles", names, where only those can still fill it in
+	//   required   "field", "label" (empty: the field's own), "stops"; "roles", names, where only those can still fill it in;
+	//              "not_roles", names, where those cannot any more
 	//   asked_for  the same of a field that only the screen asks for, always or for some records: an app may refuse without it, and
 	//              nobody knows but the app, so it never stops
 	//   sometimes  "field", "label": it always has to be filled in, and with these changes a person can only do so for some records

@@ -22,6 +22,7 @@ import { homesIn } from './homes.js'
 import { isOpen, shippedOf } from './naming.js'
 import { keyOf, parentsOf } from './places.js'
 import { INNER } from './rules.js'
+import RowOrder from './RowOrder.vue'
 
 const KINDS = ['char', 'integer', 'float', 'monetary', 'boolean', 'date', 'datetime', 'selection', 'many2one'] // of fields that make a column
 
@@ -64,7 +65,7 @@ function noteOf(screen, home) {
 
 export default {
   name: 'LineColumns',
-  components: { PanelPart, PanelPick, PanelSwitch, StudioIcon },
+  components: { PanelPart, PanelPick, PanelSwitch, RowOrder, StudioIcon },
 
   setup(_props, { expose }) {
     expose({})
@@ -199,6 +200,7 @@ export default {
           <PanelSwitch :model-value="can('delete')" :label="t('Lines can be deleted')" @update:model-value="setDeed('delete', $event)" />
           <p v-if="!can('create') || !can('delete')" class="st-hint">{{ t('That only takes the buttons off this screen. Who may do it at all is set by roles and rights.') }}</p>
         </template>
+        <RowOrder :list="table.list" />
       </PanelPart>
     </template>
   </div>

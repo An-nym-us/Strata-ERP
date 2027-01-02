@@ -40,7 +40,7 @@ export default {
   <template v-if="!node.tag">{{ node.text }}</template>
   <template v-else-if="hidden" />
   <template v-else-if="node.tag === 'field'">
-    <span v-if="field && (!empty || attrs.widget && (!field.file || attrs.widget === 'avatar'))" class="k-field" :class="[attrs.class || null, {cover: attrs.widget === 'attachment_image'}]"><FieldValue :field="field" :attrs="attrs" :value="record[attrs.name]" :record="record" :may="board.may.write && !field.readonly" @edit="board.change(record, attrs.name, $event)" /></span>
+    <span v-if="field && (!empty || attrs.widget && (!field.file || attrs.widget === 'avatar'))" class="k-field" :class="[attrs.class || null, {cover: attrs.widget === 'attachment_image', bold: ['1', 'True', 'true'].includes(attrs.bold)}]"><FieldValue :field="field" :attrs="attrs" :value="record[attrs.name]" :record="record" :may="board.may.write && !field.readonly" @edit="board.change(record, attrs.name, $event)" /></span>
   </template>
   <template v-else-if="node.tag === 'label' && (attrs.for || attrs.string)"><span v-if="label" class="k-label">{{ label }}</span></template>
   <button v-else-if="node.tag === 'a' || node.tag === 'button'" class="k-link" type="button" @click.stop="board.press(record, attrs)"><template v-if="attrs.string">{{ attrs.string }}</template><component :is="InsideNode" v-for="(child, at) in node.children" :key="at" :node="child" :record="record" /></button>

@@ -7,7 +7,7 @@ import { notify } from '@client/shared/store.js'
 import { t } from '@client/shared/texts.js'
 import { glassPresses, takeUp } from '../kit/dragging.js'
 import { isHidden } from './at-times.js'
-import { asBefore, isCount, moved, rolesAt } from './changes.js'
+import { asBefore, hiddenFor, isCount, moved, rolesAt } from './changes.js'
 import { hide, isOpen, rename } from './naming.js'
 import { holdsIn, isInside, isRow, keyOf, movable, parentsOf, placeOf, searchList } from './places.js'
 
@@ -149,10 +149,12 @@ function useMarks(screen, { boxes, foreign }, isPale) {
   const shown = computed(() => new Map(boxes.value.map((box) => [keyOf(screen.homeOf(box.node)), box])))
   const marks = computed(() => {
     const changed = new Map(screen.homes.filter((change) => !isCount(change)).map((change) => [keyOf(change.what), change.what]))
-    return [...changed].map(([key, home]) => ({ key, box: shown.value.get(key), kept: rolesAt(screen.homes, home) })).filter((mark) => mark.box)
+    const named = (roles) => roles.map(screen.roleName).join(', ')
+    const forWhom = (kept, hidden) => [...(kept.length ? [t('Only for {0}', named(kept))] : []), ...(hidden.length ? [t('Hidden from {0}', named(hidden))] : [])].join('. ')
+    return [...changed].map(([key, home]) => ({ key, box: shown.value.get(key), forWhom: forWhom(rolesAt(screen.homes, home), hiddenFor(screen.homes, home)) })).filter((mark) => mark.box)
   })
   // What the app itself keeps to some roles, which Studio shows to whoever works in it.
-  const few = computed(() => boxes.value.filter((box) => screen.isForFew(box.node) && !marks.value.some((mark) => mark.box === box && mark.kept.length)))
+  const few = computed(() => boxes.value.filter((box) => screen.isForFew(box.node) && !marks.value.some((mark) => mark.box === box && mark.forWhom)))
   // What is decided later of an element that stands there, and what a later view put there.
   const locks = computed(() => [
     ...boxes.value.filter((box) => screen.later.decided.has(box.node)).map((box) => ({ key: keyOf(screen.homeOf(box.node)), box, lines: screen.decidedLines(screen.homeOf(box.node)) })),
