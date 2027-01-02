@@ -1,11 +1,12 @@
 // What the Settings screen takes out of its view (<app>, <block>, <setting>), and how its search
 // box narrows it. No screen and no server: the screen draws what these give.
+import { isDoing } from '../views/views.js'
 import { findAll } from '../views/xml.js'
 
 // What the screen takes of one <setting>, or null where nothing of it is this person's to see.
 function settingOf({ attrs, children }, fields, { names, widgets }) {
   const nodes = children.filter((node) => node.tag)
-  const actionNodes = nodes.filter((node) => node.tag === 'button' && node.attrs.type === 'action')
+  const actionNodes = nodes.filter((node) => node.tag === 'button' && node.attrs.type === 'action' && !isDoing(node))
   const actions = actionNodes.filter((node) => node.attrs.name).map((node) => ({ id: node.attrs.name, label: node.attrs.string || '' }))
   if (!names.length && !widgets.length && !actions.length) {
     return null

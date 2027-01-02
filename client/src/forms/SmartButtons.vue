@@ -10,12 +10,12 @@ import { useFitting } from '../app/fitting.js'
 import { useLive } from '../server/live.js'
 import { t } from '../shared/texts.js'
 import { canPress, isHidden } from './buttons.js'
-import { saidBy } from './smart-buttons.js'
+import { isWindowCounted, saidBy } from './smart-buttons.js'
 import CountUp from '../shared/CountUp.vue'
 import MenuDrop from '../shared/MenuDrop.vue'
 import StatIcon from './StatIcon.vue'
 
-const MOST = 100 // links the server counts at once
+const MOST = 100 // links and windows the server counts at once
 
 export default {
   name: 'SmartButtons',
@@ -30,18 +30,23 @@ export default {
     const open = ref(false)
     const line = ref(null)
     const shown = computed(() => (form.id && Object.keys(form.values).length ? props.buttons.filter((one) => !isHidden(one, form.values)) : []))
-    const links = computed(() => shown.value.filter(({ node }) => node.attrs.type === 'linked').map(({ node }) => node.attrs.name).slice(0, MOST))
+    const counting = computed(() => shown.value.map(({ node }) => node.attrs).filter((attrs) => attrs.type === 'linked' || isWindowCounted(attrs)).slice(0, MOST))
+    // What the server is asked for: the links, and the windows a view says to count where there are any.
+    const wanted = computed(() => {
+      const windows = counting.value.filter(isWindowCounted).map(({ name }) => Number(name))
+      return { links: counting.value.filter(({ type }) => type === 'linked').map(({ name }) => name), ...(windows.length ? { windows } : {}) }
+    })
     const live = useLive()
     async function read() {
       live.begin()
-      const [id, asked] = [form.id, links.value]
-      const got = asked.length ? await live.ask(form.model, 'linked_counts', { id, links: asked }, true).catch(() => null) : { counts: {} }
-      if (got && id === form.id && asked === links.value) {
-        counts.value = got.counts
+      const [id, asked] = [form.id, wanted.value]
+      const got = counting.value.length ? await live.ask(form.model, 'linked_counts', { id, ...asked }, true).catch(() => null) : { counts: {} }
+      if (got && id === form.id && asked === wanted.value) {
+        counts.value = { ...got.counts, ...got.windows }
       }
     }
     live.follow(read, { atOnce: true })
-    watch(() => [form.id, links.value.join()].join(' '), read, { immediate: true })
+    watch(() => [form.id, ...counting.value.map(({ name }) => name)].join(' '), read, { immediate: true })
     const entries = computed(() =>
       shown.value
         .map((one) => {

@@ -12,6 +12,7 @@
 #include "views/InheritedViews.h"
 #include "views/LinkedButtons.h"
 #include "views/OwnText.h"
+#include "views/ServerButtons.h"
 #include "views/ViewChecking.h"
 #include "views/ViewForUser.h"
 #include "views/ViewMarks.h"
@@ -22,6 +23,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -123,6 +125,75 @@ namespace Strata::Core
 			}
 		}
 
+		// Whether a screen has a place for a button there, where it knows which records it is pressed for: in a form, in a list's bar
+		// or rows, on a board's card or in its menu.
+		bool IsPressedForRecords(const pugi::xml_node& Node)
+		{
+			const pugi::xml_node Screen = ScreenOf(Node);
+			const std::string_view Tag = Screen.name();
+			bool bOnCard = false;
+			for (pugi::xml_node Above = Node.parent(); Above != Screen; Above = Above.parent())
+			{
+				const std::string_view Around = Above.name();
+				bOnCard = bOnCard || Around == "card" || Around == "menu";
+			}
+			return Tag == "form" || Tag == "list" || Tag == "tree" || (Tag == "kanban" && bOnCard);
+		}
+
+		// A button that runs a server action names one that is there, for the records of the model it stands beside. Looked at only
+		// where it is written: one that goes later leaves the button out (ViewForUser.cpp), and no view has to be mended for it.
+		void CheckActionButton(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model)
+		{
+			const std::string Name = Node.attribute("name").value();
+			if (!Name.starts_with("ir.actions.") || (!Of.Wrote(Node, "name") && !Of.Wrote(Node, "type")))
+			{
+				return;
+			}
+			const std::optional<std::string_view> Named = ServerActionIn(Node);
+			if (!Named)
+			{
+				Of.Fail(Node, "'" + Name + "' is nothing a button runs: write the number of a window, or ir.actions.server, a comma and the number or external name of a server action");
+			}
+			const std::string Action(*Named);
+			if (ServerActionOf(Of.Env(), Model, Action).IsEmpty())
+			{
+				Of.Lacks(Node, "there is no server action '" + Action + "' for the records of '" + Model.NameText + "', which this button stands beside");
+			}
+			if (!IsPressedForRecords(Node))
+			{
+				Of.Fail(Node, "the button of the server action '" + Action + "' stands where no record is: put it in a form, in a list or on a board's card");
+			}
+		}
+
+		// counts="1" says that a smart button shows how many records its window has for the record: it names a window by its number,
+		// and stands where smart buttons are drawn. As for a server action, a window that goes later needs no view mended.
+		void CheckWindowCount(const FChecking& Of, const pugi::xml_node& Node)
+		{
+			const std::string Counts = Node.attribute("counts").value();
+			if (!Of.Wrote(Node, "counts") || Counts == "0")
+			{
+				return;
+			}
+			if (Counts != "1")
+			{
+				Of.Fail(Node, "counts=\"" + Counts + "\" is neither 1 nor 0");
+			}
+			const std::string Name = Node.attribute("name").value();
+			const st_id Window = WholeNumber(Name).value_or(0);
+			if (std::string_view(Node.attribute("type").value()) != "action" || Window <= 0)
+			{
+				Of.Fail(Node, "counts=\"1\" is for a button of type \"action\" that names a window by its number, and '" + Name + "' is none: a server action or a method has nothing to count");
+			}
+			if (Of.Env().Sudo()["ir.actions.act_window"].Browse({Window}).Exists().IsEmpty()) // access: only whether the window a view names is there, asked as the view is saved
+			{
+				Of.Lacks(Node, "there is no window with the number " + Name + " for a button to count in");
+			}
+			if (std::string_view(Node.parent().attribute("name").value()) != "button_box")
+			{
+				Of.Fail(Node, "a button that says counts=\"1\" stands in no <div name=\"button_box\">");
+			}
+		}
+
 		// A button names a method of the model that may be called from outside: the model has it, it is not its app's
 		// own (its name does not start with '_'), and it takes no arguments, since a button sends only the records it
 		// was pressed on.
@@ -141,6 +212,11 @@ namespace Strata::Core
 			{
 				CheckPrintButton(Of, Node, Model);
 			}
+			if (Type == "action")
+			{
+				CheckActionButton(Of, Node, Model);
+			}
+			CheckWindowCount(Of, Node);
 			if (Type != "object")
 			{
 				return;

@@ -421,6 +421,20 @@ test('a button for the rows picked follows what its method said: read again, or 
   assert.equal((await press(action, [1, 2])).hash, '#/a/9') // of several there is none
 })
 
+test('a kept action stands in the bar before anything is picked, and in a row a button is for that record alone', async () => {
+  const list = '<list><header><button name="ir.actions.server,12" type="action" string="Remind"/><button name="pack" type="object" string="Pack"/></header><field name="name"/><button name="begin" type="object" string="Begin"/></list>'
+  const { given, calls, searches } = listScreen({ rows: [{ id: 1, name: 'One' }, { id: 2, name: 'Two' }], list })
+  await given.load()
+  const inBar = () => given.inBar.value.map((node) => node.attrs.string)
+  assert.deepEqual([inBar(), given.cells.value.map(({ column, buttons }) => (column ? column.name : buttons.length))], [['Remind'], ['name', 1]])
+  given.toggle(1)
+  assert.deepEqual(inBar(), ['Remind', 'Pack'])
+  const before = searches()
+  await given.pressRow(given.rowButtons[0], given.rows.value[1].record)
+  assert.deepEqual(calls.filter(([action]) => action.startsWith('call/')), [['call/begin', { ids: [2] }]])
+  assert.ok(searches() > before, 'the list is read again')
+})
+
 test('on a phone the list\'s own buttons stand in the gear, first', () => {
   device.phone = true
   const { given } = listScreen({ rows: [{ id: 1, name: 'One' }], list: '<list><header><button name="pack" type="object" string="Pack"/></header><field name="name"/></list>' })

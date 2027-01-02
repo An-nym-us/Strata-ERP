@@ -72,7 +72,7 @@ const find = (node, wanted) => (wanted(node) ? node : (node.children || []).map(
 const said = (node) => textOf(node).replace(/\s+/gu, ' ').trim()
 
 // Opens a record in a form of `arch`: { root, asked: what the server was asked for the counts, smart: the buttons' component }.
-async function openForm({ arch = FORM, values = { name: 'WH/1', state: 'done', trips: 4 }, counts = {}, recordId = 5, inWindow = false, refuse = false } = {}) {
+async function openForm({ arch = FORM, values = { name: 'WH/1', state: 'done', trips: 4 }, counts = {}, windows, recordId = 5, inWindow = false, refuse = false } = {}) {
   const it = { asked: [], done: [], root: {} }
   api.model = async (model, action, body) => {
     if (action === 'linked_counts') {
@@ -80,7 +80,7 @@ async function openForm({ arch = FORM, values = { name: 'WH/1', state: 'done', t
       if (refuse) {
         throw new Error('no')
       }
-      return { counts }
+      return { counts, windows }
     }
     return { get_views: () => ({ fields: FIELDS, may: { create: true, write: true, unlink: true }, views: { form: { id: 3, arch } } }), read: () => ({ records: values ? [{ id: body.ids[0], ...values }] : [] }), default_get: () => ({ values }), onchange: () => ({ value: {} }), 'call/begin': () => ({ result: null }) }[action]()
   }
@@ -137,6 +137,13 @@ test('they stand above the form with their counts, asked for with one question, 
   assert.equal(said(it.root).split('Moves').length, 2, 'once on the screen')
   const header = find(it.root, (node) => (node.children || []).some((one) => one.tag === 'button' && said(one) === 'Validate'))
   assert.ok(!said(header).includes('Moves'), 'what changes the state stays in its own row')
+})
+
+test('a window its view says to count is asked for in the same question and shows its number', async () => {
+  const arch = FORM.replace('<button type="object" name="begin"', '<button type="action" name="15" counts="1" string="Late"/><button type="action" name="16" string="All"/>$&')
+  const it = await openForm({ arch, counts: { 'trip.move.trip_id': { count: 3, more: false } }, windows: { 15: { count: 10000, more: true } } })
+  assert.deepEqual(it.words(), ['3 Moves', 'Scrap', '4 Trips', '10,000+ Late', 'All', 'New Trip'])
+  assert.deepEqual([it.asked.length, it.asked[0].links, it.asked[0].windows], [1, ['trip.move.trip_id', 'trip.scrap.trip_id'], [15]])
 })
 
 test('one that is hidden now is neither drawn nor counted, and a new or missing record has none at all', async () => {

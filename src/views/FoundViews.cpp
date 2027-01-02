@@ -7,6 +7,7 @@
 #include "views/DefaultViews.h"
 #include "views/InheritedViews.h"
 #include "views/LinkedButtons.h"
+#include "views/ServerButtons.h"
 #include "views/ViewForUser.h"
 #include "views/ViewMarks.h"
 #include "views/ViewTexts.h"
@@ -125,6 +126,7 @@ namespace Strata::Core
 		ForgetMarks(Top);
 		ForgetRoles(Top);
 		RemoveHidden(Reader, Top, Model);
+		NumberServerActions(System, Top, *Model);
 		FinishForClient(Top, Model);
 		if (bForm)
 		{

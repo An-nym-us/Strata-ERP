@@ -25,14 +25,15 @@ import { smartButtons } from './smart-buttons.js'
 import { print, printing } from '../documents/printing.js'
 import PrintButton from '../documents/PrintButton.vue'
 import { boundTo, followAction, linkedAction, openAction } from '../shared/actions.js'
+import { isAgreed } from '../shared/agreed.js'
 import { withCurrencies } from '../shared/money.js'
 import { attempt, flashSaved, forgetCurrencies, forgetPictures, loadAction, notify, rememberName, selfMayHaveChanged, showWarning, state, sure } from '../shared/store.js'
 import { t } from '../shared/texts.js'
 import { questions } from '../shared/newest.js'
 import { partFor } from '../shared/own-parts.js'
 import { valuesAsShown } from '../shared/shown-values.js'
-import { depthOfTrail, listOf, madeHere, routeOf, sameScreen, startsWith, typedBefore, wayBack, withLink, withRecord } from '../shared/trail.js'
-import { fieldNames, offered } from '../views/views.js'
+import { depthOfTrail, listOf, madeHere, routeOf, sameScreen, standingBelow, startsWith, typedBefore, wayBack, withLink, withRecord } from '../shared/trail.js'
+import { askedByPress, fieldNames, isDoing, offered } from '../views/views.js'
 import { findAll } from '../views/xml.js'
 import { givenForLife } from '../shared/for-life.js'
 import DialogBox from '../shared/DialogBox.vue'
@@ -649,6 +650,8 @@ export default {
       }
       return fromLink.value.length > 0
     }
+    // Saves what was typed before something else is done with the record. Gives whether that can go on.
+    const isKept = async () => !waitsForSave() && ((!dirty.value && Boolean(form.id)) || Boolean(await save()))
 
     // What the kinds of buttons do that call no method: an action is opened, or the chatter asked for a letter.
     async function openNext(asking) {
@@ -681,7 +684,8 @@ export default {
         back()
       }
     }
-    // A button of the view: <button name="confirm" type="object"/> calls the model's method on this record; type="email" has the
+    // A button of the view: <button name="confirm" type="object"/> calls the model's method on this record, and
+    // name="ir.actions.server,12" runs that action on it, as its entry of the Actions menu does; type="email" has the
     // chatter get a letter ready, to be read and sent there; special="cancel"
     // drops what was typed and special="save" keeps it, each closing a window it stands in.
     async function press(node) {
@@ -689,7 +693,7 @@ export default {
         discard()
         return
       }
-      if (node.attrs.confirm && !(await sure(node.attrs.confirm, node.attrs.string || t('Go on')))) {
+      if (!(await isAgreed(node.attrs))) {
         return
       }
       if (waitsForSave() || ((dirty.value || !form.id) && !(await save()))) {
@@ -699,11 +703,11 @@ export default {
         emit('done')
         return
       }
-      if (OPENS.has(node.attrs.type)) {
+      if (OPENS.has(node.attrs.type) && !isDoing(node)) {
         await OPENS.get(node.attrs.type)(node.attrs)
         return
       }
-      const told = await attempt(() => askRecord(`call/${encodeURIComponent(node.attrs.name)}`))
+      const told = await attempt(() => askRecord(...askedByPress(node.attrs)))
       if (told === null) {
         return
       }
@@ -721,23 +725,59 @@ export default {
       await followAction(told && told.result, told ? { ...opening(), reload: loadOrLeave } : opening())
     }
 
-    // A button for lines of the record that were ticked: their own model's method, once what was typed is saved. A window
-    // stays, and is read again, unless the method has something to open.
-    async function pressLines(node, linked, ids) {
-      if (node.attrs.confirm && !(await sure(node.attrs.confirm, node.attrs.string || t('Go on')))) {
-        return
-      }
-      if (waitsForSave() || ((dirty.value || !form.id) && !(await save()))) {
-        return
-      }
-      const told = await attempt(() => api.model(linked, `call/${encodeURIComponent(node.attrs.name)}`, { ids }))
+    // What a button for these lines asks of their own model, a method or a kept action. A window stays, and is read again, unless
+    // that has something to open. `line`: { model, id } where it is for one alone, which that is then opened from.
+    async function askLines({ attrs }, linked, ids, line = null) {
+      const [what, body] = askedByPress(attrs)
+      const told = await attempt(() => api.model(linked, what, { ...body, ids }))
       if (told && inWindow && told.result && told.result.type) {
-        emit('done', told.result)
+        emit('done', { ...told.result, line })
         return
       }
-      // What was typed while the method ran stays, and the person is told that the record changed.
+      // What was typed while it ran stays, and the person is told that the record changed.
       const reload = () => (dirty.value ? (newer.value = { who: '' }) : (inWindow ? load : opening().reload)())
-      await followAction(told && told.result, { ...opening(), reload })
+      await followAction(told && told.result, { ...(line ? standingBelow(opening(), linked, line.id) : opening()), reload })
+    }
+    // A button for lines of the record that were ticked, once what was typed is saved.
+    async function pressLines(node, linked, ids) {
+      if ((await isAgreed(node.attrs)) && (await isKept())) {
+        await askLines(node, linked, ids)
+      }
+    }
+    // Finds a new line of the field `name` once the record is saved: of the lines it has by then and did not have before, the one in
+    // the line's place, as they are made in the order they stand in. Gives its id, or 0 where there are more or fewer new ones than
+    // were sent, as a method of the model made or dropped some: nothing is done to a line nobody chose.
+    function finderOf(name, line) {
+      const before = new Set(form.values[name] || [])
+      const made = form.lines[name].filter((one) => !one.id && !one.removed)
+      const place = made.indexOf(line)
+      return async () => {
+        // asked once: which line was made is found at the press, and nothing of it is drawn
+        const got = await attempt(() => api.model(model, 'read', { ids: [form.id], fields: [name] }))
+        const added = idsOf(got?.records[0]?.[name] || []).filter((id) => !before.has(id)).sort((one, other) => one - other)
+        return added.length === made.length ? added[place] : 0
+      }
+    }
+    // A button in the row of one line of the field `name`. A line that was not saved yet is saved first, with the record.
+    async function pressLine(node, linked, name, line) {
+      if (!(await isAgreed(node.attrs))) {
+        return
+      }
+      const find = line.id ? () => line.id : finderOf(name, line)
+      if (!(await isKept())) {
+        return
+      }
+      const id = await find()
+      if (!id) {
+        notify(t('The line is saved, and nothing else was done. Press the button again.'))
+        return
+      }
+      if (isDoing(node)) {
+        await askLines(node, linked, [id], { model: linked, id })
+        return
+      }
+      const next = await attempt(() => loadAction(Number(node.attrs.name)))
+      await (next && (inWindow ? emit('done', { ...next, line: { model: linked, id } }) : openAction(next, standingBelow(opening(), linked, id))))
     }
     function onchange(name) {
       const asked = version.value
@@ -781,7 +821,7 @@ export default {
     // One screen deeper: the record a link field points at. What was typed here is saved
     // first, as in Odoo, so that nothing is lost and the way back finds the record as left.
     async function openLink(linked, id) {
-      if (waitsForSave() || ((dirty.value || !form.id) && !(await save()))) {
+      if (!(await isKept())) {
         return
       }
       const from = props.trail.record === 'new' ? withRecord(props.trail, form.id) : props.trail
@@ -797,6 +837,7 @@ export default {
       press,
       refresh: () => (dirty.value ? null : load()), // a widget changed the record on the server: read again, unless something is typed here
       pressLines,
+      pressLine,
       openLink: inWindow ? null : openLink,
     })
     provide('form', form)

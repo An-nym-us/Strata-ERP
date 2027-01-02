@@ -8,6 +8,7 @@
 #include "models/ModelClass.h"
 #include "views/InheritedViews.h"
 #include "views/LinkedButtons.h"
+#include "views/ViewForUser.h"
 #include "views/ViewMarks.h"
 
 #include <pugixml.hpp>
@@ -18,6 +19,17 @@
 
 namespace Strata::Core
 {
+
+	// The view an element stands in: the nearest one around it, as a list written inside a field is one of its own.
+	inline pugi::xml_node ScreenOf(const pugi::xml_node& Node)
+	{
+		pugi::xml_node Screen = Node.parent();
+		while (!Screen.empty() && !IsSubview(Screen.name())) // untested (without "!Screen.empty()"): the outermost element of every kind of view there is is one
+		{
+			Screen = Screen.parent();
+		}
+		return Screen;
+	}
 
 	// The view being checked, and for whom. What is wrong with it is told with the marks of the element that is (ViewMarks.h).
 	class FChecking
@@ -44,6 +56,12 @@ namespace Strata::Core
 		[[noreturn]] void Lacks(const pugi::xml_node& Node, const std::string& What) const
 		{
 			ViewLacks(*View, What, MarksOf(Node));
+		}
+
+		// Where the view is kept, and the kept records its buttons name.
+		[[nodiscard]] Strata::FEnv Env() const
+		{
+			return View->Env();
 		}
 
 		// The field, or the link of another model, that an element names; none where there is none. For the changes being edited

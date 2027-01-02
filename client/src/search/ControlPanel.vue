@@ -41,7 +41,7 @@ export default {
     const kinds = computed(() => search.kinds.map((each) => ({ kind: each, label: names[each] || each })))
     const views = computed(() => [{ title: '', items: kinds.value.map((one) => ({ label: one.label, kind: one.kind, on: one.kind === search.kind, run: () => search.switchTo(one.kind) })) }])
     const { list, may, documents, printers } = search.screens
-    const ways = computed(() => alwaysThere(search.screens[search.kind]))
+    const ways = computed(() => alwaysThere(search.screens[search.kind], search.action.names))
     const dialog = ref('') // 'import' or 'export' while it is open
     const what = ref(null) // what is exported: the records picked, or all that the search finds
     const start = list ? listColumns(list, search.fields).map((column) => column.name) : []

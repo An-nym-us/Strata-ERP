@@ -89,6 +89,11 @@
   min-width: var(--tap);
 }
 
+/* The buttons of a row stand side by side too, each as wide as its target. */
+:root.is-touch .btn.row-button {
+  min-width: var(--tap);
+}
+
 /* What only shows something takes no press from what it stands on. */
 :root.is-touch :is(.stars:not(.may), .state:has(> .state-mark:disabled)) {
   pointer-events: none;

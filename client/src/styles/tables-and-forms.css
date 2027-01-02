@@ -863,6 +863,31 @@ select:disabled {
   white-space: nowrap;
 }
 
+/* The buttons of one row, in a cell no wider than they are, and no higher than a row of a long table. */
+.grid .row-act {
+  width: 1%;
+  padding-top: 0;
+  padding-bottom: 0;
+  white-space: nowrap;
+}
+
+.row-buttons {
+  display: inline-flex;
+  gap: 6px;
+  cursor: default;
+}
+
+.btn.row-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+
 /* The buttons for the lines ticked, over them. */
 .lines-acts {
   display: flex;

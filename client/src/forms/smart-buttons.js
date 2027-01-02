@@ -24,12 +24,15 @@ function fieldsIn(node, fields, values) {
   return (node.children || []).filter((one) => one.tag && !holds(one.attrs.invisible, values)).flatMap((one) => (one.tag === 'field' ? (fields[one.attrs.name] ? [one] : []) : fieldsIn(one, fields, values)))
 }
 
+// Whether a button shows how many records its window has for the record: counts="1", beside the number of a window.
+export const isWindowCounted = ({ type, name, counts }) => type === 'action' && counts === '1' && /^\d+$/u.test(name || '')
+
 // What a button says: { count, value, words, countsNone }. `count` is the number as text, '' where the button has none or it is not known
 // yet; `value` the number itself, for counting to it; `countsNone`: it counts records, and there are none. A quantity of nothing
-// (On Hand) is not that: it says something. `counts`: what the server counted, by link (ServerLinked.cpp).
+// (On Hand) is not that: it says something. `counts`: what the server counted, by link and by window (ServerLinked.cpp).
 export function saidBy(node, fields, values, counts) {
   const { attrs } = node
-  if (attrs.type === 'linked') {
+  if (attrs.type === 'linked' || isWindowCounted(attrs)) {
     const got = counts[attrs.name]
     return { count: got ? `${formatNumber(got.count)}${got.more ? '+' : ''}` : '', value: got && !got.more ? got.count : null, words: attrs.string || attrs.name, countsNone: Boolean(got) && got.count === 0 }
   }

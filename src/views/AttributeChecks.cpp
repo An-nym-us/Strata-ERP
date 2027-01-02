@@ -7,7 +7,6 @@
 #include "models/Field.h"
 #include "models/ModelClass.h"
 #include "views/ViewChecking.h"
-#include "views/ViewForUser.h"
 
 #include <pugixml.hpp>
 
@@ -407,7 +406,7 @@ namespace Strata::Core
 
 	bool SaysHowScreensBehave(std::string_view Arch)
 	{
-		static constexpr auto Names = std::to_array<std::string_view>({"default_order", "default_group_by", "duplicate", "can_open", "precision", "options", "sum", "avg", "width", "web_ribbon", "bg_color"});
+		static constexpr auto Names = std::to_array<std::string_view>({"default_order", "default_group_by", "duplicate", "can_open", "precision", "options", "sum", "avg", "width", "web_ribbon", "bg_color", "ir.actions.", "counts"});
 		return std::ranges::any_of(Names, [Arch](std::string_view Name)
 		{ return HasPart(Arch, Name); });
 	}
@@ -461,12 +460,7 @@ namespace Strata::Core
 		}
 		if (Of.Wrote(Node, "name"))
 		{
-			pugi::xml_node Screen = Node.parent();
-			while (!Screen.empty() && !IsSubview(Screen.name())) // untested (without "!Screen.empty()"): the outermost element of every kind of view there is is one
-			{
-				Screen = Screen.parent();
-			}
-			if (std::string_view(Screen.name()) != "form")
+			if (std::string_view(ScreenOf(Node).name()) != "form")
 			{
 				Of.Fail(Node, "<widget name=\"web_ribbon\"> stands on a form only");
 			}

@@ -4,7 +4,7 @@
 // the other model's own list view. With editable="bottom" the lines are typed
 // in place and saved with the record. A new line starts with what the field's context gives it
 // (context="{'default_location_id': location_id}"). The buttons in the list's <header> are for the
-// lines ticked, as those of a list of its own are for the rows picked there. A grip (widget="handle") puts a line elsewhere:
+// lines ticked, as those of a list of its own are for the rows picked there; one among its columns is for its line alone. A grip (widget="handle") puts a line elsewhere:
 // the lines' numbers follow and are saved with the record. On a phone the lines are cards, as the
 // records of a list are, and one is typed in on a sheet of its own (X2manyRow.vue).
 import { computed, inject, markRaw, nextTick, onMounted, reactive } from 'vue'
@@ -17,12 +17,12 @@ import { isMany, isNumber } from '../shared/format.js'
 import { formatNumber } from '../server/moments.js'
 import { currenciesOfRecord, sharedCurrency, withCurrencies } from '../shared/money.js'
 import { attempt, currencyOf, loadViews, showWarning } from '../shared/store.js'
-import { holds, written } from '../views/pyexpr.js'
+import { written } from '../views/pyexpr.js'
 import { gripIn, movedTo, numbersInOrder, withoutGrip } from '../lists/row-order.js'
 import { useShownColumns } from '../lists/shown-columns.js'
 import { totalOfLines, totalText, totalledBy, wordsOfTotal } from '../lists/totals.js'
 import { widthOf } from '../lists/cut-text.js'
-import { columnsInUse, listColumns, offered, rowNames } from '../views/views.js'
+import { columnsInUse, forTicked, listColumns, offered, rowCells, rowNames } from '../views/views.js'
 import { t } from '../shared/texts.js'
 import CardTotals from '../lists/CardTotals.vue'
 import ColumnsMenu from '../lists/ColumnsMenu.vue'
@@ -143,10 +143,9 @@ export default {
         nextTick().then(() => (state.added = 0)) // its sheet opens once: not again when the lines are drawn anew
         showWarning(warning)
       })
-    const buttons = computed(() => {
-      const header = state.arch && state.arch.children.find((node) => node.tag === 'header')
-      return (header ? header.children : []).filter((node) => node.tag === 'button' && node.attrs.type === 'object' && !holds(node.attrs.invisible, parentNames.value))
-    })
+    const buttons = computed(() => forTicked(state.arch, parentNames.value))
+    const cells = computed(() => rowCells(state.arch, columns.value, parentNames.value, props.readonly)) // the columns shown, and the buttons between them
+    const run = (node, line) => form.pressLine(node, props.field.model, name.value, line)
     const saved = computed(() => lines.value.filter((line) => line.id).map((line) => line.id))
     const picked = computed(() => state.ticked.filter((id) => saved.value.includes(id)))
     const tick = (id) => (state.ticked = state.ticked.includes(id) ? state.ticked.filter((one) => one !== id) : [...state.ticked, id])
@@ -178,8 +177,8 @@ export default {
     })
     const totalUnder = (column) => totals.value.find((one) => one.name === column.name)
     // What the lines are to X2manyRow.vue, drawn as a row or as a card.
-    const kept = computed(() => ({ change, columns: columns.value, fields: state.fields, beside: beside.value, passed: passed.value, model: props.field.model, editable: canEdit.value, removable: state.may.unlink === true }))
-    return { form, state, device, card, kept, columns, optional, chosen, toggleColumn, lines, grip, moveLine, putBack, keepOrder, canEdit, beside, buttons, saved, picked, tick, tickAll, press, add, remove, totals, totalUnder, widthOf, isNumber, formatNumber, t }
+    const kept = computed(() => ({ change, run, cells: cells.value, columns: columns.value, fields: state.fields, beside: beside.value, passed: passed.value, model: props.field.model, editable: canEdit.value, removable: state.may.unlink === true }))
+    return { form, state, device, card, kept, cells, columns, optional, chosen, toggleColumn, lines, grip, moveLine, putBack, keepOrder, canEdit, beside, buttons, saved, picked, tick, tickAll, press, add, remove, totals, totalUnder, widthOf, isNumber, formatNumber, t }
   },
 }
 </script>
@@ -201,7 +200,7 @@ export default {
           <tr>
             <th v-if="grip" class="grip-cell" />
             <th v-if="buttons.length" class="check"><input type="checkbox" :checked="saved.length > 0 && picked.length === saved.length" :disabled="!saved.length" :aria-label="t('Select all')" @change="tickAll"></th>
-            <FieldCard v-for="column in columns" :key="column.name" tag="th" :class="{num: isNumber(column.field), narrow: column.width}" :style="widthOf(column)" :field="column.field" :attrs="column.node.attrs" :model="field.model">{{ column.label }}</FieldCard>
+            <template v-for="{key, column} in cells" :key="key"><FieldCard v-if="column" tag="th" :class="{num: isNumber(column.field), narrow: column.width}" :style="widthOf(column)" :field="column.field" :attrs="column.node.attrs" :model="field.model">{{ column.label }}</FieldCard><th v-else class="row-act" /></template>
             <th v-if="canEdit" class="line-x" />
           </tr>
         </thead>
@@ -209,7 +208,7 @@ export default {
           <X2manyRow v-for="line in lines" :key="line.key" v-bind="kept" :line="line" @remove="remove(line)"><td v-if="grip" class="grip-cell"><RowGrip @move="moveLine(line, $event)" @keep="keepOrder" @back="putBack" /></td><td v-if="buttons.length" class="check" @click.stop><input v-if="line.id" type="checkbox" :checked="picked.includes(line.id)" :aria-label="t('Select')" @change="tick(line.id)"></td></X2manyRow>
         </tbody>
         <tfoot v-if="totals.length">
-          <tr><td v-if="grip" /><td v-if="buttons.length" /><td v-for="column in columns" :key="column.name" :class="{num: isNumber(column.field)}"><template v-if="totalUnder(column)"><span class="total-words">{{ totalUnder(column).words }}</span> {{ totalUnder(column).text }}</template></td><td v-if="canEdit" /></tr>
+          <tr><td v-if="grip" /><td v-if="buttons.length" /><td v-for="{key, column} in cells" :key="key" :class="{num: column && isNumber(column.field)}"><template v-if="column && totalUnder(column)"><span class="total-words">{{ totalUnder(column).words }}</span> {{ totalUnder(column).text }}</template></td><td v-if="canEdit" /></tr>
         </tfoot>
       </table>
     </div>

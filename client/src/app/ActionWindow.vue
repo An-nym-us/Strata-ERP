@@ -8,7 +8,7 @@ import { useRoute } from 'vue-router'
 import { followAction } from '../shared/actions.js'
 import { state, sure } from '../shared/store.js'
 import { t } from '../shared/texts.js'
-import { standingOn, withLink } from '../shared/trail.js'
+import { standingBelow } from '../shared/trail.js'
 import DialogBox from '../shared/DialogBox.vue'
 import FormView from '../forms/FormView.vue'
 
@@ -28,16 +28,12 @@ export default {
     const standing = () => {
       const { how, action, screens } = props.shown
       const id = form.value ? form.value.form.id : 0
-      if (!id || screens.transient) {
-        return how
-      }
-      const { trail, query = {} } = how
-      return trail && how.id
-        ? { ...how, id, trail: withLink(standingOn(trail, how.id), action.res_model, id) }
-        : { ...how, id, trail: { action: action.res_model, record: id, links: [], from: null }, query: query.m ? { m: query.m } : {} }
+      return !id || screens.transient ? how : standingBelow(how, action.res_model, id)
     }
+    // `line` of what comes next: { model, id } where a button of one of the record's lines was pressed.
     const done = (next) => {
-      const how = standing()
+      const line = next && next.line
+      const how = line ? standingBelow(standing(), line.model, line.id) : standing()
       close()
       return followAction(next, how)
     }

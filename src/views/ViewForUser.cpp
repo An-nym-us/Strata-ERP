@@ -8,6 +8,7 @@
 #include "models/Registry.h"
 #include "records/Environment.h"
 #include "views/LinkedButtons.h"
+#include "views/ServerButtons.h"
 #include "views/ViewChanger.h"
 #include "views/WholeXml.h"
 
@@ -481,9 +482,13 @@ namespace Strata::Core
 				return Link.Owner != nullptr && !IsLinkShown(Env, Link);
 			}
 
-			// Whether it is a button to a window that is not there for the user: pressing it would only say so (789).
+			// Whether it is a button to a window, or of a server action, that is not there for the user: pressing it would only say so (789).
 			[[nodiscard]] bool IsButtonToHidden(const pugi::xml_node& Node) const
 			{
+				if (const std::optional<std::string_view> Action = ServerActionIn(Node))
+				{
+					return IsHiddenServerAction(Env, *Model, *Action);
+				}
 				return std::string_view(Node.name()) == "button" && std::string_view(Node.attribute("type").value()) == "action" && IsHiddenWindow(Env, Node.attribute("name").value());
 			}
 

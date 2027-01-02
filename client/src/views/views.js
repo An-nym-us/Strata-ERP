@@ -67,10 +67,47 @@ export function listColumns(arch, fields, names = {}) {
 export const firstOrder = (arch) =>
   ((arch && arch.attrs.default_order) || '').split(',').map((one) => one.trim().replace(/\s+asc$/iu, '').replace(/\s+desc$/iu, ' desc')).filter(Boolean).join(', ')
 
+// The number of the kept server action a button runs (name="ir.actions.server,12"); 0 for any other button.
+export const serverActionOf = ({ type, name }) => (type === 'action' ? Number(/^ir\.actions\.server,\s*(\d+)\s*$/u.exec(name || '')?.[1] || 0) : 0)
+// Whether a button does something to the records themselves, by a method of their model or a kept action, and opens no window of its own.
+export const isDoing = ({ attrs }) => attrs.type === 'object' || serverActionOf(attrs) > 0
+// What such a button asks the server for, beside the records it is pressed for: the request, and what it says.
+export const askedByPress = (attrs) => (serverActionOf(attrs) ? ['run_action', { action: serverActionOf(attrs) }] : [`call/${encodeURIComponent(attrs.name)}`, {}])
+
+// The buttons of the bar over a list, without those that `isHidden` says of their condition.
+const barButtons = (arch, isHidden) => ((arch && arch.children.find(({ tag }) => tag === 'header')?.children) || []).filter(({ tag, attrs }) => tag === 'button' && !isHidden(attrs.invisible))
 // The windows a list or a board leads to from above its records, whether any are picked or not: buttons of its <header> marked
-// display="always", as in Odoo. The server leaves out those whose window is not the person's (ViewForUser.cpp).
-export const alwaysThere = (arch) =>
-  ((arch && arch.children.find(({ tag }) => tag === 'header')?.children) || []).filter(({ tag, attrs }) => tag === 'button' && attrs.type === 'action' && attrs.display === 'always')
+// display="always", as in Odoo. The server leaves out those whose window is not the person's (ViewForUser.cpp). `names`: what a
+// condition may ask for there, where no record is (uid, context); one that asks for more hides nothing.
+export const alwaysThere = (arch, names = {}) => barButtons(arch, (condition) => written(condition, names, false)).filter((node) => node.attrs.type === 'action' && node.attrs.display === 'always' && !isDoing(node))
+// Those that do something to the records picked in a list.
+export const forPicked = (arch, names) => barButtons(arch, (condition) => written(condition, names, false)).filter(isDoing)
+// The same over the lines of a record, whose values a condition asks for as parent.state.
+export const forTicked = (arch, names) => barButtons(arch, (condition) => holds(condition, names)).filter(isDoing)
+
+// The cells of a list's rows in the order of its view: { key, column } for each of `columns`, and { key, buttons } for the buttons
+// that stand between them, neighbours in one. `names`: as listColumns has them. In a list that is `onlyRead` a button opens a
+// window or is not there.
+export function rowCells(arch, columns, names = {}, onlyRead = false) {
+  const cells = []
+  const isThere = (node) => ['object', 'action'].includes(node.attrs.type) && !(onlyRead && isDoing(node)) && !holds(node.attrs.column_invisible, names) && !['1', 'True'].includes(node.attrs.invisible)
+  for (const node of arch ? arch.children : []) {
+    const column = columns.find((one) => one.node === node)
+    const last = cells.at(-1)
+    if (column) {
+      cells.push({ key: column.name, column })
+    } else if (node.tag === 'button' && isThere(node)) {
+      if (last && last.buttons) {
+        last.buttons.push(node)
+      } else {
+        cells.push({ key: `buttons ${cells.length}`, buttons: [node] })
+      }
+    }
+  }
+  return cells
+}
+// The buttons of a row all in one, for a card.
+export const buttonsIn = (cells) => cells.flatMap((cell) => cell.buttons || [])
 
 // The fields a list has to ask for to draw its columns.
 export const columnNames = (columns) => columns.map((column) => column.name)

@@ -85,6 +85,7 @@ import ReferenceField from './fields/ReferenceField.vue'
 import RibbonMark from './forms/RibbonMark.vue'
 import RoleRights from './people/RoleRights.vue'
 import RolesPicker from './people/RolesPicker.vue'
+import RowButtons from './lists/RowButtons.vue'
 import RowEditor from './lists/RowEditor.vue'
 import RowSheet from './lists/RowSheet.vue'
 import RuleGroup from './search/RuleGroup.vue'
@@ -123,7 +124,7 @@ export const parts = {
   ListCards, ListPages, ListView, LowBar, Many2manyCheckboxes, Many2manyTags, Many2oneField, MenuDrop, NotesPanel, OwnMailbox, PeopleBox,
   PercentBox, PictureField, PivotOpen, PivotView, PressCard, ProgressBar, RadioChoice, RecordCard, RecordCount, RecordPopover,
   ReferenceField, RibbonMark, RoleRights, RolesPicker,
-  RowEditor, RowSheet, RuleGroup, SavedSearch, SearchBox, SearchPanel, SettingsView, ShareRing, SmallBars, SmartButtons, StageBar, StatIcon,
+  RowButtons, RowEditor, RowSheet, RuleGroup, SavedSearch, SearchBox, SearchPanel, SettingsView, ShareRing, SmallBars, SmartButtons, StageBar, StatIcon,
   SwitchButton, TileStrip, TimeBar, TotalCell, UserAccess, ValueLink, ViewIcon, X2manyList, X2manyRow,
 }
 
