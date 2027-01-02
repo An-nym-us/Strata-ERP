@@ -203,6 +203,13 @@ namespace
 		{ return Studio::IsSettable(Records, One.Field) && Studio::CanBecome(Records, One.Field, One.Value); });
 	}
 
+	// The records of a model, for whoever `Env` works for.
+	FRecordset RecordsOf(const FEnv& Env, const FRecordset& Model)
+	{
+		const std::string Name = Studio::TextIn(Model, "model"); // first: which of the two is asked before the other must not be open
+		return Env[Name];
+	}
+
 	// ---- the engine's rows ----
 
 	// The rows Studio made for one model, by the names it finds them again by. What was written before and is not written again goes with
@@ -227,7 +234,7 @@ namespace
 		// review: the roles stand on the row people see and on each below it, as the engine asks each of them when it runs
 		void Write(const FOwnAction& Action, int64_t Turn, const std::vector<st_id>& Roles)
 		{
-			const FRecordset Records = System[Studio::TextIn(Model, "model")];
+			const FRecordset Records = RecordsOf(System, Model);
 			std::vector<st_id> Steps;
 			for (size_t Nth = 0; Action.Set.size() > 1 && Nth < Action.Set.size(); ++Nth)
 			{
@@ -308,7 +315,7 @@ namespace
 	// a row without roles is for everybody. `Model`: under Sudo.
 	void WriteActions(const FRecordset& Model, const std::vector<FOwnAction>& Actions)
 	{
-		const FRecordset Records = Model.Env()[Studio::TextIn(Model, "model")];
+		const FRecordset Records = RecordsOf(Model.Env(), Model);
 		FActionRows Rows(Model);
 		int64_t Turn = FirstTurn;
 		for (const FOwnAction& Action : Actions)
@@ -360,7 +367,7 @@ void FStudioActionVersion::RequireEditor_Implementation(int64_t Model)
 void FStudioActionVersion::CheckContent_Implementation(int64_t Model, std::string_view Content)
 {
 	RequireEditor(Model);
-	const FRecordset Records = Env()[Studio::TextIn(ModelOf(Env().Sudo(), Model), "model")]; // access: as above; the records are asked as whoever publishes
+	const FRecordset Records = RecordsOf(Env(), ModelOf(Env().Sudo(), Model)); // access: as above; the records are asked as whoever publishes
 	for (const FOwnAction& Action : ActionsIn(Content))
 	{
 		Studio::RequireRoles(Env(), Action.Roles);
