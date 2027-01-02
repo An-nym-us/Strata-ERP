@@ -33,6 +33,7 @@ import { rename } from './naming.js'
 import { isMade, isPaper, keyOf, nodeAt, parentsOf, pickable, placeOf, samePlace, withoutMade } from './places.js'
 import { arranged, asNode, homeOfNew, putIn, siteFor } from './placing.js'
 import { hideHere } from './pointing.js'
+import { daysLost } from './searching.js'
 import { seers } from './seen.js'
 import { wishes } from './wishes.js'
 
@@ -172,6 +173,7 @@ function buttonsOf(screen) {
 export function side() {
   const KINDS = { field: t('Field'), group: t('Group'), page: t('Tab'), button: t('Button'), notebook: t('Tabs'), separator: t('Heading'), sheet: t('Sheet'), header: t('Top bar'), form: t('Whole form'), list: t('Whole list'), kanban: t('Whole board'), card: t('Card'), footer: t('Bottom of the card'), search: t('Search'), filter: t('Filter'), box: t('Smart buttons') }
   const LABELS = { form: t('Form'), list: t('List'), kanban: t('Board'), graph: t('Chart'), pivot: t('Pivot table'), calendar: t('Calendar'), gantt: t('Timeline'), search: t('Search') }
+  const IN_SEARCH = { names: { ...KINDS, separator: t('Line between filters') }, pictures: { ...PICTURES, separator: 'line' } } // where a heading is none
   const NEW = { group: { string: t('New group') }, page: { string: t('New tab') }, separator: { string: t('New heading') } }
   const screen = reactive({}) // filled below: its parts are made for it first
   const documents = documentsOf(screen, call)
@@ -188,6 +190,8 @@ export function side() {
   })
   const { needsOf, askNeeds } = asker(screen, neededBy)
   const viewers = seers(screen)
+  // Which windows start with a filter of this search; where that cannot be learnt nothing is said of it.
+  const startsNow = () => call('filters_at_start', [draft.thing]).then(JSON.parse, () => [])
 
   // ---- what comes after Studio's changes ----
 
@@ -258,6 +262,7 @@ export function side() {
     texts: [], // those a letter can begin with, in the same way
     letters: '', // why no letter can be written here: 'mail' or 'messages', '' for no such reason
     linked: [], // the smart buttons the engine makes by itself, each with the window it opens: [{ name, action }]
+    starts: [], // the windows that start with a filter of this search: [{ filter: its name, window: what it is called }]
     labels: {}, // what the fields of other models are called: model -> name -> label (learnLabels)
     version: 0, // goes up when the screen is drawn anew
     onCanvas: null, // while it is drawn: { isDrawn(node), isFromRight() }, by pointing.js
@@ -292,6 +297,7 @@ export function side() {
       const shipped = await lookOf([])
       const arch = await lookOf(draft.content).catch(() => leaveOutLost(draft.content))
       documents.begin()
+      Object.assign(screen, { names: KINDS, pictures: PICTURES, starts: [], ...(kind === 'search' ? { ...IN_SEARCH, starts: await startsNow() } : {}) })
       Object.assign(screen, { shipped, state: draft.state, model: action.res_model, fields: views.fields, record, roles })
       const later = await laterOf(arch, draft.content)
       await attempt(() => Promise.all([buttons.learnWork([...draft.content, ...(draft.published.content || [])]), known.learnLines(shipped)]))
@@ -358,7 +364,7 @@ export function side() {
     },
     // Puts a new element ({ tag, name }) in; without a place after what is picked, else at the end of the first thing it may be
     // in. `more`: attributes it starts with.
-    add(element, where = '', at = null, more = isPaper(screen.arch) ? {} : NEW[element.tag]) {
+    add(element, where = '', at = null, more = isPaper(screen.arch) || screen.kind === 'search' ? {} : NEW[element.tag]) {
       const made = { ...element }
       delete made.into // the list a new column is for: that is said by where it is put
       const site = at ? { where, at } : siteFor(screen, element, more)
@@ -434,10 +440,10 @@ export function side() {
       if (screen.kind === 'document') {
         return documents.nameOf(node, home)
       }
-      const labelOf = (one) => one.attrs.string || (one.tag === 'field' && known.fieldOf(one)?.label) || (one.tag === 'filter' && one.attrs.name) || ''
+      const labelOf = (one) => one.attrs.string || (one.tag === 'field' && known.fieldOf(one)?.label) || (one.tag === 'filter' && (screen.fields[one.attrs.date]?.label || one.attrs.name)) || ''
       const own = node ? labelOf(node) : ''
       const inside = node && !own && home.tag !== 'field' ? walk(node, ['field']).find((one) => one.tag === 'field' && labelOf(one)) : null
-      return own || (inside ? t('{0} with "{1}"', KINDS[home.tag], labelOf(inside)) : home.tag === 'field' ? fieldsAt(home)[home.name]?.label || home.name : KINDS[home.tag])
+      return own || (inside ? t('{0} with "{1}"', KINDS[home.tag], labelOf(inside)) : home.tag === 'field' ? fieldsAt(home)[home.name]?.label || home.name : screen.names[home.tag])
     },
     nameNow: (home) => screen.nameAt(home, screen.nodeOf(home)),
     areGone: (roles) => areGone(roles, screen.roles),
@@ -456,7 +462,8 @@ export function side() {
       }
       // What a chart or a board is drawn by was said already.
       const isOther = (changes) => (FIGURES[screen.kind] ? staying(screen.kind, changes) : changes)
-      return [...looked, ...whole, ...sentences(isOther(screen.homes), isOther(before), nameOf, screen.roleName, screen.deed, saidOnScreens({ call: nameOf, fieldsFor: fieldsAt, fields: screen.fields }))]
+      const lost = screen.kind === 'search' ? daysLost(screen, before) : []
+      return [...looked, ...whole, ...lost, ...sentences(isOther(screen.homes), isOther(before), nameOf, screen.roleName, screen.deed, saidOnScreens({ call: nameOf, fieldsFor: fieldsAt, fields: screen.fields }))]
     },
     whenSeen: () => (screen.kind === 'document' ? t('The next time somebody prints it. What was printed stays as it is.') : ''),
     async published() {

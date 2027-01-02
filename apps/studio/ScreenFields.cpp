@@ -369,6 +369,14 @@ std::vector<Studio::FLinkedButton> Studio::LinkedButtonsOn(const std::string& Ar
 	return Out;
 }
 
+bool Studio::AreFiltersByRules(const std::string& Arch, const std::string& Name)
+{
+	pugi::xml_document Document;
+	Load(Document, Arch);
+	const std::string Filter = "//filter[@name='" + Name + "']";
+	return !Document.select_node(Filter.c_str()).node().empty() && Document.select_node((Filter + "[not(string(@domain)) or @date]").c_str()).node().empty();
+}
+
 bool Studio::HasBox(const std::string& Arch)
 {
 	pugi::xml_document Document;

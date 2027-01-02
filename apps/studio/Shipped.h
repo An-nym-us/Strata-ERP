@@ -17,7 +17,7 @@ struct FStudioMade : Strata::TModel<FStudioMade>
 	static constexpr bool _abstract = true;
 
 	// All there is, as JSON: {"mark": tells this list from a later one,
-	//  "kinds": [{"kind": "screens", "documents", "menus", "apps", "dashboards" or "automations",
+	//  "kinds": [{"kind": "screens", "documents", "menus", "apps", "dashboards", "automations" or "actions", one for each model,
 	//             "things": [{"view", or "id" of what is no screen, "name", "type": the kind of a screen, "author" and "on" of what is published,
 	//                         "versions": how many were published, "state": empty, or "draft", "taken_down" or "off", "opens": where the editor
 	//                         opens it, "screens/47.list", empty for nowhere}], 200 at the most, "more": how many are left out}],

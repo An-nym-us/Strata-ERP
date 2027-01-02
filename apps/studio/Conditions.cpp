@@ -173,6 +173,14 @@ namespace Studio
 		}
 	} // namespace
 
+	void RequireHeld(bool bHold)
+	{
+		if (!bHold)
+		{
+			throw FError(LOCTEXT("LimitsNotYet", "Limits of links are not possible yet."));
+		}
+	}
+
 	FValue PlainValue(const FDocument& Value)
 	{
 		if (const auto* const Text = Value.get_ptr<const std::string*>())

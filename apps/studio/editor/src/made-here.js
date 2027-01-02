@@ -13,6 +13,7 @@ export const KINDS = {
   apps: { label: t('Own apps'), icon: 'box', back: ['studio.app', 'put_app_back'] },
   dashboards: { label: t('Dashboards'), icon: 'bars', back: ['studio.dashboard', 'put_dashboard_back'] },
   automations: { label: t('Automations'), icon: 'flow', back: ['studio.automation', 'switch_automation', true] },
+  actions: { label: t('Entries in the menu Actions'), icon: 'tick', versions: 'studio.action.version' },
 }
 
 const ask = async (method, args) => JSON.parse(await api.call('studio.made', [], method, args))

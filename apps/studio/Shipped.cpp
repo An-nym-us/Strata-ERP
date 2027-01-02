@@ -36,7 +36,7 @@ namespace
 {
 	constexpr size_t MostLines = 200;   // of one kind, for one request
 	constexpr size_t MostAtOnce = 2000; // things taken back in one transaction
-	constexpr std::string_view ScreenVersions = "studio.screen", AppVersions = "studio.app.version";
+	constexpr std::string_view ScreenVersions = "studio.screen", AppVersions = "studio.app.version", ActionVersions = "studio.action.version";
 
 	// One thing somebody made, or arranged.
 	struct FMadeThing
@@ -91,6 +91,16 @@ namespace
 	FRecordset AutomationsMade(const FEnv& System)
 	{
 		return Base::Search(System["studio.automation"], FDomain());
+	}
+	// The models somebody made entries in the menu "Actions" for, or has a draft of them.
+	FRecordset ModelsWithActions(const FEnv& System)
+	{
+		FRecordset Models = System["ir.model"];
+		for (const FRecordset&& Version : Base::Search(System[ActionVersions], FDomain{{.Field = "state", .OperatorCode = ST_NE, .Value = "past"}}))
+		{
+			Models = Models | Version.Related("model_id");
+		}
+		return Models;
 	}
 
 	// ---- what people call it ----
@@ -200,13 +210,14 @@ namespace
 	};
 
 	// In the order they are shown in, which is that of their turns as well (KeepEveryTurn).
-	constexpr std::array<FMadeKind, 6> EveryKind{{
+	constexpr std::array<FMadeKind, 7> EveryKind{{
 		{"screens", "screens", ScreenVersions, false, 6, ScreensArranged, NameOfScreen, NeverOut, ShipAgain},
 		{"documents", "screens", ScreenVersions, true, 5, DocumentsMade, NameOfDocument, OutOfPrintMenu, TakeOutOfPrintMenu},
 		{"menus", "apps", AppVersions, false, 3, MenusArranged, NameOfMenu, NeverOut, ShipAgain},
 		{"apps", "apps", AppVersions, true, 2, AppsMade, NameDrafted, AppDown, TakeAppDown},
 		{"dashboards", "dashboards", "studio.dashboard.version", true, 1, DashboardsMade, NameDrafted, DashboardDown, TakeDashboardDown},
 		{"automations", "automations", "studio.automation.version", true, 4, AutomationsMade, NameKept, SwitchedOff, SwitchOff},
+		{"actions", "screens", ActionVersions, false, 7, ModelsWithActions, NameKept, NeverOut, ShipAgain},
 	}};
 
 	// Those whose side is shown to whoever `Env` works for.
@@ -392,7 +403,8 @@ namespace
 		// Empty for a screen that no window in the menus leads the caller to.
 		std::string WayTo(const FMadeKind& Kind, const FRecordset& Thing)
 		{
-			const std::string Found = Kind.Versions == ScreenVersions ? WayToScreen(Thing) : std::to_string(Thing.Id());
+			const std::string Arranged = Kind.Versions == ScreenVersions ? WayToScreen(Thing) : std::to_string(Thing.Id());
+			const std::string Found = Kind.Versions == ActionVersions ? WayToRecords(Studio::TextIn(Thing, "model")) : Arranged;
 			return Found.empty() ? Found : std::string(Kind.Side) + "/" + Found;
 		}
 
@@ -426,6 +438,19 @@ namespace
 			}
 			const FRecordset Named = Window.Related(bSearch ? "search_view_id" : "view_id");
 			return !Named.IsEmpty() && Studio::TextIn(Named, "type") == Type ? Named.Id() : UsualScreen(Studio::TextIn(Window, "res_model"), Type);
+		}
+
+		// The list of some records, where the entries in their menu "Actions" are arranged.
+		std::string WayToRecords(const std::string& Model)
+		{
+			for (const Studio::FOpenable& One : Windows)
+			{
+				if (Studio::TextIn(One.Window, "res_model") == Model && ShownBy(One.Window, "list") != 0)
+				{
+					return std::to_string(One.Window.Id()) + ".list";
+				}
+			}
+			return {};
 		}
 
 		// "47" for a form, "47.list", and "47.paper.12" for a document (screens/side.js of the editor).
@@ -562,8 +587,9 @@ namespace
 
 	// Waits until nobody else arranges anything that was made here. Before any of it is read (KeepToOneself), so that the things are
 	// only searched for: what is made after that is not in the list the caller was shown, and stops them by its mark.
-	// review: the order of the turns: screens, which have one together, then apps, dashboards and automations, each by its number. Nobody
-	// who keeps one of them waits for one before it: publishing an app or a dashboard takes the turn of no screen
+	// review: the order of the turns: screens, which have one together, then apps, dashboards, automations and the actions of each model,
+	// each by its number. Nobody who keeps one of them waits for one before it: publishing an app, a dashboard or actions takes the turn
+	// of no screen
 	void KeepEveryTurn(const FEnv& Env, const std::vector<const FMadeKind*>& Kinds)
 	{
 		std::set<std::string_view> Kept;

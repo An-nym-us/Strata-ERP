@@ -4,10 +4,10 @@
 import { walk } from '@client/views/xml.js'
 import { added, isCount, newName, rolesLast, withoutIdle } from './changes.js'
 import { siteOnPaper } from './paper.js'
-import { holdsIn, isMade, isPaper, parentsOf, placeOf, searchList, tagOf } from './places.js'
+import { filterAttrs, holdsIn, isMade, isPaper, parentsOf, placeOf, searchList, tagOf } from './places.js'
 
 // A new element as if it stood on the screen already. `more`: attributes it starts with.
-export const asNode = (element, more = {}) => ({ ...element, attrs: { name: element.name, ...more, ...(element.group_by ? { context: `{'group_by': '${element.group_by}'}` } : {}), ...(element.does === 'linked' ? { class: 'oe_stat_button' } : {}) }, children: [] })
+export const asNode = (element, more = {}) => ({ ...element, attrs: { name: element.name, ...more, ...filterAttrs(element), ...(element.does === 'linked' ? { class: 'oe_stat_button' } : {}) }, children: [] })
 export const homeOfNew = (changes, element) => changes.findLast((one) => one.do === 'add' && one.new.name === element.name).what
 
 // What a new element stands in, brought along where the screen has none.
@@ -29,12 +29,13 @@ function placeOnForm(screen, node) {
 // Where a new element goes by itself: [where, at]; `at` is null where the screen has no place for it.
 function placeFor(screen, element, more) {
   const node = asNode(element, more)
+  const picked = screen.pickedNode()
   if (screen.kind === 'search') {
-    // After the last of its own list.
-    const last = walk(screen.arch, ['field']).findLast((one) => ['field', 'filter'].includes(one.tag) && searchList(one) === searchList(node))
+    // After the last of its own list; a line after the filter that is picked.
+    const isOfList = (one) => ['field', 'filter'].includes(one.tag) && searchList(one) === searchList(node)
+    const last = node.tag === 'separator' && picked && isOfList(picked) ? picked : walk(screen.arch, ['field']).findLast(isOfList)
     return last ? ['after', screen.homeOf(last)] : ['inside', screen.homeOf(screen.arch)]
   }
-  const picked = screen.pickedNode()
   if (isPaper(screen.arch)) {
     const site = siteOnPaper(screen.arch, parentsOf(screen.arch), picked, node)
     return site ? [site.where, screen.homeOf(site.at)] : []

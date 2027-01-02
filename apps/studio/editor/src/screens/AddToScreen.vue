@@ -13,6 +13,7 @@ import { foundFields, partWords } from '../kit/known-words.js'
 import { useSide } from '../kit/own-side.js'
 import ButtonWork from './ButtonWork.vue'
 import NewFilter from './NewFilter.vue'
+import SearchParts from './SearchParts.vue'
 import { newName } from './changes.js'
 import { isKept, pictureFor } from './fields.js'
 import { fieldsOn } from './places.js'
@@ -27,7 +28,7 @@ const PARTS = { separator: 'words', group: 'group', page: 'tab', button: 'button
 
 export default {
   name: 'AddToScreen',
-  components: { ButtonWork, NewFilter, PanelPart, StudioIcon },
+  components: { ButtonWork, NewFilter, PanelPart, SearchParts, StudioIcon },
 
   setup(_props, { expose }) {
     expose({})
@@ -91,6 +92,7 @@ export default {
   </PanelPart>
   <ButtonWork v-if="making" @close="making = null" @done="addButton" />
   <button v-if="screen.kind === 'search'" type="button" class="st-choice" @click="isMaking = true"><StudioIcon name="plus" />{{ t('New filter...') }}</button>
+  <SearchParts v-if="screen.kind === 'search'" />
   <NewFilter v-if="isMaking" :model="screen.model" @close="isMaking = false" @add="addFilter" />
   <label class="st-find"><StudioIcon name="search" /><input v-model="find" type="text" :placeholder="t('Find a field')"></label>
   <p v-if="!fields.length && !groupings.length" class="st-hint">{{ find ? t('No field is called that.') : t('Every field is on it.') }}</p>

@@ -1,12 +1,13 @@
 <script>
-// What a screen can be searched by, laid out to be arranged: the fields that typed words are looked for in, the filters and the
-// groupings, each as it is called in the search box.
+// What a screen can be searched by, laid out to be arranged: the fields that typed words are looked for in, the filters with the lines
+// that part them, and the groupings, each as it is called in the search box.
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { t } from '@client/shared/texts.js'
 import StudioIcon from '../kit/StudioIcon.vue'
 import { walk } from '@client/views/xml.js'
 import { searchList } from './places.js'
+import { filtersOn, isLine, reachWords } from './searching.js'
 
 const LISTS = [
   { key: 'field', title: t('Typed words are looked for in'), icon: 'search', none: t('Nothing: typing finds no records.') },
@@ -26,15 +27,17 @@ export default {
     const drawn = inject('drawn')
     const root = ref(null)
     const isUsed = (node) => node.tag === 'filter' || (node.tag === 'field' && props.fields[node.attrs.name]?.searchable && WORDS.includes(props.fields[node.attrs.name].type))
-    const lists = computed(() => LISTS.map((list) => ({ ...list, nodes: walk(props.arch, ['field']).filter((node) => isUsed(node) && searchList(node) === list.key) })))
-    const labelOf = (node) => node.attrs.string || (node.tag === 'field' && props.fields[node.attrs.name].label) || node.attrs.name
+    const nodesOf = (key) => (key === 'filter' ? filtersOn(props.arch) : walk(props.arch, ['field']).filter((node) => isUsed(node) && searchList(node) === key))
+    const lists = computed(() => LISTS.map((list) => ({ ...list, nodes: nodesOf(list.key) })))
+    const hasLines = computed(() => filtersOn(props.arch).some(isLine))
+    const labelOf = (node) => node.attrs.string || props.fields[node.tag === 'field' ? node.attrs.name : node.attrs.date]?.label || node.attrs.name
     onMounted(() => {
       drawn.set('search', { node: props.arch, elements: [root.value] })
       const nodes = lists.value.flatMap((list) => list.nodes)
       root.value.querySelectorAll('.st-chip').forEach((element, at) => drawn.set(`search ${at}`, { node: nodes[at], elements: [element] }))
     })
     onBeforeUnmount(() => [...drawn.keys()].filter((key) => String(key).startsWith('search')).forEach((key) => drawn.delete(key)))
-    return { root, lists, labelOf }
+    return { root, lists, hasLines, isLine, labelOf, reachWords, t }
   },
 }
 </script>
@@ -42,7 +45,11 @@ export default {
 <template>
   <div ref="root" class="st-search">
     <section v-for="list in lists" :key="list.key"><h3><StudioIcon :name="list.icon" :size="15" />{{ list.title }}</h3>
-      <div v-for="(node, at) in list.nodes" :key="at" class="st-chip">{{ labelOf(node) }}</div>
+      <p v-if="list.key === 'filter' && hasLines" class="st-hint">{{ t('Of filters on the same side of a line, any one is enough. Across a line, both must hold.') }}</p>
+      <template v-for="(node, at) in list.nodes" :key="at">
+        <div v-if="isLine(node)" class="line st-chip"><span>{{ t('and') }}</span></div>
+        <div v-else class="st-chip">{{ labelOf(node) }}<small v-if="node.attrs.date">{{ reachWords(node.attrs) }}</small></div>
+      </template>
       <p v-if="!list.nodes.length" class="st-hint">{{ list.none }}</p></section>
   </div>
 </template>

@@ -56,6 +56,9 @@ export function whenAt(changes, what, attribute) {
 }
 // `when` as whenAt gives it; without one it is as the app has it.
 export const withWhen = (changes, what, attribute, when) => put(changes, { do: 'when', what, attribute, ...when }, saysOf(attribute), !when)
+// The conditions of an app's own filter, and which records a link offers; without any it is as the app has it.
+export const withRules = (changes, what, conditions) => put(changes, { do: 'rules', what, conditions }, (one) => one.do === 'rules', !conditions)
+export const withLimit = (changes, what, conditions) => put(changes, { do: 'limit', what, conditions }, (one) => one.do === 'limit', !conditions)
 export const rolesAt = (changes, what) => changes.find((one) => isRoles(one) && isAbout(one, what))?.roles || []
 // Puts these roles in the place of those `rolesAt` gives. What an app took along may leave more lists of them on an element, each
 // asked beside the others: those stay, and are shown one after the other as the one before is taken away.
@@ -251,6 +254,8 @@ export const saidOnScreens = ({ call, fieldsFor, fields }) => (usual) => {
       const said = [call(one.what), screenRules.rulesWords(one.rules, fieldsFor(one.what), one.any)]
       return { invisible: t('{0} is shown only when {1}', ...said), required: t('{0} has to be filled in when {1}', ...said), readonly: t('{0} can only be read when {1}', ...said) }[one.attribute]
     },
+    rules: (one) => t('{0} finds other records', call(one.what)),
+    limit: (one) => t('{0} offers only some records', call(one.what)),
     bar: (one) => (one.field ? `${t('A bar over each column: {0}', labelOf(one.field))}${one.sum ? `, ${t('added up: {0}', labelOf(one.sum))}` : ''}` : t('The bar over each column taken off')),
     set: (one) => {
       const { attribute, value, what } = one

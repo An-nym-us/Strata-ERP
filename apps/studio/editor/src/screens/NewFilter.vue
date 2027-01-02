@@ -21,8 +21,8 @@ export default {
   name: 'NewFilter',
   components: { DialogBox, RuleGroup },
   directives: { focus },
-  // unnamed: only the rules are asked for; undated: no days in words, "the last 7 days"; go: what the last button says; conditions: to be changed
-  props: { model: String, title: { type: String, default: '' }, unnamed: Boolean, undated: Boolean, go: { type: String, default: '' }, conditions: { type: Array, default: null } },
+  // unnamed: only the rules are asked for; undated: no days in words; go: what the last button says; conditions: to be changed; unread: they are no rules
+  props: { model: String, title: { type: String, default: '' }, unnamed: Boolean, undated: Boolean, go: { type: String, default: '' }, conditions: { type: Array, default: null }, unread: Boolean },
   emits: ['close', 'add'],
 
   setup(props, { emit, expose }) {
@@ -31,12 +31,12 @@ export default {
     const group = reactive(newGroup())
     const name = ref('')
     const found = ref(null)
-    const isUnread = ref(false) // there are conditions no rule can show
     const given = () => props.conditions // as they are when the window opens
+    const isUnread = ref(false) // there are conditions no rule can show
     attempt(async () => {
       fields.value = searchableFields(await fieldsOf(props.model))
       const read = given() && (await rulesFrom(given(), fields.value, fieldsOf))
-      isUnread.value = Boolean(given()) && !read
+      isUnread.value = props.unread || (Boolean(given()) && !read)
       if (read) {
         Object.assign(group, read)
       } else if (fields.value.length) {

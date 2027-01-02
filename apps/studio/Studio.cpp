@@ -6,6 +6,7 @@
 #include "Editor.h"
 #include "Layer.h"
 #include "Needs.h"
+#include "OwnActions.h"
 #include "Paper.h"
 #include "Screen.h"
 #include "Shipped.h"
@@ -20,6 +21,7 @@ STRATA_APP()
 {
 	App.Register<FStudioVersion, FStudioScreen, FStudioButton, FStudioView, FStudioModule, FStudioNotice, FStudioSide, FStudioNeed>();
 	App.Register<FStudioApp, FStudioAppVersion, FStudioEntry, FStudioMenu, FStudioRole>();
+	App.Register<FStudioAction, FStudioActionVersion, FStudioActionRole>();
 	App.Register<FStudioDashboard, FStudioDashboardVersion>();
 	App.Register<FStudioAutomation, FStudioAutomationVersion, FStudioSequence, FStudioMade>();
 	App.Route("/api/studio/sides", ST_ROUTE_USER, [](FEnv Env, const FRouteRequest&, FRouteReply& Reply)
@@ -31,8 +33,9 @@ STRATA_APP()
 	{ Studio::AnswerDashboard(Env, Request, Reply); });
 	App.Route("/studio", ST_ROUTE_PUBLIC, [](FEnv, const FRouteRequest& Request, FRouteReply& Reply)
 	{ Studio::AnswerFile(StudioEditorFiles(), "/studio", Request, Reply); });
-	// The layers and the documents made here are views of Studio's making, and the windows of its buttons and the entries in the
-	// menus are its own as well, which no file of its names: they go with it, and every screen and every menu is as shipped.
+	// The layers and the documents made here are views of Studio's making, and the windows of its buttons, the entries in the menus and
+	// those in the menus "Actions" are its own as well, which no file of its names: they go with it, and every screen and every menu is
+	// as shipped.
 	App.OnUninstall([](FEnv Env)
 	{
 		const FRecordset Views = Env.Sudo()["ir.ui.view"];
@@ -44,6 +47,7 @@ STRATA_APP()
 		Studio::DropDashboards(Env);
 		Studio::DropApps(Env);
 		Studio::DropButtons(Base::Search(Env.Sudo()["studio.button"], FDomain()));
+		Studio::DropActions(Env);
 		Studio::DropNotices(Env);
 	});
 }

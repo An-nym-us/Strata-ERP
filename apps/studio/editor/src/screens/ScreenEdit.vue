@@ -16,19 +16,22 @@ import ButtonWork from './ButtonWork.vue'
 import FieldLook from './FieldLook.vue'
 import FilterRules from './FilterRules.vue'
 import LineColumns from './LineColumns.vue'
+import LinkLimit from './LinkLimit.vue'
 import OnlyWhen from './OnlyWhen.vue'
+import OwnActions from './OwnActions.vue'
 import ScreenSettings from './ScreenSettings.vue'
+import SearchPicked from './SearchPicked.vue'
 import { partName, partsOf } from '@client/charts/measures.js'
 import { hiddenBy, isTouched, madeAs, remade, rolesAt, withAttribute, withRoles } from './changes.js'
 import { useChoosing } from './choosing.js'
 import { pictureFor } from './fields.js'
-import { isOpen as isOpenAt, mayBeCalled, shippedOf } from './naming.js'
+import { isHidable, isOpen as isOpenAt, mayBeCalled, shippedOf } from './naming.js'
 import { isStudios, keyOf } from './places.js'
 import { stepsOfPicked } from './pointing.js'
 
 export default {
   name: 'ScreenEdit',
-  components: { ButtonLook, ButtonWork, FieldLook, FilterRules, LineColumns, OnlyWhen, PanelPart, PanelPick, PanelRoles, PanelSwitch, PanelText, PickList, ScreenSettings, StudioIcon },
+  components: { ButtonLook, ButtonWork, FieldLook, FilterRules, LineColumns, LinkLimit, OnlyWhen, OwnActions, PanelPart, PanelPick, PanelRoles, PanelSwitch, PanelText, PickList, ScreenSettings, SearchPicked, StudioIcon },
 
   setup(_props, { expose }) {
     expose({})
@@ -143,7 +146,7 @@ export default {
     // What is hidden cannot be clicked any more: it is picked from a list.
     const hidden = computed(() => hiddenBy(screen.homes))
     const touched = computed(() => isTouched(screen.homes, screen.picked))
-    return { screen, head, choose, pictureFor, showAgain, seen, rules, setRules, node, field, work, isChoosing, setWork, say, setAsk, calendar, setPart, hasSettings, canSum, sum, words, asksRoles, set, typeName, named, isOpen, finder, roles, setRoles, steps, touched, hidden, isStudios, keyOf, t }
+    return { screen, head, choose, pictureFor, showAgain, seen, rules, setRules, node, field, work, isChoosing, setWork, say, setAsk, calendar, setPart, hasSettings, canSum, sum, words, asksRoles, set, typeName, named, isOpen, finder, roles, setRoles, steps, touched, hidden, isHidable, isStudios, keyOf, t }
   },
 }
 </script>
@@ -155,6 +158,7 @@ export default {
     <PickList :things="screen.standing()" @pick="choose(() => screen.pick($event.node))" />
     <PanelPart v-if="hidden.length" :title="screen.kind === 'search' ? t('Taken off') : t('Hidden')"><p class="st-hint">{{ t('Nobody sees these. Choose one to show it again.') }}</p>
       <button v-for="home in hidden" :key="keyOf(home)" type="button" class="st-choice" @click="showAgain(home)">{{ screen.nodeOf(home) ? screen.nameNow(home) : screen.nameAt(home) }}</button></PanelPart>
+    <OwnActions v-if="['list', 'form'].includes(screen.kind)" />
   </template>
   <template v-else>
     <header ref="head" class="st-head" tabindex="-1"><StudioIcon :name="field ? pictureFor(field) : screen.pictures[node.tag] || 'form'" :size="20" /><b>{{ screen.nameNow(screen.picked) }}</b><span class="st-kind">{{ screen.names[screen.picked.tag] }}</span></header>
@@ -173,7 +177,9 @@ export default {
     <ButtonLook />
     <ButtonWork v-if="isChoosing && work" :work="work" @close="isChoosing = false" @done="setWork" />
     <FilterRules v-if="rules" :key="keyOf(screen.picked)" :model="screen.model" :conditions="rules" @remake="setRules" />
+    <SearchPicked />
     <PanelPick v-if="calendar" :label="t('By')" :model-value="calendar.part" :choices="calendar.choices" listed @update:model-value="setPart" />
+    <LinkLimit />
     <OnlyWhen />
     <PanelSwitch v-if="canSum" :model-value="Boolean(node.attrs.sum)" :label="t('Total under the column')" @update:model-value="sum" />
     <FieldLook />
@@ -185,7 +191,7 @@ export default {
     </PanelPart>
     <footer class="st-acts">
       <button v-for="step in steps" :key="step.key" type="button" class="st-button" :disabled="step.off" @click="step.run()"><StudioIcon :name="step.icon" />{{ step.label }}</button>
-      <button v-if="screen.kind === 'search' && node.tag !== 'search'" type="button" class="st-button" @click="screen.takeOff()"><StudioIcon name="trash" />{{ t('Take it off') }}</button>
+      <button v-if="screen.kind === 'search' && isHidable(screen, node)" type="button" class="st-button" @click="screen.takeOff()"><StudioIcon name="trash" />{{ t('Take it off') }}</button>
       <button v-if="touched && !(screen.kind === 'search' && screen.picked.added)" type="button" class="st-button" @click="screen.putBack()"><StudioIcon :name="screen.picked.added ? 'trash' : 'undo'" />{{ screen.picked.added ? t('Take it off') : t('Put it back') }}</button>
     </footer>
   </template>

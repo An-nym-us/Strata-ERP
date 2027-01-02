@@ -15,9 +15,12 @@ export function isOpen(screen, home, thing) {
   return !later.has(thing) && !later.has('gone') && !(home?.lines && later.has('inside'))
 }
 
+// A line between the filters of a search has no words, and one of an app stays: it can be moved to the end, where it parts nothing.
+const isLineOf = (screen, node) => screen.kind === 'search' && node.tag === 'separator'
+const isToStay = (screen, node) => node.tag === 'search' || (isLineOf(screen, node) && !screen.homeOf(node)?.added)
 // On a card a field stands without a label, and a button has words.
-const isCallable = (screen, node) => CALLED.includes(node.tag) && (screen.kind === 'kanban' ? node.tag === 'button' : screen.kind !== 'document')
-const isHidable = (screen, node) => (screen.kind === 'search' ? node.tag !== 'search' : screen.kind !== 'document' && HIDDEN.includes(node.tag))
+const isCallable = (screen, node) => CALLED.includes(node.tag) && !isLineOf(screen, node) && (screen.kind === 'kanban' ? node.tag === 'button' : screen.kind !== 'document')
+export const isHidable = (screen, node) => (screen.kind === 'search' ? !isToStay(screen, node) : screen.kind !== 'document' && HIDDEN.includes(node.tag))
 export const mayBeCalled = (screen, node) => isCallable(screen, node) && isOpen(screen, screen.homeOf(node), 'string')
 export const mayBeHidden = (screen, node) => isHidable(screen, node) && isOpen(screen, screen.homeOf(node), 'invisible')
 

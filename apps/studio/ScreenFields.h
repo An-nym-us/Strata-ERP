@@ -81,6 +81,9 @@ namespace Studio
 	// Those of the form itself, in their order; what is within a field is another record's.
 	std::vector<FLinkedButton> LinkedButtonsOn(const std::string& Arch);
 
+	// Whether a search has a filter of this name, a plain one, and every one it has goes by conditions and by no date.
+	bool AreFiltersByRules(const std::string& Arch, const std::string& Name);
+
 	// Whether a form has a box of smart buttons of its own.
 	bool HasBox(const std::string& Arch);
 
