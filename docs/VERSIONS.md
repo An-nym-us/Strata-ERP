@@ -207,4 +207,4 @@ Since 2026-12-22:
 
 **New settings**
 
-`allow_unsafe_start`, `apps_allowed`, `apps_read_once`, `apps_trust_folder`, `db_maxconn`, `db_restore_password`, `db_restore_user`, `db_sslrootcert`, `demo_disk_mb`, `files_free_mb`, `files_most_mb`, `limit_memory_all_mb`, `limit_time_batch`, `limit_time_cpu_cron`, `limit_time_request`, `limit_time_restore`, `mail_connections`, `mail_inside_addresses`, `mail_refused_addresses`, `public_demo`
+`allow_unsafe_start`, `apps_allowed`, `apps_read_once`, `apps_trust_folder`, `db_maxconn`, `db_read_hosts`, `db_restore_password`, `db_restore_user`, `db_sslrootcert`, `demo_disk_mb`, `files_free_mb`, `files_most_mb`, `limit_memory_all_mb`, `limit_time_batch`, `limit_time_cpu_cron`, `limit_time_request`, `limit_time_restore`, `mail_connections`, `mail_inside_addresses`, `mail_refused_addresses`, `public_demo`
