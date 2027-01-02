@@ -728,7 +728,8 @@ namespace
 			CHECK_EQ(Context(R"({"filters_on": ["mine", "late"], "filters_off": ["mine"]})"), With("late", false)); // both: off
 			CHECK_EQ(Context(R"({"filters_on": ["mine"]})").at("search_default_mine"), 1);
 			const std::string Longest(64, 'n');
-			CHECK_EQ(Context(R"({"filters_on": [")" + Longest + "\"]}"), With(Longest, true));
+			const std::string AsksForLongest = R"({"filters_on": [")" + Longest + "\"]}"; // beside the check: cl 19.44 misreads it within one
+			CHECK_EQ(Context(AsksForLongest), With(Longest, true));
 			for (const std::string& Wrong : {R"({"filters_on": [")" + Longest + "n\"]}", std::string(R"({"filters_on": ["", "a b", "a'b", "a-b", "a.b", "\u00e9", 5, null, ["late"]]})"), std::string(R"({"filters_on": "late", "filters_off": "mine"})"), std::string(R"({"filters_on": {"a": "late"}, "filters_off": null})")})
 			{
 				CHECK_EQ(Context(Wrong), Shipped);
