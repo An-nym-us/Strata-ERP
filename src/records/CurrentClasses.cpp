@@ -52,6 +52,13 @@ namespace Strata::Core
 		// SetClassesFollower's, with what guards it.
 		struct FGivenFollower
 		{
+			FGivenFollower() = default;
+			FGivenFollower(const FGivenFollower&) = delete;
+			FGivenFollower& operator=(const FGivenFollower&) = delete;
+			FGivenFollower(FGivenFollower&&) = delete;
+			FGivenFollower& operator=(FGivenFollower&&) = delete;
+			~FGivenFollower() = default;
+
 			std::mutex Mutex{};
 			FClassesFollower Follow{};
 		};
