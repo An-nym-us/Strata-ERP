@@ -235,10 +235,10 @@ namespace Strata::Network
 			Wanted.ai_family = AF_UNSPEC;
 			Wanted.ai_socktype = SOCK_STREAM;
 			addrinfo* Found = nullptr;
-			// A name under localhost is this computer and nobody is asked about it (RFC 6761): some systems answer it
-			// themselves, others ask the network.
+			// localhost and every name under it is this computer and nobody is asked about it (RFC 6761): some systems answer it
+			// themselves, others ask the network, for "localhost." with its dot too.
 			const std::string Name = ComparedName(Host);
-			const bool bThisComputer = Name.ends_with(".localhost"); // untested: Windows 10 answers these by itself; GitHub's Windows Server, where the tests run too, does not
+			const bool bThisComputer = Name == "localhost" || Name.ends_with(".localhost"); // untested: Windows 10 answers these by itself; GitHub's Windows Server and a Linux container, where the tests run too, do not
 			if (getaddrinfo(bThisComputer ? "localhost" : Host.c_str(), std::to_string(Port).c_str(), &Wanted, &Found) != 0)
 			{
 				return Out;
