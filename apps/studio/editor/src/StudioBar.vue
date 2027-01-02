@@ -61,7 +61,9 @@ export default {
 
     const isMenuOpen = ref(false)
     const opener = ref(null)
-    const more = computed(() => behindMore(gone.value, { redo: redo.value, sides: places.value, devices: devices.value, looks: looks.value }))
+    // For whoever arranges screens: the server tells nobody else what was made here.
+    const made = computed(() => (props.sides.some((one) => one.key === 'screens') ? [{ key: 'made', icon: 'numbers', label: t('Everything made here...'), isOn: false, run: () => emit('ask', 'made') }] : []))
+    const more = computed(() => behindMore(gone.value, { redo: redo.value, sides: places.value, devices: devices.value, looks: looks.value, always: made.value }))
     // The keyboard goes back to the button the menu came from.
     const closeMenu = async () => {
       isMenuOpen.value = false

@@ -508,13 +508,14 @@ namespace
 	std::map<std::string, std::map<std::string, std::vector<FJsonDoc>>> EveryMethod()
 	{
 		std::map<std::string, std::map<std::string, std::vector<FJsonDoc>>> Out{
-			{"studio.app", {{"begin_app", {1}}, {"make_app", {"{}"}}, {"menu_of_app", {1}}, {"own_apps", {}}, {"screens_for_apps", {}}, {"take_app_away", {1, "x"}}}},
+			{"studio.app", {{"begin_app", {1}}, {"make_app", {"{}"}}, {"menu_of_app", {1}}, {"own_apps", {}}, {"put_app_back", {1}}, {"screens_for_apps", {}}, {"take_app_away", {1, "x"}}, {"take_app_down", {1}}}},
 			{"studio.app.version", {{"fitting", {1, "{}"}}}},
 			{"studio.automation", {{"make_automation", {"x", "sale.order"}}, {"models_for_automations", {}}, {"own_automations", {}}, {"remove_automation", {1, "x"}}, {"rename_automation", {1, "x"}}, {"steps_for_automation", {1}}, {"switch_automation", {1, false}}, {"try_automation", {1, "{}", 1}}}},
 			{"studio.automation.version", {}},
 			{"studio.dashboard", {{"copy_dashboard", {1, "x"}}, {"make_dashboard", {"{}"}}, {"own_dashboards", {}}, {"places_for_dashboards", {}}, {"put_dashboard_back", {1}}, {"take_dashboard_away", {1, "x"}}, {"take_dashboard_down", {1}}}},
 			{"studio.dashboard.version", {{"lost_in_dashboard", {1, "{}"}}}},
 			{"studio.entry", {}},
+			{"studio.made", {{"made_here", {}}, {"take_all_back", {"x"}}}},
 			{"studio.screen", {{"after", {1, "[]"}}, {"button_choices", {1}}, {"drop_printed_document", {1}}, {"fitting", {1, "[]"}}, {"look", {1, "[]"}}, {"make_printed_document", {"res.partner", "x"}}, {"needed_by", {1, "[]"}}, {"printed_documents", {"res.partner"}}, {"roles", {}}, {"screens_to_open", {1}}, {"written", {1, "[]"}}}}};
 		for (const char* const Versions : {"studio.app.version", "studio.automation.version", "studio.dashboard.version", "studio.screen"})
 		{
@@ -744,7 +745,7 @@ namespace
 			const FJsonDoc Content = OwnApp("Rentals", {Entry("orders")});
 			const int64_t App = World.Made(Content);
 			CHECK_EQ(MenuFor(World.Admin, "Rentals"), std::string("-"));
-			CHECK_EQ(World.Said(World.Of(World.Admin, "own_apps")).dump(), FJsonDoc::array({{{"id", App}, {"name", "Rentals"}, {"picture", "app-bike"}, {"root", 0}}}).dump());
+			CHECK_EQ(World.Said(World.Of(World.Admin, "own_apps")).dump(), FJsonDoc::array({{{"id", App}, {"name", "Rentals"}, {"picture", "app-bike"}, {"root", 0}, {"state", "draft"}}}).dump());
 			CHECK_EQ(World.Said(World.OfVersion(World.Admin, "work_on", {App}))["draft"]["content"].dump(), Content.dump());
 			// Another administrator is told nothing of it.
 			CHECK_EQ(World.Of(World.Ada, "own_apps").Body["result"], "[]");

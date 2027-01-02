@@ -77,7 +77,7 @@ export function added(changes, element, where, at, more = {}) {
 
 // The bar at the top and the box of smart buttons come along with the first button put in them, and nobody asked for them by
 // themselves.
-const comesAlong = (home) => Boolean(home.added) && ['header', 'box'].includes(home.tag)
+export const comesAlong = (home) => Boolean(home.added) && ['header', 'box'].includes(home.tag)
 
 // What an element was made as, null for one that is an app's own or the engine's.
 const isAdded = (one) => one.do === 'add' && !isCount(one)
@@ -136,7 +136,10 @@ export function asBefore(changes, before, home) {
   const isOfIt = (one) => !isCount(one) && ((isAbout(one, home) && (home.added || one.do !== 'move')) || (isLost && isAbout(one, holder)) || wentAlong(one))
   return rolesLast([...changes.filter((one) => !isOfIt(one)), ...before.filter(isOfIt)])
 }
-export const hiddenBy = (changes) => changes.filter((one) => one.do === 'remove' || (one.do === 'set' && one.attribute === 'invisible' && one.value === '1')).map((one) => one.what)
+const isHiding = (one) => one.do === 'remove' || (one.do === 'set' && one.attribute === 'invisible' && one.value === '1')
+export const hiddenBy = (changes) => changes.filter(isHiding).map((one) => one.what)
+// Whether fewer people see what it is about: nobody, or those with a role alone.
+export const isKeeping = (one) => isRoles(one) || isHiding(one)
 // What is taken off is for nobody: its roles would be said of an element that is not there.
 export const without = (changes, what) => rolesLast([...changes.filter((one) => !isRoles(one) || !isAbout(one, what)), { do: 'remove', what }])
 // Says something else of a new element, where it is made: what a filter of Studio's own groups by, what a button opens. What is

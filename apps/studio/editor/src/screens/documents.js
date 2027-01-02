@@ -23,10 +23,11 @@ export function documentsOf(screen, call) {
   }
 
   const documents = reactive({
-    list: null, // [{ view, name, own, published }], null where there are no records to print
+    list: null, // [{ view, name, own, published, down: whether it was taken out of the Print menu }], null where there are no records to print
     // The document that is arranged now.
     current: computed(() => (screen.kind === 'document' && documents.list?.find((one) => one.view === screen.draft.thing)) || null),
-    isNew: computed(() => Boolean(documents.current?.own) && !screen.draft.published.number), // nobody can print it yet
+    // Nobody can print it: it was not published yet, or was taken out of the Print menu, where publishing puts it again.
+    isNew: computed(() => Boolean(documents.current?.own) && (!screen.draft.published.number || Boolean(documents.current.down))),
 
     async learn(model, isKept = true) {
       documents.list = isKept ? JSON.parse(await call('printed_documents', [model])) : null
@@ -107,7 +108,11 @@ export function documentsOf(screen, call) {
       }
       const said = saidOnPaper({ call: calledNow, tableOf, fields: screen.fields, shipped: screen.shipped })
       const lines = sentences(...saidApart([changes, withoutGone(published, changes, screen.shipped)], screen.shipped), calledNow, screen.roleName, undefined, said)
-      return documents.isNew ? [t('A new document: {0}', screen.later.seen.attrs.string || documents.current.name), ...lines] : lines
+      if (!documents.isNew) {
+        return lines
+      }
+      const name = screen.later.seen.attrs.string || documents.current.name
+      return [documents.current.down ? t('{0} is in the Print menu again', name) : t('A new document: {0}', name), ...lines]
     },
   })
   return documents

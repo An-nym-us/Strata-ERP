@@ -79,7 +79,9 @@ std::string FStudioScreen::Documents_Implementation(std::string_view Model)
 	const FDomain Documents{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}, {.Field = "type", .OperatorCode = ST_EQ, .Value = Studio::PaperKind}, {.Field = "inherit_id", .OperatorCode = ST_EQ, .Value = FValue()}};
 	for (const FRecordset&& View : Base::Search(Env().Sudo()["ir.ui.view"], (Documents && There).OrderBy("priority, id").WithArchived()))
 	{
-		Out.push_back({{"view", View.Id()}, {"name", Studio::TitleOfDocument(View)}, {"own", View.Get("key").AsStr() == Studio::DocumentKey}, {"published", View.Get("active").AsBool()}});
+		const bool bActive = View.Get("active").AsBool();
+		const bool bDown = !bActive && Studio::HasBeenPublished(View);
+		Out.push_back({{"view", View.Id()}, {"name", Studio::TitleOfDocument(View)}, {"own", View.Get("key").AsStr() == Studio::DocumentKey}, {"published", bActive}, {"down", bDown}});
 	}
 	return Out.dump();
 }

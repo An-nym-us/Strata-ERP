@@ -43,6 +43,9 @@ struct FStudioScreen : Strata::TModel<FStudioScreen>
 	void CheckContent_Implementation(int64_t View, std::string_view Changes);
 	STRATA_METHOD("_put_in_place", PutInPlace)
 	void PutInPlace_Implementation(int64_t View, std::string_view Changes);
+	// Also for a document that was made here: with no changes it is as it was made.
+	STRATA_METHOD("_ships", Ships)
+	bool Ships_Implementation(int64_t View) noexcept(false);
 	STRATA_METHOD("_turn_name", TurnName)
 	std::string TurnName_Implementation(int64_t View);
 	STRATA_METHOD("_fit_anew", FitAnew)
@@ -94,9 +97,9 @@ struct FStudioScreen : Strata::TModel<FStudioScreen>
 	STRATA_METHOD("written", Written)
 	std::string Written_Implementation(int64_t View, std::string_view Changes);
 
-	// The printed documents of a model, as JSON: [{"view", "name", "own": whether it was made in Studio, "published"}], those of the
-	// apps and those made here, also the ones nobody published yet, which the Print menu does not show. Empty where the caller may
-	// not read the model, as where there is none.
+	// The printed documents of a model, as JSON: [{"view", "name", "own": whether it was made in Studio, "published": whether the Print
+	// menu shows it, "down": whether it was published and taken out of that menu}], those of the apps and those made here, also the ones
+	// nobody published yet. Empty where the caller may not read the model, as where there is none.
 	STRATA_METHOD("printed_documents", Documents)
 	std::string Documents_Implementation(std::string_view Model);
 	// Makes a document of that name for a model and gives the number of its view, to be arranged like any other. Nobody finds it in

@@ -49,6 +49,18 @@ export function side() {
       draft.amend(fitting)
     }
   }
+  // What everybody has of the app is another thing now: the menus, and what is said of it in the list of apps made here.
+  async function renew() {
+    await start()
+    app.owns = await ask('own_apps')
+    if (app.address) {
+      take(await ask('menu_of_app', [draft.thing]))
+    }
+  }
+  async function showOrHide(method, number) {
+    await call(method, [number])
+    await renew()
+  }
   const whoSees = () => (app.own ? t('It appears on the home screen of everybody who may see something in it. Nobody gets a right they do not have.') : t('Everybody who may see what an entry opens finds it in the menu. Nobody gets a right they do not have.'))
 
   Object.assign(app, {
@@ -65,7 +77,8 @@ export function side() {
     shipped: [], // the entries it has from its app
     picked: '', // the key of the entry that is picked
     adding: null, // where the entry goes that is asked for now (EntryWork.vue)
-    owns: [], // the apps made here: [{ id, name, picture, root }]
+    owns: [], // the apps made here: [{ id, name, picture, root, state: 'draft', 'shown' or 'taken_down' }]
+    state: computed(() => app.owns.find((one) => one.id === draft.thing)?.state || ''), // of the one that is open, where it was made here
     roles: [], // [{ key, name }]
     offers: [], // the screens an entry can open: what a button can (screens/buttons.js), with `rules`
     menu: computed(() => state.menus.find((one) => one.id === app.root) || null),
@@ -143,6 +156,9 @@ export function side() {
         arrange(without(app.bar, line.key))
       }
     },
+    // Takes the app made here that is open out of the menu, and puts that one, or another, back there as it was published last.
+    takeDown: () => showOrHide('take_app_down', draft.thing),
+    putBack: (number = draft.thing) => showOrHide('put_app_back', number),
     // Takes an app made here away for good. The screens in it stay, and with them the records.
     async takeAway(typed) {
       await draft.keep()
@@ -167,10 +183,12 @@ export function side() {
     },
     whenSeen: () => (session.user?.multi_company && session.user.companies?.length > 1 ? `${whoSees()} ${t('This is for all your companies.')}` : whoSees()),
     async published() {
-      await start()
-      take(await ask('menu_of_app', [draft.thing]))
+      await renew()
       if (!app.own) {
         return t('Published. The menu is changed for everybody now.')
+      }
+      if (app.state === 'taken_down') {
+        return t('Published. It stays out of the menu until you put it back there.')
       }
       if (app.menu) {
         return t('Published. It is on the home screen now.')

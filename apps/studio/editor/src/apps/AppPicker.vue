@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 
 import { attempt } from '@client/shared/store.js'
 import { t } from '@client/shared/texts.js'
+import { oneAtATime } from '@client/shared/one-at-a-time.js'
 import StudioIcon from '../kit/StudioIcon.vue'
 import { useSide } from '../kit/own-side.js'
 import AppPicture from './AppPicture.vue'
@@ -20,13 +21,15 @@ export default {
     const side = useSide()
     const isMaking = ref(false)
     const isReady = ref(false)
+    const busy = ref(false)
     onMounted(async () => {
       await attempt(side.learn)
       isReady.value = true
     })
     const shipped = computed(() => side.shippedApps())
     const begin = (menu) => attempt(async () => emit('chosen', await side.begin(menu)))
-    return { side, isMaking, isReady, shipped, begin, pictureOf, t }
+    const putBack = oneAtATime((one) => attempt(() => side.putBack(one.id)), busy)
+    return { side, isMaking, isReady, busy, shipped, begin, putBack, pictureOf, t }
   },
 }
 </script>
@@ -37,7 +40,8 @@ export default {
     <button type="button" class="st-new-app" @click="isMaking = true"><span><StudioIcon name="plus" :size="24" /></span><b>{{ t('New app') }}</b><small>{{ t('Out of screens you have already.') }}</small></button>
     <section v-if="side.owns.length">
       <h3>{{ t('Made here') }}</h3>
-      <button v-for="one in side.owns" :key="one.id" type="button" class="st-choice" @click="$emit('chosen', String(one.id))"><AppPicture :icon="pictureOf(one.picture)" :name="one.name" />{{ one.name }}</button>
+      <div v-for="one in side.owns" :key="one.id" class="st-own-app"><button type="button" class="st-choice" @click="$emit('chosen', String(one.id))"><AppPicture :icon="pictureOf(one.picture)" :name="one.name" />{{ one.name }}<small v-if="one.state === 'taken_down'" class="st-hint">{{ t('Taken down') }}</small></button>
+        <button v-if="one.state === 'taken_down'" type="button" class="st-button" :disabled="busy" @click="putBack(one)">{{ t('Put it back in the menu') }}</button></div>
     </section>
     <section v-if="shipped.length">
       <h3>{{ t('Put entries of your own into the menu of') }}</h3>

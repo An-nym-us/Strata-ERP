@@ -7,6 +7,8 @@ import DialogBox from '@client/shared/DialogBox.vue'
 import { focus } from '@client/shared/focus.js'
 import { t } from '@client/shared/texts.js'
 import { attempt, notify, sure } from '@client/shared/store.js'
+import TakenOff from './TakenOff.vue'
+import { isAllPutBack, takenOff } from './as-shipped.js'
 import NeedLines from './kit/NeedLines.vue'
 import StudioIcon from './kit/StudioIcon.vue'
 import { useSide } from './kit/own-side.js'
@@ -16,7 +18,7 @@ const FIRST = 5 // of what is worth a look, until somebody asks for the rest
 export default {
   name: 'PublishDialog',
   directives: { focus },
-  components: { DialogBox, NeedLines, StudioIcon },
+  components: { DialogBox, NeedLines, StudioIcon, TakenOff },
   emits: ['close'],
 
   setup(_props, { emit, expose }) {
@@ -31,6 +33,9 @@ export default {
     const shown = computed(() => (showsAll.value ? looks.value : looks.value.slice(0, FIRST)))
     const done = ref(null) // { said, link } once it is published and can be seen
     const stops = computed(() => needs.value.some((line) => line.stops))
+    // All that is published goes: one line says it, with what that means for people, and not one for each change.
+    const shippedAgain = computed(() => (isAllPutBack(side.draft) ? takenOff(side, side.draft.published.content) : null))
+    const sentences = computed(() => (shippedAgain.value ? [side.draft.unsure, t('Everything put back as shipped')].filter(Boolean) : side.sentences()))
     onMounted(async () => {
       await attempt(() => side.settled && side.settled())
       looks.value = (await attempt(() => side.toLookAt && side.toLookAt())) || []
@@ -72,7 +77,7 @@ export default {
         await run(async () => (await side.draft.drop()) !== false && t('The draft is gone. Nothing changed for anybody.'))
       }
     }
-    return { side, note, busy, settled, looks, showsAll, shown, needs, stops, done, lookAt, publish, drop, t }
+    return { side, note, busy, settled, looks, showsAll, shown, needs, stops, done, shippedAgain, sentences, lookAt, publish, drop, t }
   },
 }
 </script>
@@ -93,7 +98,8 @@ export default {
         <li v-if="shown.length < looks.length"><button type="button" class="st-button" @click="showsAll = true">{{ t('and {0} more', looks.length - shown.length) }}</button></li></ul>
       <p class="st-hint">{{ t('What changes:') }}</p>
     </template>
-    <ul class="st-changes"><li v-for="sentence in side.sentences()" :key="sentence"><StudioIcon name="tick" />{{ sentence }}</li></ul>
+    <ul class="st-changes"><li v-for="sentence in sentences" :key="sentence"><StudioIcon name="tick" />{{ sentence }}</li></ul>
+    <TakenOff v-if="shippedAgain" :told="shippedAgain" />
     <template v-if="needs.length">
       <p class="st-hint">{{ stops ? t('This cannot be published yet. Show again what has to stay:') : t('It is still needed:') }}</p>
       <NeedLines :lines="needs" />

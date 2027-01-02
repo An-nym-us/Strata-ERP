@@ -287,12 +287,12 @@ namespace
 	};
 
 	// The top menu of an app made here, as it is to be. Kept to roles that are all gone it is switched off: it would be there for
-	// everybody.
+	// everybody. So is that of an app that was taken down.
 	FRecordset WriteTop(const FRecordset& App, const Studio::FAppAbout& About)
 	{
 		const FEnv System = App.Env();
 		const std::vector<st_id> Roles = Studio::RolesThere(System, About.Roles);
-		const FVals Wanted = System.Vals({{"name", About.Name}, {"web_icon", About.Picture.empty() ? FValue() : FValue("studio,static/" + About.Picture + ".svg")}, {"active", About.Roles.empty() || !Roles.empty()}});
+		const FVals Wanted = System.Vals({{"name", About.Name}, {"web_icon", About.Picture.empty() ? FValue() : FValue("studio,static/" + About.Picture + ".svg")}, {"active", !App.Get("taken_down").AsBool() && (About.Roles.empty() || !Roles.empty())}});
 		const st_id Top = Studio::KeepWithRoles(App.Related("root_id"), Wanted, std::array<std::string_view, 3>{{"name", "web_icon", "active"}}, Roles);
 		const FVals Kept = System.Vals({{"root_id", FValue::Ref(Top)}, {"name", About.Name}, {"picture", About.Picture.empty() ? FValue() : FValue(About.Picture)}});
 		Studio::WriteWhatDiffers(App, Kept, std::array<std::string_view, 3>{{"root_id", "name", "picture"}});

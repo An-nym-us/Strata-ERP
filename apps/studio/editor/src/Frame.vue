@@ -11,6 +11,7 @@ import DialogBox from '@client/shared/DialogBox.vue'
 import { t } from '@client/shared/texts.js'
 import HelpDialog from './HelpDialog.vue'
 import HistoryDialog from './HistoryDialog.vue'
+import MadeHere from './MadeHere.vue'
 import PublishDialog from './PublishDialog.vue'
 import StudioBar from './StudioBar.vue'
 import TourStrip from './TourStrip.vue'
@@ -28,7 +29,7 @@ const hashOf = (key, thing) => `#/${key}${thing ? `/${encodeURIComponent(thing)}
 export default {
   name: 'StudioFrame',
   directives: { focus },
-  components: { DialogBox, HelpDialog, HistoryDialog, PublishDialog, StudioBar, StudioIcon, TourStrip },
+  components: { DialogBox, HelpDialog, HistoryDialog, MadeHere, PublishDialog, StudioBar, StudioIcon, TourStrip },
 
   setup(_props, { expose }) {
     expose({})
@@ -155,6 +156,11 @@ export default {
       dialog.value = ''
       go(current.value, thing)
     }
+    // To one of all things that were made here: "screens/47.list".
+    const openMade = (opens) => {
+      dialog.value = ''
+      go(...opens.split('/'))
+    }
     // One step back or on again. A change that is still on its way is done first: it is the one that is undone, unless it was refused.
     const step = async (way) => {
       const { draft, pending, settled } = side.value
@@ -239,7 +245,7 @@ export default {
       removeEventListener('keydown', onKey)
       removeEventListener('beforeunload', onLeave)
     })
-    return { session, state, answer, sides, current, side, ready, open, opening, dialog, device, canvas, folded, foldTip, fresh, showPicked, isAsked, tour, showAround, tab, problem, goSide, chosen, leave, step, countIn, t }
+    return { session, state, answer, sides, current, side, ready, open, opening, dialog, device, canvas, folded, foldTip, fresh, showPicked, isAsked, tour, showAround, tab, problem, goSide, chosen, openMade, leave, step, countIn, t }
   },
 }
 </script>
@@ -267,6 +273,7 @@ export default {
       <PublishDialog v-if="dialog === 'publish'" @close="dialog = ''" />
       <HelpDialog v-if="dialog === 'help'" @close="dialog = ''" @tour="showAround" />
       <HistoryDialog v-if="dialog === 'history'" @close="dialog = ''" />
+      <MadeHere v-if="dialog === 'made'" @close="dialog = ''" @open="openMade" />
       <DialogBox v-if="dialog === 'pick' && side" :title="t('What do you want to work on?')" :wide="side.widePicker" @close="dialog = ''">
         <p v-if="problem" class="st-warning">{{ problem }}</p>
         <component :is="side.Picker" :key="current" @chosen="chosen" />

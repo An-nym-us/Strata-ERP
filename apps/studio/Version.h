@@ -66,6 +66,10 @@ struct FStudioVersion : Strata::TModel<FStudioVersion>
 	// What the editor starts from while nothing was published yet, as JSON.
 	STRATA_METHOD("_starting_content", StartingContent)
 	std::string StartingContent_Implementation(int64_t Thing);
+	// Whether the thing is an app's own, which is as it was shipped once nothing is arranged on it any more: that is what the editor
+	// starts from then. As here, no: it was made by people.
+	STRATA_METHOD("_ships", Ships)
+	bool Ships_Implementation(int64_t Thing) noexcept(false);
 
 	// What an assistant is told of an arrangement of the thing, the caller's draft as the server has it, as JSON: {"rules": how to
 	// answer, the same for everybody, "told": what there is}. `Part`: the id of what is picked in it, "" for nothing. Empty, as
@@ -82,7 +86,8 @@ struct FStudioVersion : Strata::TModel<FStudioVersion>
 
 	// What there is to work on, as JSON: {"published": its number, "content": what is published, "draft": the caller's own
 	// {"based_on", "content", "mark"} or null, "history": [{"number", "author", "on", "note"}], the newest hundred, newest first,
-	// "state": the mark to begin a draft with, "unsure": as in AsItStands, of the draft, else of what is published}.
+	// "state": the mark to begin a draft with, "unsure": as in AsItStands, of the draft, else of what is published, "shipped": the
+	// content that leaves the thing as its app ships it, null for one that was made by people}.
 	STRATA_METHOD("work_on", WorkOn)
 	std::string WorkOn_Implementation(int64_t Thing);
 	// Keeps the caller's draft; `Based` is the published number it began from, `Mark` the one of the draft it goes on from, the
@@ -105,8 +110,23 @@ struct FStudioVersion : Strata::TModel<FStudioVersion>
 	// waits here until the first is done. What they go by is read after this.
 	void KeepToOneself(int64_t Thing);
 
+	// Publishes this content with this note as the caller, whoever has a draft: those stay, and are told that somebody published since.
+	// Gives the number. Whoever calls this keeps the turn of the thing already (KeepToOneself), and read what they go by after that.
+	int64_t PublishAs(int64_t Thing, std::string_view Arrangement, std::string_view Words);
+
 private:
+	// What publishing does once all was asked: looks at the content, puts it in place and makes it the newest version, in this row, or
+	// in a new one for none. Gives its number.
+	int64_t PutOut(int64_t Thing, const Strata::FRecordset& Version, std::string_view Arrangement, std::string_view Words);
+	// What is published of the thing; none where nothing is.
+	Strata::FRecordset PublishedOf(int64_t Thing);
 	// The versions of the thing, read and written as the system: the methods above have asked RequireEditor first.
 	Strata::FRecordset VersionsOf(int64_t Thing, const Strata::FDomain& Among = {});
 	Strata::FRecordset DraftOf(int64_t Thing);
 };
+
+namespace Studio
+{
+	// Who published a version, by name; somebody who is no longer there, or nobody, has none. `Version`: under Sudo.
+	std::string AuthorOf(const Strata::FRecordset& Version);
+} // namespace Studio
