@@ -13,6 +13,7 @@ namespace Strata::Core
 {
 
 	class FAppsTurn;
+	struct FColumnWork;
 	struct FDatabase;
 	struct FEnv;
 	class FRegistry;
@@ -39,7 +40,8 @@ namespace Strata::Core
 		bool bBeforeIsNow = false;
 		bool bReady = false;
 	};
-	void SyncApps(FDatabase& Database, const FAppsTurn& Turn, const std::vector<const FAppDef*>& Order, const FSync& What);
+	// `Columns`: what making the classes left to do with columns, which is done here.
+	void SyncApps(FDatabase& Database, const FAppsTurn& Turn, const std::vector<const FAppDef*>& Order, const FSync& What, const FColumnWork& Columns);
 	// Runs the functions of this kind an app gave for its own set-up. What one says went wrong is thrown.
 	void RunHooks(FEnv& Env, const FAppDef& App, uint32_t Kind);
 	// One data file of `App`, loaded as installing the app loads it: XML (record, menuitem,

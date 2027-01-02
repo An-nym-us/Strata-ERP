@@ -7,7 +7,6 @@
 
 #include <memory>
 #include <mutex>
-#include <set>
 #include <utility>
 
 namespace Strata::Core
@@ -24,28 +23,20 @@ namespace Strata::Core
 		}
 	}
 
-	void FDatabase::FreeServicesGone(FRegistry* Before)
+	void FSharedServices::HandOver(FServices& Of, const std::shared_ptr<const FRegistry>& Next, FReadyClasses& Ready) noexcept
 	{
-		TheRuntime().Services.HandOver(Services, ModelRegistry, Before);
-	}
-
-	void FSharedServices::HandOver(FServices& Of, const std::shared_ptr<const FRegistry>& Next, FRegistry* Before)
-	{
-		auto Gone = std::make_shared<FServices>(); // with no registry before, it frees them as it goes, after the lock
-		const std::set<const FServiceDef*> Declared = Next->AllServices();
 		std::scoped_lock<std::mutex> const Lock(Mutex); // FindOrMake walks from one registry to the next under it
-		std::erase_if(Of.Made, [&](const auto& One)
+		for (auto At = Of.Made.begin(); At != Of.Made.end();)
 		{
-			if (Declared.contains(One.first))
+			const auto One = At++;
+			if (!Ready.Services.contains(One->first))
 			{
-				return false;
+				Ready.Gone->Made.insert(Of.Made.extract(One));
 			}
-			Gone->Made.insert(One);
-			return true;
-		});
-		if (Before != nullptr)
+		}
+		if (Ready.Registry != nullptr)
 		{ // freed when the last environment that began under the registry before (or one older) goes
-			Before->HandOver(Next, std::move(Gone));
+			Ready.Registry->HandOver(Next, std::move(Ready.Gone));
 		}
 	}
 

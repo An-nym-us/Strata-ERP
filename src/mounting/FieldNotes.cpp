@@ -460,7 +460,6 @@ namespace Strata::Core
 	{
 		const std::map<std::string, std::map<std::string, EColumnSort>> Sorts = Store.ColumnSorts();
 		const FNotesByPlace Notes = ByPlace(Store.LoadFieldNotes()); // access: none, what fields the apps had; no model reaches it
-		std::unique_ptr<IStore> Reader;                              // of its own: `Store` would go on expecting the values it once read
 		std::vector<FColumnChange> Out;
 		ForEachColumn(Next, [&](const FModelClass& Model, const FField& Field)
 		{
@@ -476,11 +475,8 @@ namespace Strata::Core
 				return; // it was so when the app was set up: the column was changed by somebody else, or memory cannot tell its sort
 			}
 			const FColumnChange Change = ChangeFor(Model, Field, Held, Was);
-			if (!Reader) // untested (always so): one for each column does as well, and takes longer
-			{
-				Reader = Store.Connect();
-			}
-			RequireChangeFits(*Reader, Model, Field, Change, Was);
+			RequireChangeFits(Store, Model, Field, Change, Was);
+			Store.ForgetKinds(Model.Table); // it would go on expecting the values it read just now
 			Out.push_back(Change);
 		});
 		return Out;

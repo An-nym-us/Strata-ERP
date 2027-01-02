@@ -8,6 +8,7 @@
 #include "basics/KeptToTheEnd.h"
 #include "basics/Values.h"
 #include "basics/WithoutThrowing.h"
+#include "storage/ClassesAlone.h"
 #include "storage/MemoryGrouping.h"
 #include "storage/MemoryRules.h"
 #include "storage/MemoryTables.h"
@@ -95,6 +96,7 @@ namespace Strata::Core
 			FMemoryTables Tables{};
 			FMemoryRules Rules{};
 			FMemoryRowLocks RowLocks{};
+			FMemoryClassesLock ClassesLock{};
 			std::map<std::string, int64_t> Counters{};                 // how many each has given out, apart from every transaction
 			int64_t LastStamp = 0;                                     // of RowStampColumn
 			std::vector<std::string> Apps{};                           // the installed apps, as SaveApps last gave them
@@ -224,6 +226,8 @@ namespace Strata::Core
 			void SaveApps(const std::set<std::string>& Apps) override
 			{
 				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				Undo.RememberHowToUndo([Kept = Shared, Was = Shared->Apps](FMemoryTables&)
+				{ Kept->Apps = Was; });
 				Shared->Apps.assign(Apps.begin(), Apps.end());
 			}
 			std::map<std::string, std::string> LoadAppBuilds() override
@@ -346,8 +350,24 @@ namespace Strata::Core
 
 			void Begin() override
 			{
-				NumberTold = ClassesNumberNow();
+				std::unique_lock<std::mutex> Lock(Shared->Mutex);
+				Shared->ClassesLock.Share(Lock, this);
+				NumberTold = Shared->ClassesNumber;
 				Undo.Begin();
+			}
+			bool BeginWithClassesAlone(std::chrono::milliseconds AtMost) override
+			{
+				return TryForClassesAlone(AtMost, [this](std::chrono::milliseconds LongestWait)
+				{
+					std::unique_lock<std::mutex> Lock(Shared->Mutex);
+					if (!Shared->ClassesLock.TakeAlone(Lock, this, LongestWait))
+					{
+						return false;
+					}
+					NumberTold = Shared->ClassesNumber;
+					Undo.Begin();
+					return true;
+				});
 			}
 			void BeginBeside() noexcept override
 			{
@@ -486,11 +506,71 @@ namespace Strata::Core
 			std::vector<FMovedColumn> EnsureTable(const std::string& Table, const std::vector<FColumnSpec>& ColumnList) override
 			{
 				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				const bool bNew = !Shared->Tables.IsTable(Table);
+				FRenamePlan Plan = PlanFor(Table, ColumnList);
+				if (bNew) // untested (always so; never so): a table without rows is as none here
+				{
+					Shared->Tables.Table(Table);
+					Undo.RememberHowToUndo([Name = std::string(Table)](FMemoryTables& Tables)
+					{ Tables.TakeTable(Name); });
+				}
+				for (const FMovedColumn& One : Plan.Moved)
+				{
+					if (!One.bOnlyOldLeft)
+					{
+						CopyColumn(One);
+					}
+				}
+				RememberNotes(Table);
+				Shared->Tables.NotesOf(Table) = std::move(Plan.Notes);
+				return std::move(Plan.Moved);
+			}
+			std::vector<FMovedColumn> MovesWaiting(const std::string& Table, const std::vector<FColumnSpec>& ColumnList) override
+			{
+				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				return PlanFor(Table, ColumnList).Moved;
+			}
+			void ForgetKinds(const std::string& /*Table*/) noexcept override
+			{ // nothing is remembered of them: each value says what it is
+			}
+
+			static FVal ValueIn(const FMemoryRow& Row, const std::string& Column)
+			{
+				const auto Found = Row.find(Column);
+				return Found == Row.end() ? FVal{} : Found->second;
+			}
+			// What a renamed column holds goes to the one that takes its place, and back with the transaction. Called with the shared
+			// part locked, as the next is.
+			void CopyColumn(const FMovedColumn& Move)
+			{
+				std::vector<std::pair<st_id, std::optional<FVal>>> Before;
+				for (auto& [Id, Row] : Shared->Tables.Table(Move.Table).Rows)
+				{
+					const auto Had = Row.find(Move.To);
+					Before.emplace_back(Id, Had == Row.end() ? std::nullopt : std::optional<FVal>(Had->second));
+					Row[Move.To] = ValueIn(Row, Move.From);
+				}
+				Undo.RememberHowToUndo([Move, Before](FMemoryTables& Tables)
+				{
+					for (const auto& [Id, Was] : Before)
+					{
+						FMemoryRow& Row = Tables.Table(Move.Table).Rows[Id];
+						Row.erase(Move.To);
+						if (Was)
+						{
+							Row.emplace(Move.To, *Was);
+						}
+					}
+				});
+			}
+			FRenamePlan PlanFor(const std::string& Table, const std::vector<FColumnSpec>& ColumnList)
+			{
 				if (Shared->Tables.IsRelation(Table))
 				{
 					throw FError(TableOfLinks(Table));
 				}
-				std::map<st_id, FMemoryRow>& Rows = Shared->Tables.Table(Table).Rows;
+				const std::map<st_id, FMemoryRow> None;
+				const std::map<st_id, FMemoryRow>& Rows = Shared->Tables.IsTable(Table) ? Shared->Tables.Table(Table).Rows : None; // only asked about, it is not made
 				std::set<std::string> Have;
 				for (const auto& [Id, Row] : Rows)
 				{
@@ -499,11 +579,6 @@ namespace Strata::Core
 						Have.insert(Column);
 					}
 				}
-				const auto ValueIn = [](const FMemoryRow& Row, const std::string& Column)
-				{
-					const auto Found = Row.find(Column);
-					return Found == Row.end() ? FVal{} : Found->second;
-				};
 				const auto HoldsMore = [&](const std::string& Column, const std::string& Than)
 				{
 					return std::ranges::any_of(Rows, [&](const auto& One)
@@ -512,19 +587,7 @@ namespace Strata::Core
 						return !Value.IsNull() && Compare(Value, ValueIn(One.second, Than)) != 0;
 					});
 				};
-				FRenamePlan Plan = PlanRenames(Table, ColumnList, Have, Shared->Tables.NotesOf(Table), HoldsMore);
-				for (const FMovedColumn& One : Plan.Moved)
-				{
-					for (auto& [Id, Row] : Rows)
-					{
-						if (!One.bOnlyOldLeft)
-						{
-							Row[One.To] = ValueIn(Row, One.From);
-						}
-					}
-				}
-				Shared->Tables.NotesOf(Table) = std::move(Plan.Notes);
-				return std::move(Plan.Moved);
+				return PlanRenames(Table, ColumnList, Have, Shared->Tables.NotesOf(Table), HoldsMore);
 			}
 
 			std::map<std::string, std::map<std::string, EColumnSort>> ColumnSorts() override
@@ -665,14 +728,26 @@ namespace Strata::Core
 			std::vector<FStoreConstraint> EnsureConstraints(const std::string& Table, const std::vector<FStoreConstraint>& Rules, bool bNamesOnly) override
 			{
 				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
-				return bNamesOnly ? Shared->Rules.NamedAsKept(Table, Rules) : Shared->Rules.Set(Table, Rules);
+				if (bNamesOnly)
+				{
+					return Shared->Rules.NamedAsKept(Table, Rules);
+				}
+				Undo.RememberHowToUndo([Kept = Shared, Name = std::string(Table), Was = Shared->Rules.KeptFor(Table)](FMemoryTables&)
+				{ Kept->Rules.Put(Name, Was); });
+				return Shared->Rules.Set(Table, Rules);
 			}
 
 			void EnsureRelation(const FRelSpec& RelationTable) override
 			{
 				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				const bool bNew = !Shared->Tables.IsRelation(RelationTable.Table);
 				bool bSwapped = false;
 				Shared->Tables.Relation(RelationTable, bSwapped);
+				if (bNew)
+				{
+					Undo.RememberHowToUndo([Name = std::string(RelationTable.Table)](FMemoryTables& Tables)
+					{ Tables.TakeRelation(Name); });
+				}
 			}
 
 			FIdPairs RelRead(const FRelSpec& RelationTable, const std::vector<st_id>& FirstIds) override
@@ -1073,6 +1148,7 @@ namespace Strata::Core
 				NumberToSave = 0;
 				Undo.End();
 				Shared->RowLocks.LetGo(this);
+				Shared->ClassesLock.LetGo(this);
 			}
 
 			// A row that a transaction changes is its own until it ends, as with PostgreSQL: taking its change back puts back the
@@ -1119,7 +1195,8 @@ namespace Strata::Core
 			// Keeps a row, or a key, until the transaction ends, or until it is taken back to a savepoint set before (418).
 			void KeepRow(std::unique_lock<std::mutex>& Lock, const std::string& Table, st_id Id)
 			{
-				LetGoWhenTakenBack(Table, Id, Shared->RowLocks.Take(Lock, Table, Id, this));
+				const auto AtMost = Shared->ClassesLock.IsAlone(this) ? std::optional(std::chrono::milliseconds(ClassesAloneLimits().Table.load())) : std::nullopt;
+				LetGoWhenTakenBack(Table, Id, Shared->RowLocks.Take(Lock, Table, Id, this, AtMost));
 				Shared->Tables.ReadFor(this); // others may have read while this waited
 			}
 			// Before this transaction first writes a row or a pair, what the others go on seeing until it ends (338).

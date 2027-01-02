@@ -2,6 +2,7 @@
 
 #include "storage/PostgresSchema.h"
 #include "Strata/Sdk.h"
+#include "basics/OutsideText.h"
 #include "basics/Values.h"
 #include "storage/DatabaseNames.h"
 #include "storage/PostgresNames.h"
@@ -15,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iostream>
 #include <libpq-fe.h>
 #include <map>
 #include <set>
@@ -40,6 +42,24 @@ namespace Strata::Core
 		return Have;
 	}
 
+	FRenamePlan FPostgresSchema::PlanFor(const std::string& Table, const std::vector<FColumnSpec>& ColumnList, const std::set<std::string>& Have, const FColumnNotes& Before)
+	{
+		return PlanRenames(Table, ColumnList, Have, Before, [&](const std::string& Column, const std::string& Than)
+		{ return HoldsMore(Table, Column, Than); });
+	}
+
+	std::vector<FMovedColumn> FPostgresSchema::MovesWaiting(const std::string& Table, const std::vector<FColumnSpec>& ColumnList)
+	{
+		Types.Forget(Table); // another connection may have changed it
+		return PlanFor(Table, ColumnList, ColumnNames(Table), ReadNotes(Table)).Moved;
+	}
+
+	void FPostgresSchema::ForgetKinds(const std::string& Table)
+	{
+		Types.Forget(Table);
+		Connection.ForgetPrepared();
+	}
+
 	std::vector<FMovedColumn> FPostgresSchema::EnsureTable(const std::string& Table, const std::vector<FColumnSpec>& ColumnList)
 	{
 		Types.Forget(Table); // its columns may change here
@@ -57,8 +77,7 @@ namespace Strata::Core
 			}
 		}
 		const FColumnNotes Before = ReadNotes(Table);
-		FRenamePlan Plan = PlanRenames(Table, ColumnList, Have, Before, [&](const std::string& Column, const std::string& Than)
-		{ return HoldsMore(Table, Column, Than); });
+		FRenamePlan Plan = PlanFor(Table, ColumnList, Have, Before);
 		if (!Have.empty() && Missing.empty() && Plan.Moved.empty() && Plan.Notes == Before) // untested (never so; without "!Have.empty()"): what is there already is only left alone sooner, and no table is without columns
 		{
 			return {};
@@ -131,8 +150,7 @@ namespace Strata::Core
 			DropWhatStandsOn(Change);
 			Statements.RunStatement("ALTER TABLE " + Table + " ALTER COLUMN " + Column + " TYPE " + Type + " USING " + (Change.bEmptied ? FSql("NULL") : Column) + "::" + Type, "changing the type of a column");
 		});
-		Types.Forget(Change.Table);
-		Connection.ForgetPrepared();
+		ForgetKinds(Change.Table);
 	}
 
 	std::vector<std::string> FPostgresSchema::NamesOn(const FColumnChange& Change, FSqlView Question)
@@ -287,7 +305,7 @@ namespace Strata::Core
 
 	void FPostgresSchema::DeleteStored(const FStoredParts& Parts)
 	{
-		Statements.RunStatement("SET LOCAL lock_timeout = '10s'", "deleting an app's data"); // untested: rather than wait for ever for a table somebody works on
+		Statements.LimitWaitForTables("deleting an app's data"); // untested: rather than wait for ever for a table somebody works on
 		// The columns first: one an app added to a table that stays may refer to a table that goes, which could not go then.
 		for (const auto& [Table, Column] : Parts.Columns)
 		{
@@ -422,12 +440,13 @@ namespace Strata::Core
 	}
 
 	// Where the part of PostgreSQL that indexes any part of a text is (pg_trgm: it comes with the server and is
-	// switched on per database), as "schema". Empty when the server has not got it: searches then go through the table.
+	// switched on per database), as "schema". Empty when the server has not got it: searches then go through the table. In a
+	// transaction that is open it is only looked for: one that is refused would take the transaction with it.
 	std::string FPostgresSchema::AnyPartSchema()
 	{
 		const FSql Where("SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'pg_trgm'");
 		FQueryResult Found = Statements.RunPrepared(Where, FParams{}, "looking for the text index");
-		if (PQntuples(Found.get()) == 0) // untested (never so): it is switched on once per database, by whichever test comes first
+		if (PQntuples(Found.get()) == 0 && Connection.IsIdle()) // untested (never so; without "Connection.IsIdle()"): it is switched on once per database, by whichever test comes first
 		{
 			Connection.TryStatement("CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public"); // untested: refused where it is not there, not allowed or just being made by another server
 			Found = Statements.RunPrepared(Where, FParams{}, "looking for the text index");
@@ -446,7 +465,8 @@ namespace Strata::Core
 			const std::string Kept = bAnyPart ? AnyPartSchema() : "";
 			if (bAnyPart && Kept.empty())
 			{
-				return; // untested: only the server it runs on decides it, and only the speed differs
+				std::cerr << "strata database: no index of any part of " << PlainText(Table + "." + Column, EReader::Log) << ": the database has no pg_trgm\n"; // untested: as below
+				return;                                                                                                                                         // untested: only the server it runs on decides it, and only the speed differs
 			}
 			Statements.InTransaction([&]
 			{

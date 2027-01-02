@@ -11,6 +11,7 @@
 #include "basics/Crypto.h"
 #include "basics/Text.h"
 
+#include "storage/ClassesAlone.h"
 #include "storage/PostgresAnswerBytes.h"
 #include "storage/PostgresColumnTypes.h"
 #include "storage/PostgresConnection.h"
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
@@ -89,14 +91,19 @@ namespace Strata::Core
 			{
 				Connection.BeginBeside();
 			}
+			bool BeginWithClassesAlone(std::chrono::milliseconds AtMost) override
+			{
+				RequireMain("having the classes alone");
+				return Connection.BeginWithClassesAlone(AtMost);
+			}
 			void LimitTime(int Milliseconds) override
 			{
 				// speed: a journey of its own each transaction of a request; it could go with the BEGIN as a prepared statement
-				Limit("SELECT set_config('statement_timeout', $1, true)", Milliseconds);
+				Limit("SELECT set_config('statement_timeout', $1, true)", Connection.HasClassesAlone() ? ShorterLimit(Milliseconds, ClassesAloneLimits().Standstill) : Milliseconds);
 			}
 			void LimitLockWait(int Milliseconds) override
 			{
-				Limit("SELECT set_config('lock_timeout', $1, true)", Milliseconds);
+				Limit("SELECT set_config('lock_timeout', $1, true)", Connection.HasClassesAlone() ? ShorterLimit(Milliseconds, ClassesAloneLimits().Table) : Milliseconds);
 			}
 			void Limit(FSqlView Setting, int Milliseconds)
 			{
@@ -114,7 +121,7 @@ namespace Strata::Core
 					throw FError("the changes were not saved: an earlier database error had already ended this transaction");
 				}
 				NewIds.Forget();
-				Connection.ForgetSavepoints();
+				Connection.NoteTransactionEnds();
 				Connection.RunStatement("COMMIT", "saving the changes");
 				Held.EndTransaction(); // a batch begun in it does not go on in the next one, which may be somebody else's
 			}
@@ -123,7 +130,7 @@ namespace Strata::Core
 				NoteRefused();
 				Held.EndTransaction();
 				NewIds.Forget();
-				Connection.ForgetSavepoints();
+				Connection.NoteTransactionEnds();
 				Connection.TryStatement("ROLLBACK");
 			}
 			void Savepoint(const std::string& Name) override
@@ -199,6 +206,14 @@ namespace Strata::Core
 			std::vector<FMovedColumn> EnsureTable(const std::string& Table, const std::vector<FColumnSpec>& ColumnList) override
 			{
 				return Schema.EnsureTable(Table, ColumnList);
+			}
+			std::vector<FMovedColumn> MovesWaiting(const std::string& Table, const std::vector<FColumnSpec>& ColumnList) override
+			{
+				return Schema.MovesWaiting(Table, ColumnList);
+			}
+			void ForgetKinds(const std::string& Table) override
+			{
+				Schema.ForgetKinds(Table);
 			}
 			void NoteMovesDone(const std::vector<FMovedColumn>& Moved) override
 			{

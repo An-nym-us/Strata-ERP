@@ -45,7 +45,7 @@ namespace Strata::Server::Session
 		{
 			FJson Names = FJson::array();
 			const std::vector<st_id> Theirs = User.Related("company_ids").Ids();
-			FJson Above = FJson::array(); // the companies theirs are branches of and that are not theirs: a name to show them under
+			FJson Above = FJson::array();                                                               // the companies theirs are branches of and that are not theirs: a name to show them under
 			const FRecordset Companies = Strata::FEnv(RequirePointed(Env).Raw()).Sudo()["res.company"]; // access: theirs and those above, by name alone
 			for (const st_id Id : Core::WithParents(Env, Theirs))
 			{

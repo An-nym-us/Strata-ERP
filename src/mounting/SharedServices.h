@@ -6,7 +6,6 @@
 
 #include <memory>
 #include <mutex>
-#include <set>
 
 namespace Strata::Core
 {
@@ -26,9 +25,10 @@ namespace Strata::Core
 		// The service declared like this, made when it is asked for the first time; null when it cannot be made. One that is
 		// declared for a request is kept in `Env` and made anew for the next one.
 		void* FindOrMake(FEnv& Env, const FServiceDef& Declared);
-		// Takes the services in `Of` that the registry `Next` does not declare, and gives them to `Before`, the registry it
-		// takes over from, to be freed with it; with none before, they are freed now.
-		void HandOver(FServices& Of, const std::shared_ptr<const FRegistry>& Next, FRegistry* Before);
+		// Takes the services in `Of` that `Ready` does not declare, and gives them to the registry `Ready` has by now, the one that
+		// `Next` takes over from, to be freed with it (270): an app that comes back, or whose install failed, starts with a new one,
+		// not with what the last one remembered. With none before, `Ready` keeps them. Asks for no memory, and frees nothing.
+		void HandOver(FServices& Of, const std::shared_ptr<const FRegistry>& Next, FReadyClasses& Ready) noexcept;
 
 	private:
 		std::mutex Mutex{};                        // guards what is in an FServices, a database's as well

@@ -1911,6 +1911,7 @@ installed apps to the server that changed it. Where it cannot, as its app is ano
 database is at, it says so in its log once and stops: every request is answered `503`, `"busy"`, and its background jobs wait or are
 done by another server, for its older classes and access rules are not the database's any more. It looks again every half minute, and
 goes on by itself once the library is in its apps folder or the database is back at its version; for another build it is started again.
+Nobody waits for that look to be told: each request and each background job finds out as it begins whether its server's classes are the database's.
 So put a new version's library on every server before one of them upgrades.
 
 `strata serve ... --upgrade sale` (or `Host::Upgrade`) loads an app's data files again without a version change, and then those of

@@ -5,6 +5,7 @@
 #include "basics/KeptToTheEnd.h"
 #include "basics/WithoutThrowing.h"
 #include "live/ChangeLog.h"
+#include "records/ClassesAlone.h"
 #include "storage/Store.h"
 
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <ratio>
@@ -273,6 +275,7 @@ namespace Strata::Core
 
 	IStore& FConnections::Schema()
 	{
+		FClassesAlone::RefuseAnother(true);
 		std::scoped_lock<std::mutex> const Lock(Mutex);
 		return *SchemaStore;
 	}
@@ -300,16 +303,33 @@ namespace Strata::Core
 	static constexpr size_t KeptIdle = 64, KeptQuiet = 8;
 	static constexpr std::chrono::seconds KeptFor{60};
 
+	void FConnections::Begin(std::unique_ptr<IStore>& Connection, uint64_t& TablesThen, EClassesShare Share)
+	{
+		const bool bBeside = Share == EClassesShare::Beside;
+		FClassesAlone::RefuseAnother(bBeside);
+		BeginOnOneThatLives(Connection, TablesThen, [bBeside](IStore& On)
+		{ bBeside ? On.BeginBeside() : On.Begin(); });
+	}
+
+	bool FConnections::BeginWithClassesAlone(std::unique_ptr<IStore>& Connection, uint64_t& TablesThen, std::chrono::milliseconds AtMost)
+	{
+		const auto Until = std::chrono::steady_clock::now() + AtMost;
+		bool bGot = false;
+		BeginOnOneThatLives(Connection, TablesThen, [&bGot, Until](IStore& On)
+		{ bGot = On.BeginWithClassesAlone(std::chrono::duration_cast<std::chrono::milliseconds>(Until - std::chrono::steady_clock::now())); });
+		return bGot;
+	}
+
 	// A connection that waited may have been dropped by the server meanwhile (a restart) with no word
 	// of it. Nothing has been asked of it yet, so the next one is taken, and at last a new one: the
 	// request goes on as if nothing had happened (the owner, 2026-12-12). One that answers is not at fault.
-	void FConnections::Begin(std::unique_ptr<IStore>& Connection, uint64_t& TablesThen, EClassesShare Share)
+	void FConnections::BeginOnOneThatLives(std::unique_ptr<IStore>& Connection, uint64_t& TablesThen, const std::function<void(IStore&)>& Start)
 	{
 		for (size_t Tries = 0;; ++Tries)
 		{
 			try
 			{
-				Share == EClassesShare::Take ? Connection->Begin() : Connection->BeginBeside();
+				Start(*Connection);
 				return;
 			}
 			catch (...)

@@ -103,7 +103,9 @@ namespace Strata::Core
 
 	// Makes a change of apps lasting, which was given `Number` in this same transaction, while the turn is held. This server's
 	// classes go by that number from the commit on, also for what follows from it at once, as the deleting of files.
-	// review: where the commit fails, or nobody knows whether it did, the number it had comes back: then the next look takes up what is there
+	// Where the connection breaks before the database has said whether it is saved, another one is asked: saved, this returns as
+	// if nothing had happened, but what was to follow the commit (the deleting of files, the word to open screens) is left out.
+	// review: where the commit fails, or nobody can say whether it did, the number it had comes back: then the next look takes up what is there
 	void SaveChangeOfApps(const FAppsTurn& Turn, FEnv& Env, FRegistry& Classes, int64_t Number);
 
 	// The name that the server whose turn it is keeps in the database (IStore::LockKey).

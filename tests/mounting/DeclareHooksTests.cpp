@@ -4,10 +4,14 @@
 #include "Strata/Base.h"
 #include "Strata/Host.h"
 #include "Strata/Model.h"
+#include "mounting/AppsTurn.h"
 #include "mounting/DeclaredDigest.h"
+#include "mounting/FieldNotes.h"
 #include "mounting/Runtime.h"
 #include "mounting/ServersAtStart.h"
+#include "records/ClassesAlone.h"
 #include "records/Database.h"
+#include "records/Environment.h"
 #include "storage/Store.h"
 #include "worlds/HeardLog.h"
 #include "worlds/LoginWorld.h"
@@ -15,6 +19,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
@@ -1196,8 +1202,103 @@ namespace
 		});
 	}
 
+	// All that says which classes the database has: its columns, the notes of the fields, the apps and the number.
+	std::string WhatIsStored()
+	{
+		Core::IStore& Store = Core::TheRuntime().OwningDatabase().Connections.LiveSchema();
+		std::string Out = std::to_string(Store.ClassesNumberNow());
+		for (const std::string& App : Sorted(Store.LoadApps()))
+		{
+			Out += " " + App;
+		}
+		for (const auto& [Table, Columns] : Store.ColumnSorts())
+		{
+			for (const auto& [Column, Sort] : Columns)
+			{
+				Out += "\n" + Table + "." + Column;
+			}
+		}
+		for (const Core::FFieldNote& Note : Store.LoadFieldNotes())
+		{
+			Out += "\n" + Note.Table + "." + Note.Column + " of " + Note.App + (Note.bGone ? ", gone" : "");
+		}
+		return Out;
+	}
+
+	void EachOfWhatIsMadeWithin()
+	{
+		Run("declared by an app: classes made within one open transaction are gone with it, and everybody's once it is saved; nothing else is begun on its thread meanwhile", []
+		{
+			const FDeclaresWorld World("declareswithin");
+			Core::FRuntime& Runtime = Core::TheRuntime();
+			Core::FDatabase& Database = Runtime.OwningDatabase();
+			const std::shared_ptr<Core::FRegistry> Classes = Database.ModelRegistry;
+			const std::string Stored = WhatIsStored();
+			const auto Change = [&](bool bKeep)
+			{
+				const std::scoped_lock<std::timed_mutex> Mine(Runtime.ClassesChange);
+				const Core::FAppsTurn Turn(Database.Connections);
+				const Core::FClassesAlone Alone;
+				const auto Handle = Host::NewEnv();
+				const FEnv Env(Handle.get());
+				Core::FEnv& Around = *Core::Owner(Handle.get());
+				Base::Create(Env["t.declared"], Env.Vals({{"model", "res.partner"}, {"name", "x_extra"}}));
+				Core::FMadeClasses Made = Database.MakeClassesWithin(Around, Database.Installed);
+				CHECK(RequirePointed(Made.Registry->Get(Core::FindPermanentName("res.partner"))).FieldNamed(Core::FindPermanentName("x_extra")) != nullptr);
+				CHECK(!FDeclaresWorld::Has("res.partner", "x_extra"));
+				Core::RenewFieldNotes(Around.Store(), *Made.Registry, {}, Database.NotAllThere());
+				const int64_t Number = Around.Store().NewClassesNumber(Core::FingerprintOf(Made.Given));
+				const auto Beside = Host::NewEnv();
+				CHECK_ERROR("nothing else is begun beside it", Base::Search(FEnv(Beside.get())["res.partner"], {}));
+				if (bKeep)
+				{
+					Core::FReadyClasses Ready = Core::FDatabase::PrepareToTake(std::move(Made), Database.Installed);
+					Core::SaveChangeOfApps(Turn, Around, *Ready.Registry, Number);
+					Database.TakeClasses(Ready);
+				}
+				else
+				{
+					Env.Rollback();
+				}
+				Database.ForgetPlans();
+			};
+			{ // work that goes on is not waited for without an end, and the same may be tried again
+				const auto Working = Host::NewEnv();
+				const FEnv Other(Working.get());
+				Base::Search(Other["res.partner"], {});
+				Core::GClassesAlonePatienceMs = 50;
+				const Core::FClassesAlone Alone;
+				const auto Handle = Host::NewEnv();
+				const FEnv Env(Handle.get());
+				CHECK_ERROR("are in use by work that takes long", Base::Search(Env["res.partner"], {}));
+				Other.Rollback();
+				CHECK(!Base::Search(Env["res.partner"], {}).IsEmpty());
+				Core::GClassesAlonePatienceMs = 5000;
+			}
+			Change(false);
+			CHECK(Database.ModelRegistry == Classes);
+			CHECK_EQ(WhatIsStored(), Stored);
+			CHECK_EQ(World.Held(), AllHeld);
+
+			Change(true);
+			CHECK(FDeclaresWorld::Has("res.partner", "x_extra"));
+			CHECK(!FDeclaresWorld::IsNotedGone("res_partner", "x_extra"));
+			AsSystem([&](FEnv& Env)
+			{
+				Base::Write(Env["res.partner"].Browse({World.Contact}), Env.Vals({{"x_extra", "new"}}));
+				Env.Commit();
+			});
+			CHECK_EQ(World.Held(), AllHeld);
+			CHECK_EQ(Reopen(World.Storage), "");
+			CHECK_EQ(World.Held(), AllHeld);
+			AsSystem([&](FEnv& Env)
+			{ CHECK_EQ(Env["res.partner"].Browse({World.Contact}).Get("x_extra").AsStr(), "new"); });
+		});
+	}
+
 	void MountingDeclareHooksTestsEach()
 	{
+		EachOfWhatIsMadeWithin();
 		EachOfWhatIsAsked();
 		EachOfWhoSeesIt();
 		EachOfItsRules();

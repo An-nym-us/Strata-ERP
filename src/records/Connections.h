@@ -99,7 +99,8 @@ namespace Strata::Core
 		~FConnections() = default;
 
 		// The connection that changes tables and the list of installed apps. Whoever uses it holds the runtime's lock alone,
-		// as LiveSchema() may put another in its place.
+		// as LiveSchema() may put another in its place. Refused to a thread whose transaction has the classes alone: it would wait
+		// for itself.
 		IStore& Schema();
 		// The same, opened again if the server dropped it since its last use; the connections that waited beside it are then
 		// let go as well. One that requests open new connections from meanwhile lives until they are opened (512).
@@ -122,6 +123,8 @@ namespace Strata::Core
 		std::unique_ptr<IStore> Take(uint64_t& TablesThen);
 		// Starts a transaction on `Connection`, or on another one if the server dropped that one while it waited.
 		void Begin(std::unique_ptr<IStore>& Connection, uint64_t& TablesThen, EClassesShare Share = EClassesShare::Take);
+		// The same, for one that has the classes alone. False when that did not come within `AtMost`, and nothing was begun.
+		bool BeginWithClassesAlone(std::unique_ptr<IStore>& Connection, uint64_t& TablesThen, std::chrono::milliseconds AtMost);
 		// The connection waits for the next environment, unless tables have gone since it was taken.
 		void GiveBack(std::unique_ptr<IStore> Connection, uint64_t TablesThen);
 		// Tables or columns went, and may come back as others. A connection remembers the kinds of the columns it has seen
@@ -170,6 +173,7 @@ namespace Strata::Core
 		std::chrono::steady_clock::time_point RestUntil{}; // ConnectReader failed: it is not asked again before
 		std::vector<float> TakeTimes{};                    // milliseconds, since TakeTimesSince() was called last; the first 4096 of them
 		FFairTurns Turns;                                  // each held by an FConnectionTurn
+		void BeginOnOneThatLives(std::unique_ptr<IStore>& Connection, uint64_t& TablesThen, const std::function<void(IStore&)>& Start);
 		std::unique_ptr<IStore> OpenReader();
 		static FTurnRules TurnRules() noexcept;
 		friend class FConnectionTurn;

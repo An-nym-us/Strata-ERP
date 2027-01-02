@@ -2,12 +2,14 @@
 #include "records/Transaction.h"
 #include "Strata/Sdk.h"
 #include "models/Registry.h"
+#include "records/ClassesAlone.h"
 #include "records/Connections.h"
 #include "records/Database.h"
 #include "records/SavedWork.h"
 #include "storage/Store.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -31,17 +33,28 @@ namespace Strata::Core
 	}
 
 	// Takes a turn and a connection and begins on it. Where any of that fails, neither is kept: the next use starts anew.
+	// One that has the classes alone waits for no turn: those who have them wait behind it.
 	void FTransaction::Open()
 	{
+		FClassesAlone::FHold Alone = FClassesAlone::Take(); // before anything is waited for: another beside it would wait for itself
 		FConnections& Connections = Database->Connections.For(bOnlyReads);
-		FConnectionTurn Mine = Connections.TakeTurn();
+		FConnectionTurn Mine = Connections.TakeTurn(!Alone.IsEmpty());
 		std::unique_ptr<IStore> Taken = Connections.Take(TablesThen);
-		Connections.Begin(Taken, TablesThen);
+		if (Alone.IsEmpty())
+		{
+			Connections.Begin(Taken, TablesThen);
+		}
+		else
+		{
+			BeginAlone(Connections, Taken);
+		}
 		RefuseOtherClasses(Connections, Taken);
 		if (TimeLimit > 0)
 		{
 			Taken->LimitTime(TimeLimit);
 		}
+		Alone.NoteBegan();
+		ClassesHold = std::move(Alone);
 		Turn = std::move(Mine);
 		Connection = std::move(Taken);
 		bOpen = true;
@@ -49,10 +62,20 @@ namespace Strata::Core
 		Began = FDatetimeValue::Now().Micros;
 	}
 
+	void FTransaction::BeginAlone(FConnections& Connections, std::unique_ptr<IStore>& Taken)
+	{
+		if (!Connections.BeginWithClassesAlone(Taken, TablesThen, std::chrono::milliseconds(GClassesAlonePatienceMs.load())))
+		{
+			Connections.GiveBack(std::move(Taken), TablesThen);
+			throw FError(ClassesNotFree);
+		}
+	}
+
 	// The number came with the answer to BEGIN, so nothing more is asked. Classes with no number of their own were only made to be
 	// looked at, or to ask apps what they declare. One that is only read from may be behind: the main one is asked then.
 	// review: the order in which all work waits: the gate, a turn at the connections, this share of the classes, the tables. The
-	// share lasts until the transaction ends, so once is enough: that holds as far as whoever changes the classes waits for it
+	// share lasts until the transaction ends, so once is enough: that holds as far as whoever changes the classes waits for it, as
+	// one that has them alone does (FClassesAlone; the whole order is in Runtime.h)
 	void FTransaction::RefuseOtherClasses(FConnections& Connections, std::unique_ptr<IStore>& Taken)
 	{
 		const int64_t Mine = Classes->NumberInDatabase();
@@ -95,7 +118,8 @@ namespace Strata::Core
 		{
 			throw FError("some of this work was taken back where is only read");
 		}
-		const FConnectionTurn Leaving = std::move(Turn); // left when this ends, a commit that throws too
+		const FClassesAlone::FHold Alone = std::move(ClassesHold); // let go of last
+		const FConnectionTurn Leaving = std::move(Turn);           // left when this ends, a commit that throws too
 		std::unique_ptr<IStore> Ending = std::move(Connection);
 		bOpen = false;
 		There.clear(); // from here others may delete them

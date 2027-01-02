@@ -30,6 +30,8 @@ namespace Strata::Core
 
 		// Each as IStore has it.
 		std::vector<FMovedColumn> EnsureTable(const std::string& Table, const std::vector<FColumnSpec>& ColumnList);
+		std::vector<FMovedColumn> MovesWaiting(const std::string& Table, const std::vector<FColumnSpec>& ColumnList);
+		void ForgetKinds(const std::string& Table);
 		void DeleteStored(const FStoredParts& Parts);
 		void NoteMovesDone(const std::vector<FMovedColumn>& Moved);
 		std::vector<std::string> NamesOfColumn(const std::string& Table, const std::string& Column);
@@ -46,6 +48,7 @@ namespace Strata::Core
 		// Of a table's renamed columns (RenamedColumns.h): kept are only those that changed.
 		FColumnNotes ReadNotes(const std::string& Table);
 		void KeepNotes(const std::string& Table, const FColumnNotes& Before, const FColumnNotes& Now);
+		FRenamePlan PlanFor(const std::string& Table, const std::vector<FColumnSpec>& ColumnList, const std::set<std::string>& Have, const FColumnNotes& Before);
 		bool HoldsMore(const std::string& Table, const std::string& Column, const std::string& Than);
 		void RequireSameType(const std::string& Table, const std::string& From, const std::string& To);
 		void CopyRenamed(const std::vector<FMovedColumn>& Moved);

@@ -11,11 +11,14 @@
 #include "records/Database.h"
 #include "records/Environment.h"
 #include "records/SavedWork.h"
+#include "storage/PostgresConnection.h"
 #include "storage/Store.h"
 
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <iostream>
+#include <memory>
 #include <set>
 #include <string>
 #include <thread>
@@ -152,6 +155,31 @@ namespace Strata::Core
 		}
 	}
 
+	namespace
+	{
+		// Longer than PostgreSQL takes to find out that whoever sent a transaction is gone (the keepalives of FPostgresConnection).
+		constexpr int LongestWaitForTheLost = 20000;
+
+		// Whether the change that got `Number` was saved, where the connection broke before it said so. False also when nobody
+		// answers that: the classes of before then stay, and no transaction begins with them should it have been saved.
+		// review: the number is only read once the lost transaction has ended: writing the row it wrote waits for that
+		bool WasSavedAfterAll(FConnections& Connections, int64_t Number) noexcept
+		{
+			bool bSaved = false; // untested (from here on): no test breaks a connection while a commit is under way
+			WithoutThrowing("asking whether a change of apps was saved, as the connection broke", [&]
+			{
+				const FConnectionTurn Beyond = Connections.TakeTurn(true);
+				uint64_t TablesThen = 0;
+				std::unique_ptr<IStore> Asked = Connections.Take(TablesThen);
+				Connections.Begin(Asked, TablesThen, EClassesShare::Beside);
+				Asked->LimitLockWait(LongestWaitForTheLost);
+				Asked->NewClassesNumber(""); // taken back at once
+				Asked->Rollback();
+				bSaved = Asked->ClassesNumberNow() == Number; });
+			return bSaved;
+		}
+	} // namespace
+
 	void SaveChangeOfApps(const FAppsTurn& Turn, FEnv& Env, FRegistry& Classes, int64_t Number)
 	{
 		Turn.RequireHeld();
@@ -161,10 +189,17 @@ namespace Strata::Core
 		{
 			Env.Commit();
 		}
-		catch (...)
+		catch (const std::exception& Problem)
 		{
-			Classes.NoteNumberInDatabase(Before);
-			throw;
+			const auto* const Said = dynamic_cast<const FError*>(&Problem);
+			FDatabase& Database = RequirePointed(Env.OwningDatabase);
+			if (Said == nullptr || !IsConnectionLost(*Said) || Number == Before || !WasSavedAfterAll(Database.Connections, Number)) // untested (but for the first two): as above
+			{
+				Classes.NoteNumberInDatabase(Before);
+				throw;
+			}
+			Database.ForgetPlans(); // untested (from here on): as above
+			WriteToServerLog("the connection broke as a change of apps was saved: the database has it, and this server goes on with it");
 		}
 		if (Number != Before)
 		{

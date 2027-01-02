@@ -15,6 +15,8 @@
 #include "mounting/FieldNotes.h"
 #include "mounting/Runtime.h"
 #include "records/Connections.h"
+#include "records/Database.h"
+#include "records/Environment.h"
 #include "storage/Store.h"
 
 #include <algorithm>
@@ -248,7 +250,7 @@ namespace Strata::Core
 	}
 
 	// review: that the dropped column is always the one nobody writes any more: a server of the build before, an app switched off, a stop
-	void FDatabase::FinishMoves(bool bDone)
+	void FDatabase::FinishMoves(const std::vector<FMovedColumn>& Moved, bool bDone)
 	{
 		FStoredParts Old;
 		std::vector<FMovedColumn> InUse; // those whose old column goes
@@ -264,7 +266,6 @@ namespace Strata::Core
 				}
 			}
 		}
-		Moved.clear();
 		if (Old.Columns.empty())
 		{
 			return;
@@ -298,80 +299,110 @@ namespace Strata::Core
 
 	// review: another server that still runs the build before, between this commit and its taking the change up: what it reads and
 	// writes. And whether a step or hook of an app reaches a changed table on a second connection, which would wait for this one
-	void FDatabase::ChangeColumns(IStore& Store)
+	void FDatabase::ChangeColumns(IStore& Store, const std::vector<FColumnChange>& Changing)
 	{
-		const std::vector<FColumnChange> Now = std::exchange(Changing, {});
-		if (Now.empty()) // untested (never so): the tables would only be gone over once more
+		if (Changing.empty()) // untested (never so): the tables would only be gone over once more
 		{
 			return;
 		}
-		MakeColumnChanges(Store, *ModelRegistry, Now);
+		MakeColumnChanges(Store, *ModelRegistry, Changing);
 		std::vector<FMovedColumn> Renamed; // none: that was done before
 		EnsureColumns(Store, *ModelRegistry, nullptr, Renamed);
-		EnsureRules(Store, *ModelRegistry, {});
+		EnsureRules(Store, *ModelRegistry, {}, nullptr);
 		Connections.NoteTablesGone(); // this connection as well, should it all be taken back
 	}
 
-	void FDatabase::RequireValuesFit(IStore& Store) const
+	namespace
 	{
-		Core::RequireValuesFit(Store, *ModelRegistry, Moved, NotAllThere());
-	}
-
-	std::set<std::pair<std::string, std::string>> FDatabase::PlacesKnown(IStore& Store) const
-	{
-		return Core::PlacesKnown(Store, Moved);
-	}
-
-	void FDatabase::RenewFieldNotes(IStore& Store) const
-	{
-		Core::RenewFieldNotes(Store, *ModelRegistry, Moved, NotAllThere());
-	}
+		// Within a transaction that is open, columns only join tables: a copy that is left behind could not go, nor could a whole
+		// table be written anew while everybody waits.
+		void RequireOnlyNewColumns(IStore& Store, const FRegistry& Next, const std::vector<FColumnChange>& Changing)
+		{
+			if (!Changing.empty())
+			{
+				const FColumnChange& One = Changing.front();
+				throw FError("the column '" + One.Column + "' of '" + One.Table + "' holds values of another type than its field is to have: only an upgrade of its app changes that, so nothing was changed");
+			}
+			if (const std::vector<FMovedColumn> Moving = ColumnsToMove(Store, Next); !Moving.empty())
+			{
+				const FMovedColumn& One = Moving.front();
+				throw FError("the values of '" + One.From + "' in '" + One.Table + "' belong to '" + One.To + "', and have not all gone over to it: only a change of apps or the next start does that, so nothing was changed");
+			}
+		}
+	} // namespace
 
 	// review: a column of the declaring app's own that is to change its sort still holds the old one as the app is asked, so an
 	// upgrade that changes such a column reads nothing until the next start
-	FDatabase::FMadeClasses FDatabase::MakeClasses(const std::set<std::string>& Want, const FGiven* Kept)
+	// review: that everything here is asked and done on `Store`, and that nothing begins, ends or lifts a limit, for MakeClassesWithin
+	FMadeClasses FDatabase::MakeClasses(IStore& Store, const std::set<std::string>& Want, FColumnWork& Columns, const FMaking& How)
+	{
+		// What is worked out before anything is touched refuses what would lose a value.
+		const auto MakeColumns = [&](const FRegistry& Next, const FRegistry* There)
+		{
+			Columns.Changing = WorkOutColumnChanges(Store, Next);
+			if (How.Around != nullptr)
+			{
+				RequireOnlyNewColumns(Store, Next, Columns.Changing);
+			}
+			EnsureColumns(Store, Next, There, Columns.Moved);
+			MarkOffRecords(Store, Next, Off);
+		};
+		std::shared_ptr<FRegistry> Next = MakeRegistry(Want);
+		RequirePlacesFree(Store, *Next);
+		MakeColumns(*Next, How.There);
+		FGiven Declared = (How.Kept == nullptr) ? AskForDeclared(*this, Next, How.Around) : DeclaredOf(*How.Kept, Want);
+		if (DeclaresAnything(Declared))
+		{
+			const std::shared_ptr<FRegistry> Plain = std::exchange(Next, AddFitting(Store, *Next, Declared));
+			MakeColumns(*Next, How.There != nullptr ? How.There : Plain.get());
+		}
+		std::set<std::string> Later;
+		for (const FColumnChange& Change : Columns.Changing)
+		{
+			Later.insert(Change.Table);
+		}
+		EnsureRules(Store, *Next, Later, How.There);
+		Next->ConnectApps();
+		Next->NoteNumberInDatabase(How.Number);
+		return {.Registry = std::move(Next), .Given = std::move(Declared)};
+	}
+
+	void FDatabase::Rebuild(const std::set<std::string>& Want, FColumnWork& Columns, const FGiven* Kept)
 	{
 		IStore& Store = Connections.LiveSchema(); // it may have waited for days since the last change of apps
 		// Asked before anything the classes are made from: should that change meanwhile, they are taken for older than they are,
 		// and made once more. What is taken back, or built upon what was, stays by the number it had until it is saved.
 		const int64_t Number = (Kept != nullptr && ModelRegistry) ? ModelRegistry->NumberInDatabase() : Store.ClassesNumberNow();
-		FinishMoves(false); // of a change of apps that failed
+		FinishMoves(LeftOver, false);
+		LeftOver.clear(); // not before: what could not be taken away is tried again
 		NoteColumnsOfBefore(Store);
-		std::shared_ptr<FRegistry> Next = MakeRegistry(Want);
-		RequirePlacesFree(Store, *Next);
-		Changing = WorkOutColumnChanges(Store, *Next); // before anything is touched: it refuses what would lose a value
-		EnsureColumns(Store, *Next, nullptr, Moved);
-		MarkOffRecords(Store, *Next, Off);
-		FGiven Declared = (Kept == nullptr) ? AskForDeclared(*this, Next) : DeclaredOf(*Kept, Want);
-		if (DeclaresAnything(Declared))
-		{
-			const std::shared_ptr<FRegistry> Plain = std::exchange(Next, AddFitting(Store, *Next, Declared));
-			Changing = WorkOutColumnChanges(Store, *Next);
-			EnsureColumns(Store, *Next, Plain.get(), Moved);
-			MarkOffRecords(Store, *Next, Off);
-		}
-		std::set<std::string> Later;
-		for (const FColumnChange& Change : Changing)
-		{
-			Later.insert(Change.Table);
-		}
-		EnsureRules(Store, *Next, Later);
-		Next->ConnectApps();
-		Next->NoteNumberInDatabase(Number);
-		return {.Registry = std::move(Next), .Given = std::move(Declared)};
-	}
-
-	void FDatabase::Rebuild(const std::set<std::string>& Want, const FGiven* Kept)
-	{
-		FMadeClasses Next = MakeClasses(Want, Kept);
+		FMadeClasses Next = MakeClasses(Store, Want, Columns, {.Kept = Kept, .Number = Number});
 		std::set<std::string> Staying = Want; // a switched-off app stays installed
 		Staying.insert(Off.begin(), Off.end());
-		Connections.Schema().SaveApps(Staying);
+		Store.SaveApps(Staying);
 		UseClasses(std::move(Next), Want);
+		bTablesUnsure = false;
+	}
+
+	FMadeClasses FDatabase::MakeClassesWithin(FEnv& Around, const std::set<std::string>& Want)
+	{
+		if (!LeftOver.empty()) // untested: a change of apps that failed, and could not be taken back to its end
+		{
+			throw FError("a change of apps that failed left something behind, which the next change of apps or start takes away: nothing was changed");
+		}
+		Flush(&Around); // what it has written is what the apps are to read
+		FColumnWork None;
+		const FRegistry* const There = bTablesUnsure ? nullptr : ModelRegistry.get(); // untested (always so): the tables are then gone over once more
+		return MakeClasses(Around.Store(), Want, None, {.Around = &Around, .There = There, .Number = ModelRegistry->NumberInDatabase()});
+	}
+
+	void FDatabase::LeaveForNextChange(const std::vector<FMovedColumn>& Moved)
+	{
+		LeftOver.insert(LeftOver.end(), Moved.begin(), Moved.end());
 	}
 
 	// New ones, and not `Before` itself: that one names those after it as its successors, and would come after itself.
-	FDatabase::FMadeClasses FDatabase::ClassesAsBefore(const std::set<std::string>& Apps, const FGiven& Kept, const FRegistry& Before)
+	FMadeClasses FDatabase::ClassesAsBefore(const std::set<std::string>& Apps, const FGiven& Kept, const FRegistry& Before)
 	{
 		std::shared_ptr<FRegistry> Next = MakeRegistry(Apps);
 		if (DeclaresAnything(Kept))
@@ -392,14 +423,27 @@ namespace Strata::Core
 
 	// review: the list of apps in the database then still says what the change that failed wrote there: until the next start,
 	// or the next look at what other servers changed, takes it up
-	void FDatabase::GoBack(const std::set<std::string>& Apps, const FGiven& Kept, const FRegistry& Before)
+	// review: with another number there than `Before` has, the change was saved though its answer was lost, or another server has
+	// changed the apps since: the tables and the list are not touched then, and no transaction begins with the old classes
+	void FDatabase::GoBack(const std::set<std::string>& Apps, const FGiven& Kept, const FRegistry& Before, const std::vector<FMovedColumn>& Moved)
 	{
+		FColumnWork Columns; // the apps of before rename nothing, or copy again what they will find
+		LeaveForNextChange(Moved);
 		try
 		{
-			Rebuild(Apps, &Kept);
+			if (Connections.LiveSchema().ClassesNumberNow() != Before.NumberInDatabase()) // untested (always so; never so): only where the answer to a commit was lost
+			{
+				// untested (from here on): as above
+				LeftOver.clear(); // whoever takes up what is there looks for itself which columns are in use
+				throw FError("the database is worked with other classes than before the change");
+			}
+			Rebuild(Apps, Columns, &Kept);
+			LeaveForNextChange(Columns.Moved);
 		}
 		catch (const std::exception& Problem)
 		{
+			LeaveForNextChange(Columns.Moved);
+			bTablesUnsure = true;
 			UseClasses(ClassesAsBefore(Apps, Kept, Before), Apps);
 			WriteToServerLog("a change of apps failed, and the database could not be asked as it was taken back: this server goes on with the apps it had. " + ForLog(Problem));
 		}
@@ -451,7 +495,7 @@ namespace Strata::Core
 		const FConnectionTurn Beyond = Connections.TakeTurn(true);
 		IStore& Store = Connections.LiveSchema();
 		std::string Noted;
-		const int64_t Number = Store.ClassesNumberNow(Noted); // before the rest, as in MakeClasses
+		const int64_t Number = Store.ClassesNumberNow(Noted); // before the rest, as in Rebuild
 		std::shared_ptr<FRegistry> Next = MakeRegistry(Want);
 		MarkOffRecords(Store, *Next, Off);
 		FGiven Declared = AskForDeclared(*this, Next);
@@ -465,16 +509,46 @@ namespace Strata::Core
 		Next->ConnectApps();
 		Next->NoteNumberInDatabase(Number);
 		UseClasses({.Registry = std::move(Next), .Given = std::move(Declared)}, Want);
+		// untested (left out): what a change that failed here had copied may be in use by now, and is never taken away by this
+		// server then; and the tables are as the server left them that made the change
+		LeftOver.clear();
+		bTablesUnsure = false;
 	}
 
 	// Environments already open keep the old registry.
 	void FDatabase::UseClasses(FMadeClasses Next, const std::set<std::string>& Want)
 	{
-		const std::shared_ptr<FRegistry> Before = std::exchange(ModelRegistry, std::move(Next.Registry));
-		Given = std::move(Next.Given);
-		FreeServicesGone(Before.get());
+		FReadyClasses Ready = PrepareToTake(std::move(Next), Want);
+		TakeClasses(Ready);
+		if (Ready.Registry != nullptr) // untested (always so): with none before, the connections know nothing of any tables
+		{
+			ForgetPlans();
+		}
+	}
+
+	FReadyClasses FDatabase::PrepareToTake(FMadeClasses Next, const std::set<std::string>& Want)
+	{
+		FReadyClasses Ready{.Registry = std::move(Next.Registry), .Gone = std::make_shared<FServices>(), .Shared = &TheRuntime().Services};
+		Ready.Given.Swap(Next.Given);
+		Ready.Apps = Want;
+		Ready.Services = RequirePointed(Ready.Registry.get()).AllServices();
+		return Ready;
+	}
+
+	// review: that nothing here asks for memory or runs an app's code, with any of the compilers: the change is saved by now
+	void FDatabase::TakeClasses(FReadyClasses& Ready) noexcept
+	{
+		ModelRegistry.swap(Ready.Registry);
+		Given.Swap(Ready.Given);
+		Installed.swap(Ready.Apps);
+		Ready.Shared->HandOver(Services, ModelRegistry, Ready);
 		Access.NoteChange(); // the models and the rules apps declare changed: every user's access is worked out again
-		Installed = Want;
+	}
+
+	void FDatabase::ForgetPlans()
+	{
+		Access.NoteChange();
+		Connections.NoteTablesGone(); // they may hold the kinds of columns that are others now, or never came to be
 	}
 
 } // namespace Strata::Core

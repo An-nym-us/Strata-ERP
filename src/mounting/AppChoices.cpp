@@ -146,6 +146,7 @@ namespace Strata::Host
 		try
 		{
 			FRuntime& Runtime = TheRuntime();
+			const std::scoped_lock<std::timed_mutex> Mine(Runtime.ClassesChange); // it may mount what the database accepts
 			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
 			if (!Storage.empty() && (Runtime.OpenDatabase() != nullptr))
 			{
@@ -230,6 +231,7 @@ namespace Strata::Host
 		try
 		{
 			FRuntime& Runtime = TheRuntime();
+			const std::scoped_lock<std::timed_mutex> Mine(Runtime.ClassesChange);
 			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
 			const FAppLibraries::FWeak* const Weak = Runtime.Libraries.FindWeak(Name);
 			if ((Weak == nullptr) || Weak->bRuns)

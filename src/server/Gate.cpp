@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <mutex>
+#include <optional>
 
 namespace Strata::Server
 {
@@ -25,9 +26,9 @@ namespace Strata::Server
 		Moved.notify_all();
 	}
 
-	bool FGate::Alone()
+	bool FGate::Alone(std::optional<std::chrono::milliseconds> AtMost)
 	{
-		const auto Until = std::chrono::steady_clock::now() + std::chrono::milliseconds(Patience);
+		const auto Until = std::chrono::steady_clock::now() + AtMost.value_or(std::chrono::milliseconds(Patience));
 		std::unique_lock<std::mutex> Lock(Mutex);
 		if (!Moved.wait_until(Lock, Until, [this]
 		{ return !bAlone; })) // untested (always so): two changes get this far together only when they pass the gate in the same instant
@@ -101,10 +102,10 @@ namespace Strata::Server
 		}
 	}
 
-	FAlone::FAlone(FGate& InWithin)
+	FAlone::FAlone(FGate& InWithin, std::optional<std::chrono::milliseconds> AtMost)
 		: Within(InWithin)
 	{
-		if (!Within.Alone())
+		if (!Within.Alone(AtMost))
 		{
 			RefuseRequest(503, "the server is busy with work that takes long, or somebody else is changing the apps: try again in a moment");
 		}

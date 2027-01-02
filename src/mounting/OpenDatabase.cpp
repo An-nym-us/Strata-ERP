@@ -126,7 +126,7 @@ namespace Strata::Host
 		// A database just opened with the apps `Want`, of which it had `Had` the last time: apps new to it get their data, and
 		// apps whose version moved on, or whose build is another, are upgraded, with those that inherit them. Of the others, those
 		// it has no build noted of only get it noted.
-		void SyncOpened(const FRuntime& Runtime, FDatabase& Database, const FAppsTurn& Turn, const std::set<std::string>& Want, const FStoredApps& Stored, const std::set<std::string>& Had)
+		void SyncOpened(const FRuntime& Runtime, FDatabase& Database, const FAppsTurn& Turn, const std::set<std::string>& Want, const FStoredApps& Stored, const std::set<std::string>& Had, const FColumnWork& Columns)
 		{
 			FSync What;
 			for (const std::string& Name : Want)
@@ -148,7 +148,7 @@ namespace Strata::Host
 			}
 			try
 			{
-				SyncApps(Database, Turn, SetUpOrder(Runtime, Want), What);
+				SyncApps(Database, Turn, SetUpOrder(Runtime, Want), What, Columns);
 			}
 			catch (const std::exception& Problem)
 			{
@@ -190,7 +190,7 @@ namespace Strata::Host
 		try
 		{
 			FRuntime& Runtime = TheRuntime();
-			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
+			const std::scoped_lock<std::timed_mutex> Mine(Runtime.ClassesChange);
 			if (Runtime.OpenDatabase() != nullptr)
 			{
 				throw FError("the database is already open");
@@ -198,6 +198,7 @@ namespace Strata::Host
 			auto Fresh = std::make_unique<FDatabase>(MakeStore(Storage));
 			// Another server of the database that brings its apps up to date is waited for, and what it did is read after it.
 			FAppsTurn Turn(Fresh->Connections);
+			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
 			// What it had installed last time, checked against the libraries mounted now: every problem is said at once.
 			// The connection may have waited for hours for its turn, and been dropped meanwhile.
 			FStoredApps Stored = ReadStoredApps(Fresh->Connections.LiveSchema());
@@ -205,11 +206,12 @@ namespace Strata::Host
 			const std::set<std::string> Had = Stored.Installed;
 			RefuseErrors(StartProblems(Runtime, Stored, Fresh->Off));
 			const std::set<std::string> Want = AppsToRun(Stored, Fresh->Off);
-			Fresh->Rebuild(Want);
+			FColumnWork Columns;
+			Fresh->Rebuild(Want, Columns);
 			Runtime.UseDatabase(std::move(Fresh));
 			try
 			{
-				SyncOpened(Runtime, *Runtime.OpenDatabase(), Turn, Want, Stored, Had);
+				SyncOpened(Runtime, *Runtime.OpenDatabase(), Turn, Want, Stored, Had, Columns);
 				AppsChanged::Tell(); // the others look once what changed is in the database (571)
 				// untested: left out, the turn ends as its connection closes, and the first request opens one of its own: only slower
 				Turn.GiveBack(Runtime.OpenDatabase()->Connections); // its connection serves the first request
@@ -237,6 +239,7 @@ namespace Strata::Host
 	bool Close(std::string& ErrorText)
 	{
 		FRuntime& Runtime = TheRuntime();
+		const std::scoped_lock<std::timed_mutex> Mine(Runtime.ClassesChange);
 		std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
 		if (Runtime.OpenDatabase() == nullptr)
 		{
