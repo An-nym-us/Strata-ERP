@@ -13,6 +13,7 @@
 #include "records/Environment.h"
 #include "worlds/LoginWorld.h"
 #include "worlds/OfTest.h"
+#include "worlds/OtherServer.h"
 
 #include "basics/JobBell.h"
 #include "jobs/Jobs.h"
@@ -1913,6 +1914,42 @@ namespace
 			{ return Seen(Id)["state"] == "done"; }));
 			CHECK(Runs.load() == 2 && Seen(Id)["failures"] == 0);
 			Server.Stop();
+		});
+		Run("jobs: one that meets classes another server made starts over with nothing counted, and ends badly when something of it was saved", []
+		{
+			const FJobWorld World;
+			int Runs = 0;
+			bool bSaves = false;
+			*GInside = [&](const FEnv& Env)
+			{
+				if (++Runs > 1)
+				{
+					return;
+				}
+				if (bSaves)
+				{
+					Env.Commit();
+				}
+				ChangeClassesElsewhere();
+				AsSystem([](FEnv& Beside)
+				{ static_cast<void>(Base::Search(Beside["tjob.note"], FDomain().Limit(1))); });
+			};
+			const st_id Id = Start(World, "_mark");
+			CHECK_EQ(RunDue().second, "");
+			RunDue();
+			CHECK_EQ(Runs, 2);
+			CHECK(Seen(Id)["state"] == "done" && Seen(Id)["failures"] == 0);
+			CHECK_EQ(Notes().size(), size_t{2}); // its note and the one it makes: nothing of the first run
+
+			Runs = 0;
+			bSaves = true;
+			const st_id Half = Start(World, "_mark");
+			RunDue();
+			Server::TakeUpClasses();
+			CHECK(Seen(Half)["state"] == "failed" && Has(Seen(Half)["problem"].get<std::string>(), "saved in part"));
+			MakeDue(Half);
+			RunDue();
+			CHECK_EQ(Runs, 1);
 		});
 		Run("jobs: a server whose apps are not the database's does none, and one it is at starts over once they are (531)", []
 		{

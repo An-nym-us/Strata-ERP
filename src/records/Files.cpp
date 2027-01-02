@@ -14,6 +14,7 @@
 #include "basics/WithoutThrowing.h"
 #include "records/EnvParts.h"
 #include "records/FilePlace.h"
+#include "records/SavedWork.h"
 
 #include <algorithm>
 #include <array>
@@ -497,7 +498,9 @@ namespace Strata::Core
 		// anything may go, and is saved by itself: a copy of the database may have begun to read here since the one before.
 		bool RemoveNextLot(FDatabase* Database, IFileStore& Store, st_id& After)
 		{
+			const FBesideWork Beside; // of whoever's commit it follows: that is saved, whatever becomes of this
 			FEnv System(Database);
+			System.Transaction.GoOnWithAnyClasses(); // a list of Strata's own, which no app has a part in
 			if ((Store.Place() != nullptr) && !Store.Place()->WhyNothingGoes(&System).empty())
 			{
 				return false; // they stay written down, and the operator is told when it takes long (TellWhatStays)

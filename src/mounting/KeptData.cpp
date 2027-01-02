@@ -7,6 +7,8 @@
 #include "mounting/FieldNotes.h"
 #include "models/Registry.h"
 #include "mounting/Runtime.h"
+#include "mounting/DeclaredDigest.h"
+#include "records/CurrentClasses.h"
 #include "records/Database.h"
 #include "records/Environment.h"
 #include "storage/Store.h"
@@ -250,11 +252,16 @@ namespace Strata::Host
 
 	std::set<std::string> AppsThatKeepData()
 	{
-		FRuntime& Runtime = TheRuntime();
-		const std::shared_lock<std::shared_mutex> Lock(Runtime.Mutex);
 		std::set<std::string> Out;
-		if (FDatabase* const Database = Runtime.OpenDatabase())
+		AskWithCurrentClasses([&Out]
 		{
+			FRuntime& Runtime = TheRuntime();
+			const std::shared_lock<std::shared_mutex> Lock(Runtime.Mutex);
+			FDatabase* const Database = Runtime.OpenDatabase();
+			if (Database == nullptr)
+			{
+				return;
+			}
 			Core::FEnv Env(Database);
 			const FPlacesInUse InUse = PlacesInUse(Env);
 			for (const FFieldNote& Note : Env.Store().LoadFieldNotes()) // access: none, as above
@@ -264,7 +271,7 @@ namespace Strata::Host
 					Out.insert(Note.App);
 				}
 			}
-		}
+		});
 		return Out;
 	}
 
@@ -272,13 +279,16 @@ namespace Strata::Host
 	{
 		try
 		{
-			FRuntime& Runtime = TheRuntime();
-			const std::shared_lock<std::shared_mutex> Lock(Runtime.Mutex);
-			Core::FEnv Env(&Runtime.OwningDatabase());
-			std::vector<FFieldNote> Notes = Env.Store().LoadFieldNotes(); // access: none, as above
-			std::erase_if(Notes, [&App](const FFieldNote& Note)
-			{ return !Note.bGone || Note.App != App; });
-			Kept = CountKept(Env, Notes, {}, {});
+			AskWithCurrentClasses([&]
+			{
+				FRuntime& Runtime = TheRuntime();
+				const std::shared_lock<std::shared_mutex> Lock(Runtime.Mutex);
+				Core::FEnv Env(&Runtime.OwningDatabase());
+				std::vector<FFieldNote> Notes = Env.Store().LoadFieldNotes(); // access: none, as above
+				std::erase_if(Notes, [&App](const FFieldNote& Note)
+				{ return !Note.bGone || Note.App != App; });
+				Kept = CountKept(Env, Notes, {}, {});
+			});
 			return true;
 		}
 		catch (const std::exception& Exception)
@@ -308,10 +318,10 @@ namespace Strata::Host
 			{
 				throw FError("what is left of '" + Model + (Field.empty() ? "" : "." + Field) + "' cannot be deleted: its place in the database is in use by " + Who);
 			}
-			const int64_t Number = Env.Store().NewClassesNumber(); // a server that still has the field finds out
-			Turn.RequireHeld();                                    // untested: no code of an app runs in between, where a test could take the turn away
-			Env.Commit();
-			Database.ModelRegistry->NoteNumberInDatabase(Number);
+			// review: the digest is of what is in use here. Where the records that declare were edited since, the other servers read another
+			// set and stay behind until the next change of apps or start; asking anew here could bring back what was just deleted.
+			const int64_t Number = Env.Store().NewClassesNumber(FingerprintOf(Database.Given)); // a server that still has the field finds out
+			SaveChangeOfApps(Turn, Env, *Database.ModelRegistry, Number);
 			Database.Connections.NoteTablesGone();
 			return true;
 		}

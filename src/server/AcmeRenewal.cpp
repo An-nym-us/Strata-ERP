@@ -110,7 +110,8 @@ namespace Strata::Server
 		void EndTurn(const Acme::FAcmePlace& Place, const Acme::FAccount& Account, const std::optional<Core::FCertificate>& Got, const std::string& Problem, int64_t AskedSeconds)
 		{
 			const FInside Inside(Gate());
-			FSystemEnv System; // access: the server's own work, asked for by nobody
+			// access: the server's own work, asked for by nobody. With any classes, as what follows it: the authority gave its answer once
+			FSystemEnv System(FSystemEnv::EClasses::Any);
 			const FRecordset Record = Base::Search(System.Env["ir.acme.account"], FDomain{{.Field = "directory", .OperatorCode = ST_EQ, .Value = Place.Directory}}.Limit(1)).Sudo();
 			const int64_t Failures = Got ? 0 : Record.Get("failures").AsInt() + 1;
 			const FValue Until = Got ? FValue() : FValue(Later(System.DatabaseNow(), MinutesToWaitAfter(Failures, AskedSeconds)));
@@ -135,7 +136,7 @@ namespace Strata::Server
 			void Publish(const std::string& Token, const std::string& Answer) override
 			{
 				const FInside Inside(Gate());
-				FSystemEnv System; // access: Strata's own records, which only the server reads and writes
+				FSystemEnv System(FSystemEnv::EClasses::Any); // access: Strata's own records, which only the server reads and writes
 				Base::Create(System.Env["ir.acme.challenge"], System.Env.Vals({{"token", Token}, {"answer", Answer}, {"until", Later(System.DatabaseNow(), ChallengeMinutes)}}));
 				System.Env.Commit();
 			}
@@ -144,7 +145,7 @@ namespace Strata::Server
 			void Withdraw(const std::string& Token) override
 			{
 				const FInside Inside(Gate());
-				FSystemEnv System; // access: Strata's own records, as above
+				FSystemEnv System(FSystemEnv::EClasses::Any); // access: Strata's own records, as above
 				Base::Unlink(Base::Search(System.Env["ir.acme.challenge"], FDomain{{.Field = "token", .OperatorCode = ST_EQ, .Value = Token}} || FDomain{{.Field = "until", .OperatorCode = ST_LT, .Value = System.DatabaseNow()}}));
 				System.Env.Commit();
 			}
@@ -200,8 +201,9 @@ namespace Strata::Server
 		FAnswersByToken AnswersKept()
 		{
 			const FInside Inside(Gate());
-			// access: what the authority is shown, which is no secret; only for a token asked about, and not after its time
-			const FSystemEnv System;
+			// access: what the authority is shown, which is no secret; only for a token asked about, and not after its time. With any
+			// classes: the authority asks once, and no app has a part in it
+			const FSystemEnv System(FSystemEnv::EClasses::Any);
 			FAnswersByToken Out;
 			for (const FRecordset&& One : Base::Search(System.Env["ir.acme.challenge"], FDomain{{.Field = "until", .OperatorCode = ST_GE, .Value = System.DatabaseNow()}}))
 			{

@@ -2539,7 +2539,7 @@ namespace
 			CHECK_EQ(Told(), First);
 
 			World.Store->Begin();
-			const int64_t Second = World.Store->NewClassesNumber();
+			const int64_t Second = World.Store->NewClassesNumber("");
 			CHECK(Second > 0 && Second != First);
 			CHECK_EQ(World.Store->ClassesNumber(), First); // as it was when it began
 			CHECK_EQ(Told(), First);                       // not before it is saved
@@ -2547,7 +2547,7 @@ namespace
 			CHECK_EQ(Told(), Second);
 
 			World.Store->Begin();
-			CHECK(World.Store->NewClassesNumber() != Second);
+			CHECK(World.Store->NewClassesNumber("") != Second);
 			World.Store->Rollback();
 			CHECK_EQ(Told(), Second);
 			World.Store->Begin(); // and what was taken back is not saved with the next

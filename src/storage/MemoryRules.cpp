@@ -7,6 +7,7 @@
 #include "storage/Store.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <set>
 #include <string>
@@ -121,7 +122,7 @@ namespace Strata::Core
 
 	} // namespace
 
-	std::vector<FStoreConstraint> FMemoryRules::Set(const std::string& Table, const std::vector<FStoreConstraint>& Rules)
+	std::vector<FStoreConstraint> FMemoryRules::NamedAsKept(const std::string& Table, const std::vector<FStoreConstraint>& Rules) const
 	{
 		std::set<std::string> Taken; // the names other tables keep
 		for (const auto& [Other, List] : ByTable)
@@ -136,7 +137,6 @@ namespace Strata::Core
 			}
 		}
 		const auto Earlier = NamesByBase.find(Table);
-		std::unordered_map<std::string, std::string> Kept;
 		std::vector<FStoreConstraint> Named;
 		for (const FStoreConstraint& Rule : Rules)
 		{
@@ -159,10 +159,20 @@ namespace Strata::Core
 				}
 			}
 			Taken.insert(Name);
-			Kept[Base] = Name;
 			FStoreConstraint One = Rule;
 			One.Name = Name;
 			Named.push_back(std::move(One));
+		}
+		return Named;
+	}
+
+	std::vector<FStoreConstraint> FMemoryRules::Set(const std::string& Table, const std::vector<FStoreConstraint>& Rules)
+	{
+		std::vector<FStoreConstraint> Named = NamedAsKept(Table, Rules);
+		std::unordered_map<std::string, std::string> Kept;
+		for (size_t Index = 0; Index < Rules.size(); ++Index)
+		{
+			Kept[Rules.at(Index).Name] = Named.at(Index).Name;
 		}
 		if (Named.empty())
 		{

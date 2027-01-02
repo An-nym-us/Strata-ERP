@@ -1148,7 +1148,7 @@ namespace Strata::Core
 				}
 				catch (const std::exception& Exception)
 				{
-					if (Detail::IsFault(&Exception) || IsClash(Exception.what())) // a bug, or a request that is to be done again as a whole
+					if (Detail::IsFault(&Exception) || IsClash(Exception.what()) || IsOtherClasses(Exception.what())) // a bug, or a request that is to be done again as a whole
 					{
 						throw;
 					}

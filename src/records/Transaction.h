@@ -18,12 +18,14 @@ namespace Strata::Core
 
 	struct FDatabase;
 	struct FModelClass;
+	class FRegistry;
 
 	class FTransaction
 	{
 	public:
-		explicit FTransaction(FDatabase* In)
-			: Database(In)
+		// `InClasses`: those the work is done with, which live as long as this.
+		FTransaction(FDatabase* In, const FRegistry* InClasses)
+			: Database(In), Classes(InClasses)
 		{
 		}
 		FTransaction(const FTransaction&) = delete;
@@ -38,7 +40,23 @@ namespace Strata::Core
 		{
 			bOnlyReads = true;
 		}
-		// The connection, with the transaction open on it: both start at the first use of storage and last until End().
+		// Its work is right with any classes, and goes on where the database is worked with others by now: that a running job
+		// lives, and how it ended.
+		void GoOnWithAnyClasses() noexcept
+		{
+			bAnyClasses = true;
+		}
+		[[nodiscard]] bool GoesOnWithAnyClasses() const noexcept
+		{
+			return bAnyClasses;
+		}
+		// Whether one that was to begin found that the database is worked with other classes than these.
+		[[nodiscard]] bool HasOtherClasses() const noexcept
+		{
+			return bOtherClasses;
+		}
+		// The connection, with the transaction open on it: both start at the first use of storage and last until End(). Throws
+		// OtherClassesWords() where the database is worked with other classes than the environment has.
 		IStore& Store();
 		[[nodiscard]] bool IsOpen() const noexcept
 		{
@@ -125,14 +143,18 @@ namespace Strata::Core
 
 	private:
 		void Open();
+		void RefuseOtherClasses(FConnections& Connections, std::unique_ptr<IStore>& Taken);
 
 		FDatabase* Database;
+		const FRegistry* Classes;
 		FConnectionTurn Turn{}; // held from the first connection to the end of the transaction; declared first, left last
 		std::unique_ptr<IStore> Connection{};
 		int TimeLimit = 0; // milliseconds a statement may take; 0: no limit
 		uint32_t LastSavepoint = 0;
 		bool bOnlyReads = false; // which connections its own is taken from, and given back to
 		bool bTakenBack = false; // of work that only reads: some of it was, or could not be kept, so that none of it counts
+		bool bAnyClasses = false;
+		bool bOtherClasses = false;
 		bool bOpen = false;
 		bool bLent = false;
 		bool bBorrowed = false;

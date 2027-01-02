@@ -15,7 +15,9 @@ namespace Strata::Core
 
 	struct IStore;
 	struct FDatabase;
+	struct FEnv;
 	class FConnections;
+	class FRegistry;
 	class FRuntime;
 	struct FStoredApps;
 
@@ -98,6 +100,11 @@ namespace Strata::Core
 	// another server installed, removed or upgraded one, which this one takes up first (FollowStoredApps), or set one up with
 	// another build at this server's version, and this server is started again first.
 	void RefuseIfOthersChanged(const FRuntime& Runtime, FDatabase& Database);
+
+	// Makes a change of apps lasting, which was given `Number` in this same transaction, while the turn is held. This server's
+	// classes go by that number from the commit on, also for what follows from it at once, as the deleting of files.
+	// review: where the commit fails, or nobody knows whether it did, the number it had comes back: then the next look takes up what is there
+	void SaveChangeOfApps(const FAppsTurn& Turn, FEnv& Env, FRegistry& Classes, int64_t Number);
 
 	// The name that the server whose turn it is keeps in the database (IStore::LockKey).
 	std::string TurnKey(IStore& Store);

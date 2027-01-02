@@ -53,9 +53,9 @@ namespace Strata::Core
 		// Another server changed the apps, and this one cannot take that up: its classes and rules are not the database's (531).
 		std::atomic<bool> bLeftBehind{false};
 
-		// Makes the tables and classes of these apps and works with them. Throws Strata::FError, and goes on with those it had,
-		// on failure. Rebuild is for whoever changes the apps of the database, and writes the list of them there; Follow is for
-		// a server that takes up what another changed, and leaves the list to that one.
+		// Makes the classes of these apps and works with them. Throws Strata::FError, and goes on with those it had, on failure.
+		// Rebuild is for whoever changes the apps of the database: it makes their tables too, and writes the list of them there.
+		// Follow is for a server that takes up what another changed: it only reads, and touches neither a table nor the list.
 		// The apps are asked what they declare in records, but not when `Kept` says what they had: then an app's own code is not
 		// run, as while something is taken back or deleted, and what cannot be read is not taken for gone.
 		void Rebuild(const std::set<std::string>& Want, const FGiven* Kept = nullptr);

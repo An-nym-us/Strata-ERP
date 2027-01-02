@@ -16,6 +16,7 @@
 #include "basics/Text.h"
 #include "login/Agents.h"
 #include "login/LoginSlowdown.h"
+#include "records/CurrentClasses.h"
 #include "server/ArrivingTurns.h"
 #include "server/Certificate.h"
 #include "server/FormBody.h"
@@ -29,10 +30,12 @@
 #include "server/ServerCertificate.h"
 #include "server/ServerFiles.h"
 #include "server/ServerInput.h"
+#include "server/ServerJobs.h"
 #include "server/ServerOpenPage.h"
 #include "server/ServerReply.h"
 #include "server/ServerRoutes.h"
 #include "server/Session.h"
+#include "storage/Store.h"
 
 #include <algorithm>
 #include <array>
@@ -384,6 +387,31 @@ namespace Strata::Server
 			return "https://" + Lower(Host);
 		}
 
+		// Who sends something cannot be said now, which is not that nobody is known.
+		[[noreturn]] void RefuseAsBusy()
+		{
+			throw FProblem(503, "the server is busy: try again in a moment", "busy");
+		}
+		// Whose key an AI agent sends, by the number of their share (PersonsHolder).
+		int64_t KeysHolder(const FHeaders& In)
+		{
+			int64_t Holder = 0;
+			try
+			{
+				Core::DoWithCurrentClasses([&Holder, &In]
+				{ Holder = PersonsHolder(Core::Auth::Agents::ByKey(Session::BearerOf(In)).Uid, In).Number; }, TakeUpClasses, 2);
+			}
+			catch (const FError& Problem)
+			{
+				if (!Core::IsOtherClasses(Problem.what()))
+				{
+					throw;
+				}
+				RefuseAsBusy(); // the apps were changed once more meanwhile
+			}
+			return Holder;
+		}
+
 		// The server's own answers, from the database it has open.
 		class FOwnAnswers : public IAnswers
 		{
@@ -406,12 +434,12 @@ namespace Strata::Server
 			{
 				if (Path == "/api/mcp")
 				{
-					return PersonsHolder(Core::Auth::Agents::ByKey(Session::BearerOf(In)).Uid, In).Number;
+					return KeysHolder(In);
 				}
 				const FReply Session = Handle("GET", "/api/session", "", In);
 				if (Session.Status == 503)
-				{ // it cannot be said now, which is not that nobody is known
-					throw FProblem(503, "the server is busy: try again in a moment", "busy");
+				{
+					RefuseAsBusy();
 				}
 				return Session.Status == 200 ? PersonsHolder(ParseBody(Session.Body).value("uid", int64_t{0}), In).Number : 0;
 			}

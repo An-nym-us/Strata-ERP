@@ -282,6 +282,12 @@ namespace Strata::Core
 		{
 			return bClashed;
 		}
+		// Whether the work met classes that are not the database's any more, here or in an environment whose error came to an app
+		// through this one (OtherClassesWords()). It commits nothing from then on: all of it is done again with the new ones.
+		[[nodiscard]] bool HasOtherClasses() const noexcept
+		{
+			return bOtherClasses || Transaction.HasOtherClasses();
+		}
 		st_rs Rows(FCache* Cache, const std::vector<uint32_t>& Rows);
 
 	private:
@@ -296,6 +302,7 @@ namespace Strata::Core
 		uint64_t ChangedBefore = 0; // as the last transaction ended, kept or taken back
 		FMemoryShare Share{};       // what it holds of the memory all have together, as it was last asked for
 		bool bClashed = false;      // a clash was met: it stays when the app clears the error or meets another
+		bool bOtherClasses = false; // as was an error that says the classes are others
 		// Something read here was found to be out of date, when the savepoint with this number was the last one set. Whoever
 		// caught that and went on worked from the old copy: only a step of theirs that is taken back ends it (TakeBackTo).
 		std::optional<uint32_t> StaleSince{};

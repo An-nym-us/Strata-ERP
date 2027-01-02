@@ -11,14 +11,17 @@
 #include "mounting/Apps.h"
 #include "mounting/AppsTurn.h"
 #include "mounting/DeclareHooks.h"
+#include "mounting/DeclaredDigest.h"
 #include "mounting/FieldNotes.h"
 #include "mounting/Runtime.h"
+#include "records/Connections.h"
 #include "storage/Store.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <iterator>
 #include <memory>
 #include <set>
 #include <string>
@@ -402,9 +405,66 @@ namespace Strata::Core
 		}
 	}
 
+	namespace
+	{
+		// The rules of the classes get the names the database keeps them under, as whoever made them there was told: a rule that
+		// is broken is then named alike by every server. Nothing is made, changed or made sure of.
+		void ReadRuleNames(IStore& Store, const FRegistry& Registry)
+		{
+			for (const auto& Model : Registry.AllModels())
+			{
+				if (Model->bAbstract || Model->Rules.empty())
+				{
+					continue;
+				}
+				std::vector<FStoreConstraint> Rules;
+				std::ranges::transform(Model->Rules, std::back_inserter(Rules), &FModelClass::FRule::Store);
+				Rules = Store.EnsureConstraints(Model->Table, Rules, true);
+				for (size_t At = 0; At < Rules.size(); ++At)
+				{
+					Model->Rules.at(At).Store.Name = Rules.at(At).Name;
+				}
+			}
+		}
+
+		// Throws where what the apps declare here is not what the server that changed them noted, or could not all be asked:
+		// with other classes than that server's nobody is answered.
+		void RequireSameDeclared(const FGiven& Declared, const std::string& Noted)
+		{
+			if (!Declared.Unread.empty())
+			{
+				throw FError("what " + AppsNamed(Declared.Unread) + " declares in this database could not be read here: the server's log says why");
+			}
+			if (!Noted.empty() && Noted != FingerprintOf(Declared)) // none is noted by a server of a build before this
+			{
+				throw FError("the models and fields made in this database are others here than at the server that changed the apps: start the server again that changed them last, or this one");
+			}
+		}
+	} // namespace
+
+	// Whoever changed the apps made the tables, links and notes: nothing of the database is touched here, whatever goes wrong.
+	// review: that all a registry has from the database is read: the names of rules, the records out of sight, what is declared and where it does not fit
 	void FDatabase::Follow(const std::set<std::string>& Want)
 	{
-		UseClasses(MakeClasses(Want, nullptr), Want);
+		// Every request may hold a connection while it waits for this. An app that is asked what it declares opens an
+		// environment on this thread, which waits for none either.
+		const FConnectionTurn Beyond = Connections.TakeTurn(true);
+		IStore& Store = Connections.LiveSchema();
+		std::string Noted;
+		const int64_t Number = Store.ClassesNumberNow(Noted); // before the rest, as in MakeClasses
+		std::shared_ptr<FRegistry> Next = MakeRegistry(Want);
+		MarkOffRecords(Store, *Next, Off);
+		FGiven Declared = AskForDeclared(*this, Next);
+		if (DeclaresAnything(Declared))
+		{
+			Next = AddFitting(Store, *Next, Declared);
+			MarkOffRecords(Store, *Next, Off);
+		}
+		RequireSameDeclared(Declared, Noted);
+		ReadRuleNames(Store, *Next);
+		Next->ConnectApps();
+		Next->NoteNumberInDatabase(Number);
+		UseClasses({.Registry = std::move(Next), .Given = std::move(Declared)}, Want);
 	}
 
 	// Environments already open keep the old registry.

@@ -145,6 +145,7 @@ namespace Strata::Core
 	private:
 		void RefuseSchemasOthersMayWrite();
 		void PrepareTables(); // those that belong to no model
+		void AddColumnOfLater(const std::string& Table, const std::string& Column);
 		void PrepareFunctions();
 		FQueryResult BeginAsking(std::initializer_list<const char*> First, FSqlView Question);
 		FQueryResult LastOfPipeline();

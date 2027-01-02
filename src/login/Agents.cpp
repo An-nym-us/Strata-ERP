@@ -10,6 +10,7 @@
 #include "login/AuthParts.h"
 #include "models/ModelClass.h"
 #include "records/Environment.h"
+#include "records/SavedWork.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -314,6 +315,7 @@ namespace Strata::Core::Auth::Agents
 		{
 			CountOnto(Line, Deed);
 		}
+		const FBesideWork Beside; // it is counted that it looked, no more
 		SystemLogin.Env.Commit();
 	}
 } // namespace Strata::Core::Auth::Agents

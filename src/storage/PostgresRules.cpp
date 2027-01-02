@@ -24,13 +24,19 @@ namespace Strata::Core
 
 	static constexpr const char* Ours = "strata: "; // what the comment beside a rule of this framework starts with
 
-	std::vector<FStoreConstraint> FPostgresRules::Ensure(const std::string& Table, const std::vector<FStoreConstraint>& Rules)
+	std::vector<FStoreConstraint> FPostgresRules::NamedAsKept(const std::string& Table, const std::vector<FStoreConstraint>& Rules)
 	{
 		std::vector<FStoreConstraint> Named = Rules;
 		for (FStoreConstraint& Rule : Named)
 		{
 			Rule.Name = PostgresRuleName(Connection, Statements, Table, Rule.Name);
 		}
+		return Named;
+	}
+
+	std::vector<FStoreConstraint> FPostgresRules::Ensure(const std::string& Table, const std::vector<FStoreConstraint>& Rules)
+	{
+		std::vector<FStoreConstraint> Named = NamedAsKept(Table, Rules);
 		const std::map<std::string, FHeld> Have = Existing(Table);
 		std::set<std::string> Wanted;
 		for (const FStoreConstraint& Rule : Named)

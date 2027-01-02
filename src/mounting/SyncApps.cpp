@@ -12,6 +12,7 @@
 #include "mounting/AppsTurn.h"
 #include "mounting/DataLoad.h"
 #include "mounting/DeclareHooks.h"
+#include "mounting/DeclaredDigest.h"
 #include "mounting/FieldNotes.h"
 #include "mounting/FirstInstall.h"
 #include "mounting/LeftOutOfViews.h"
@@ -19,6 +20,7 @@
 #include "mounting/Runtime.h"
 #include "records/Environment.h"
 #include "settings/Settings.h"
+#include "storage/Store.h"
 #include "views/ViewChecks.h"
 
 #include <Strata/BaseModels.h>
@@ -297,6 +299,18 @@ namespace Strata::Core
 			}
 		}
 
+		// The number the classes have once this is saved: another one where the other servers of the database have to take
+		// something up. A mere start changes nothing for them, unless the apps declare something else in its records by now.
+		// review: one that could not ask every app what it declares (Unread) starts without that, and by the number the others have
+		int64_t NumberToSave(FEnv& Env, const FGiven& Given, const FSync& What)
+		{
+			const std::string Digest = FingerprintOf(Given);
+			std::string Noted;
+			const int64_t Now = Env.Store().ClassesNumberNow(Noted);
+			const bool bOthers = !What.Fresh.empty() || !What.Upgrade.empty() || !What.Again.empty() || (Digest != Noted && Given.Unread.empty());
+			return bOthers ? Env.Store().NewClassesNumber(Digest) : Now;
+		}
+
 	} // namespace
 
 	void SyncApps(FDatabase& Database, const FAppsTurn& Turn, const std::vector<const FAppDef*>& Order, const FSync& What)
@@ -341,11 +355,8 @@ namespace Strata::Core
 			Database.RequireValuesFit(Env.Store());
 			Database.NoteMovesDone(Env.Store()); // with the change: from now on the new columns hold what is newest
 			Database.RenewFieldNotes(Env.Store());
-			const bool bOthers = !What.Fresh.empty() || !What.Upgrade.empty() || !What.Again.empty(); // a mere start changes nothing for the other servers
-			const int64_t Number = bOthers ? Env.Store().NewClassesNumber() : Env.ModelRegistry->NumberInDatabase();
-			Turn.RequireHeld();
-			Env.Commit();
-			Env.ModelRegistry->NoteNumberInDatabase(Number);
+			const int64_t Number = NumberToSave(Env, Database.Given, What);
+			SaveChangeOfApps(Turn, Env, *Env.ModelRegistry, Number);
 		}
 		catch (...)
 		{

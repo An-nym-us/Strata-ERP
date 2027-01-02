@@ -203,12 +203,13 @@ namespace
 			Refuse();
 			return {};
 		}
-		int64_t ClassesNumberNow() override
+		using IStore::ClassesNumberNow;
+		int64_t ClassesNumberNow(std::string& /*Digest*/) override
 		{
 			Refuse();
 			return {};
 		}
-		int64_t NewClassesNumber() override
+		int64_t NewClassesNumber(const std::string& /*Digest*/) override
 		{
 			Refuse();
 			return {};
