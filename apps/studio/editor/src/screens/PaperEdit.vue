@@ -13,54 +13,91 @@ import PickList from '../kit/PickList.vue'
 import StudioIcon from '../kit/StudioIcon.vue'
 import { takeUp } from '../kit/dragging.js'
 import { foundFields } from '../kit/known-words.js'
-import { useSide } from '../kit/own-side.js'
 import DropDocument from './DropDocument.vue'
+import LinkedFields from './LinkedFields.vue'
+import NewDocument from './NewDocument.vue'
+import PaperLines from './PaperLines.vue'
+import PaperLooks from './PaperLooks.vue'
+import PaperSheet from './PaperSheet.vue'
+import PaperWords from './PaperWords.vue'
 import PrintRules from './PrintRules.vue'
 import { useChoosing } from './choosing.js'
-import { hiddenBy, isAbout, moved, rolesAt, withAttribute, withRoles } from './changes.js'
-import { MOST_COLUMNS, MOST_LETTERS, childrenOf, isAmount, isPrinted, listOf, rulesWords, siteOnPaper } from './paper.js'
+import { canBeCode } from './codes.js'
+import { hiddenBy, isAbout, moved, rolesAt, withRoles } from './changes.js'
+import { isLink, useLinked, withLabels } from './linked.js'
+import { MOST_COLUMNS, childrenOf, isAmount, isPath, isPrinted, listOf, rulesWords, siteOnPaper } from './paper.js'
 import { printedAs, printingOf, takenOff } from './paperchanges.js'
-import { holdsIn, isTable, keyOf, movable, nodeAt, parentsOf } from './places.js'
+import { usePaperPart } from './paperpart.js'
+import { codeOf, holdsIn, isTable, keyOf, movable } from './places.js'
+import { WORDED, retyped } from './runs.js'
+
+// How a value can be written on paper, for the part that is picked.
+function useWays({ screen, node, field, holder, isColumn, change, withSet, isOpen }) {
+  const ways = computed(() => {
+    const of = isOpen('look') && !isTable(node.value) && !isPath(node.value.attrs.name || '') && field.value
+    if (of && isAmount(of)) {
+      return [['', t('A number')], ['monetary', t('An amount of money')]]
+    }
+    return of && of.type === 'datetime' ? [['', t('Day and time')], ['date', t('The day alone')]] : []
+  })
+  // A text or a whole number can be drawn as a code, where that has a place; bars stand in a title and a table as well.
+  const isCodable = computed(() => isOpen('look') && Boolean(field.value) && !isTable(node.value) && canBeCode(field.value))
+  const isInGroup = computed(() => holder.value?.tag === 'group')
+  const codes = computed(() => {
+    const square = holder.value?.tag === 'document' && !isColumn.value ? [['qrcode', t('A QR code')]] : []
+    return isCodable.value && !isInGroup.value ? [...(ways.value.length ? [] : [['', t('As words')]]), ['barcode', t('A barcode')], ...square] : []
+  })
+  const noCode = computed(() => (isCodable.value && isInGroup.value ? t('A barcode stands by itself, in a title or in a table. Take it out of its group first.') : ''))
+  // How large a QR code is means nothing for anything else.
+  const write = (way) =>
+    change((changes, picked) => {
+      const isSquareNoMore = codeOf(screen.pickedNode()) === 'qrcode' && way !== 'qrcode'
+      const list = isSquareNoMore ? ['width', 'align'].reduce((left, attribute) => withSet(left, picked, attribute, ''), changes) : changes
+      return withSet(list, picked, 'widget', way)
+    }, 'widget')
+  return { ways, codes, noCode, write }
+}
+
+// The columns that can be added to the table that is picked, or that a picked column stands in.
+function useColumns({ screen, documents, node, holder, isColumn, parents }) {
+  const table = computed(() => (isColumn.value ? holder.value : node.value && isTable(node.value) ? node.value : null))
+  const find = ref('')
+  const there = computed(() => childrenOf(listOf(table.value), 'field').map((column) => column.attrs.name))
+  const isFree = computed(() => there.value.length < MOST_COLUMNS)
+  const inLines = computed(() => {
+    const { inverse } = screen.fields[table.value.attrs.name] || {}
+    return Object.values(documents.fieldsIn(table.value)).filter((one) => isPrinted(one) && !isMany(one) && one.name !== inverse)
+  })
+  const more = computed(() => (isFree.value ? foundFields(find.value, inLines.value.filter((one) => !there.value.includes(one.name))) : []))
+  const links = computed(() => (table.value && isFree.value ? inLines.value.filter(isLink) : []))
+  const linked = useLinked(() => links.value, find, (field) => !there.value.includes(field.name))
+  const columnOf = (field) => withLabels({ tag: 'field', name: field.name }, [field])
+  const putField = (field) => {
+    const site = siteOnPaper(screen.arch, parents.value, node.value, { into: listOf(table.value) })
+    screen.add(columnOf(field), site.where, screen.homeOf(site.at))
+  }
+  const putColumn = (name) => putField({ name })
+  const takeColumn = ({ event, field }) => takeUp(event, screen.dragNew({ tag: 'field', name: field.name, into: listOf(table.value) }, field.called || field.label, (where, at) => screen.add(columnOf(field), where, at)))
+  const shownLinks = computed(() => (find.value ? [] : links.value))
+  return { table, find, more, shownLinks, linked, putColumn, putField, takeColumn }
+}
 
 export default {
   name: 'PaperEdit',
-  components: { DropDocument, PanelPart, PanelPick, PanelRoles, PanelSwitch, PanelText, PickList, PrintRules, StudioIcon },
+  components: { DropDocument, LinkedFields, NewDocument, PanelPart, PanelPick, PanelRoles, PanelSwitch, PanelText, PaperLines, PaperLooks, PaperSheet, PaperWords, PickList, PrintRules, StudioIcon },
 
   setup(_props, { expose }) {
     expose({})
-    const screen = useSide()
-    const { documents } = screen
+    const part = usePaperPart()
+    const { screen, documents, node, tag, parents, holder, isColumn, field, change, set, isOpen } = part
     const { head, choose } = useChoosing()
-    const node = computed(() => screen.pickedNode())
-    const tag = computed(() => node.value.tag)
     const kind = computed(() => documents.kindOf(node.value))
-    const parents = computed(() => parentsOf(screen.arch))
-    // What the picked part stands in, to go on to: a list is only the table's inside.
-    const holder = computed(() => {
-      const above = parents.value.get(node.value)
-      return above?.tag === 'list' ? parents.value.get(above) : above || null
-    })
-    const isColumn = computed(() => Boolean(holder.value) && isTable(holder.value))
     const isAlone = computed(() => tag.value === 'field' && !isTable(node.value) && holder.value?.tag === 'document')
-    const field = computed(() => (tag.value === 'field' ? documents.fieldOf(node.value) : null))
-
-    const change = (next, key = '') => {
-      const { picked } = screen
-      return screen.change((changes) => next(changes, picked), key && `${key} ${keyOf(picked)}`)
-    }
-    const shippedOf = (attribute) => (!screen.picked.added && nodeAt(screen.shipped, screen.picked)?.attrs[attribute]) || ''
-    const set = (attribute, value) => {
-      const shipped = shippedOf(attribute)
-      return change((changes, picked) => withAttribute(changes, picked, attribute, value, shipped), attribute)
-    }
     // A document without a name could not be found in the Print menu.
     const setName = (name) => (tag.value !== 'document' || name.trim()) && set('string', name)
 
-    // What an app decides after Studio is not asked here: a change of it would not be seen.
-    const later = computed(() => screen.decidedAt(screen.picked))
-    const isOpen = (thing) => !later.value.has(thing) && !later.value.has('gone')
-    const printing = computed(() => printingOf(screen.homes, screen.picked, screen.shipped))
-    const setWords = (words) => words.trim() && change((changes, picked) => printedAs(changes, picked, { words }, screen.shipped), 'say')
+    const printing = computed(() => printingOf(screen.homes, screen.picked, screen.shipped, documents.nameInWords))
+    const setWords = (words) => words.trim() && change((changes, picked) => printedAs(changes, picked, { runs: retyped(printingOf(changes, picked, screen.shipped).runs, words, documents.nameInWords) }, screen.shipped), 'say')
     const isRuled = computed(() => isOpen('look') && tag.value !== 'document' && !isColumn.value && holder.value?.tag !== 'title')
     const isChoosing = ref(false)
     const setRules = (rules) => {
@@ -69,14 +106,7 @@ export default {
     }
     const when = computed(() => (printing.value.rules.length ? t('Only when {0}.', rulesWords(printing.value.rules, screen.fields)) : t('Always.')))
 
-    // How paper can write such a value.
-    const ways = computed(() => {
-      const of = isOpen('look') && !isTable(node.value) && field.value
-      if (of && isAmount(of)) {
-        return [['', t('A number')], ['monetary', t('An amount of money')]]
-      }
-      return of && of.type === 'datetime' ? [['', t('Day and time')], ['date', t('The day alone')]] : []
-    })
+    const { ways, codes, noCode, write } = useWays(part)
     const contacts = computed(() => Object.values(screen.fields).filter((one) => one.type === 'many2one' && one.model === 'res.partner').map((one) => [one.name, one.label]))
     const addressees = computed(() => [['', t('Nobody')], ...contacts.value])
 
@@ -96,37 +126,24 @@ export default {
       change((changes, picked) => moved(changes, picked, where, other))
     }
 
-    // The columns of the table that is picked, or that a picked column stands in.
-    const table = computed(() => (isColumn.value ? holder.value : node.value && isTable(node.value) ? node.value : null))
-    const find = ref('')
-    const more = computed(() => {
-      const there = childrenOf(listOf(table.value), 'field').map((column) => column.attrs.name)
-      const { inverse } = screen.fields[table.value.attrs.name] || {}
-      return there.length >= MOST_COLUMNS ? [] : foundFields(find.value, Object.values(documents.fieldsIn(table.value)).filter((one) => isPrinted(one) && !isMany(one) && one.name !== inverse && !there.includes(one.name)))
-    })
-    const addColumn = (name, where, at) => screen.add({ tag: 'field', name }, where, at)
-    const putColumn = (name) => {
-      const site = siteOnPaper(screen.arch, parents.value, node.value, { into: listOf(table.value) })
-      addColumn(name, site.where, screen.homeOf(site.at))
-    }
-    const takeColumn = (event, one) => takeUp(event, screen.dragNew({ tag: 'field', name: one.name, into: listOf(table.value) }, one.label, (where, at) => addColumn(one.name, where, at)))
-
+    const { table, find, more, shownLinks, linked, putColumn, putField, takeColumn } = useColumns(part)
     const isLast = computed(() => isColumn.value && childrenOf(listOf(holder.value), 'field').length === 1)
     const takeOff = () => {
       change((changes, picked) => takenOff(changes, picked, screen.shipped))
       screen.picked = null
     }
     const isDropping = ref(false)
+    const isCopying = ref(false)
     watch(
       () => screen.picked,
       () => {
-        find.value = ''
+        linked.back()
         isChoosing.value = false
       },
     )
     const off = computed(() => hiddenBy(screen.homes))
     const touched = computed(() => screen.homes.some((one) => isAbout(one, screen.picked)))
-    return { screen, documents, head, choose, node, tag, kind, holder, isColumn, isAlone, field, set, setName, isOpen, printing, setWords, isRuled, isChoosing, setRules, when, ways, contacts, addressees, asksRoles, roles, setRoles, beside, isInRow, step, table, find, more, putColumn, takeColumn, isLast, takeOff, isDropping, off, touched, keyOf, MOST_LETTERS, t }
+    return { table, find, more, shownLinks, linked, putColumn, putField, takeColumn, screen, documents, head, choose, node, tag, kind, holder, isColumn, isAlone, field, set, setName, isOpen, printing, setWords, isRuled, isChoosing, setRules, when, ways, codes, noCode, write, contacts, addressees, asksRoles, roles, setRoles, beside, isInRow, step, isLast, takeOff, isDropping, isCopying, off, touched, keyOf, isTable, WORDED, t }
   },
 }
 </script>
@@ -144,15 +161,22 @@ export default {
     <button v-if="holder" type="button" class="quiet st-button st-within" @click="screen.pick(holder)"><StudioIcon name="up" :size="13" />{{ holder.tag === 'document' ? t('Whole document') : t('It stands in: {0}', documents.nameOf(holder)) }}</button>
     <p v-if="touched" class="st-hint"><i class="st-mark" />{{ t('Changed in Studio') }}</p>
     <p v-for="line in screen.decidedLines(screen.picked)" :key="line.app" class="st-later"><StudioIcon name="lock" :size="15" /><span>{{ t('{0} decides this after Studio: {1}. A change of it here would not be seen.', line.app, line.words) }}</span></p>
-    <PanelText v-if="tag === 'p' && isOpen('look')" :label="t('The words')" :model-value="printing.words" long :most="MOST_LETTERS" :hint="t('They are printed as you write them, for customers of every language.')" @update:model-value="setWords" />
+    <PaperWords v-if="WORDED.includes(tag) && isOpen('look')" :printing="printing" @typed="setWords" />
     <PanelText v-if="['document', 'title', 'field'].includes(tag) && !(table && !isColumn) && isOpen('string')" :label="{document: t('What it is called'), title: t('The word before it')}[tag] || t('Label')" :model-value="node.attrs.string || ''" :placeholder="field ? field.label : ''" :most="80" @update:model-value="setName" />
     <PanelSwitch v-if="isAlone && isOpen('look')" :model-value="!node.attrs.nolabel" :label="t('With its heading')" @update:model-value="set('nolabel', $event ? '' : '1')" />
-    <PanelPick v-if="ways.length" :label="t('Written as')" :model-value="node.attrs.widget || ''" :choices="ways" listed @update:model-value="set('widget', $event)" />
+    <PanelPick v-if="ways.length || codes.length" :label="t('Written as')" :model-value="node.attrs.widget || ''" :choices="ways.concat(codes)" listed @update:model-value="write" />
+    <p v-if="noCode" class="st-hint">{{ noCode }}</p>
+    <PaperLooks v-if="isOpen('look') && !isTable(node)" />
     <PanelPick v-if="tag === 'document' && contacts.length && isOpen('look')" :label="t('Written to')" :model-value="node.attrs.address || ''" :choices="addressees" listed :hint="t('Their address stands at the right, where the window of an envelope is, and it is printed in their language.')" @update:model-value="set('address', $event)" />
+    <PaperSheet v-if="tag === 'document'" />
+    <PaperLines v-if="isTable(node) && isOpen('inside')" />
     <PanelPart v-if="table" :title="t('More columns')" :folded="isColumn">
       <label class="st-find"><StudioIcon name="search" /><input v-model="find" type="text" :placeholder="t('Find a field')"></label>
-      <p v-if="!more.length" class="st-hint">{{ find ? t('No field is called that.') : t('No more columns fit.') }}</p>
-      <button v-for="one in more" :key="one.name" type="button" class="st-choice" @pointerdown="takeColumn($event, one)" @click="putColumn(one.name)"><StudioIcon name="plus" />{{ one.label }}</button>
+      <template v-if="!linked.into">
+        <p v-if="!more.length && !shownLinks.length && !linked.found.length" class="st-hint">{{ find ? t('No field is called that.') : t('No more columns fit.') }}</p>
+        <button v-for="one in more" :key="one.name" type="button" class="st-choice" @pointerdown="takeColumn({event: $event, field: one})" @click="putColumn(one.name)"><StudioIcon name="plus" />{{ one.label }}</button>
+      </template>
+      <LinkedFields :linked="linked" :links="shownLinks" @choose="putField" @take="takeColumn" />
     </PanelPart>
     <PanelPart v-if="isRuled" :title="t('When it is printed')">
       <p class="st-deed">{{ when }}</p>
@@ -170,6 +194,10 @@ export default {
       <button v-if="touched && !screen.picked.added" type="button" class="st-button" @click="screen.putBack()"><StudioIcon name="undo" />{{ t('Put it back') }}</button>
     </footer>
   </template>
-  <button v-if="documents.current?.own && (!node || tag === 'document')" type="button" class="st-button st-drop" @click="isDropping = true"><StudioIcon name="trash" />{{ t('Delete this document...') }}</button>
+  <template v-if="documents.current && (!node || tag === 'document')">
+    <button type="button" class="st-button" @click="isCopying = true"><StudioIcon name="copy" />{{ t('Copy this document...') }}</button>
+    <button v-if="documents.current.own" type="button" class="st-button st-drop" @click="isDropping = true"><StudioIcon name="trash" />{{ t('Delete this document...') }}</button>
+  </template>
+  <NewDocument v-if="isCopying" :of="documents.current.name" @close="isCopying = false" />
   <DropDocument v-if="isDropping" @close="isDropping = false" />
 </template>

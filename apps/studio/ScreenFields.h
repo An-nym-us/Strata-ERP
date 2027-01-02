@@ -48,6 +48,10 @@ namespace Studio
 	// What the engine knows of a field of a model that is there (`Holder`: any of its records, or none); null where it has no such field.
 	const st_field_slot* SlotOf(const Strata::FRecordset& Holder, std::string_view Name);
 
+	// The same of the field at the end of a path along links to one record, "partner_id.country_id.code", ten steps long at the most.
+	// Nobody's rights are asked.
+	const st_field_slot* SlotAlong(const Strata::FRecordset& Holder, std::string_view Path);
+
 	// Reads a screen of the model (`Holder`: none of its records) from its XML with its roles (Base::WholeView), or without.
 	FScreenFields FieldsOf(const Strata::FRecordset& Holder, const std::string& Arch);
 

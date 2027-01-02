@@ -31,6 +31,7 @@ import { FIGURES, figureSentences, isDrawn, stateOf, staying } from './figures.j
 import { asHomes, asWritten, drawnFrom, whereabouts } from './homes.js'
 import { needLines, needsToSay } from './needs.js'
 import { rename } from './naming.js'
+import { labelled } from './paperchanges.js'
 import { isMade, isPaper, keyOf, nodeAt, parentsOf, pickable, placeOf, samePlace, withoutMade } from './places.js'
 import { arranged, asNode, homeOfNew, putIn, siteFor } from './placing.js'
 import { hideHere } from './pointing.js'
@@ -371,6 +372,7 @@ export function side() {
     add(element, where = '', at = null, more = isPaper(screen.arch) || screen.kind === 'search' ? {} : NEW[element.tag]) {
       const made = { ...element }
       delete made.into // the list a new column is for: that is said by where it is put
+      delete made.labels // what fields of linked records are called on paper: each is a change of its own
       const site = at ? { where, at } : siteFor(screen, element, more)
       if (!site.at) {
         notify(t('There is no place for it on this screen.'))
@@ -379,7 +381,7 @@ export function side() {
       screen.change((changes) => {
         const list = putIn(changes, made, site, more)
         screen.picked = homeOfNew(list, made)
-        return list
+        return labelled(list, screen.picked, element.labels)
       })
       screen.tab = 'edit'
     },

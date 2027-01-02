@@ -8,6 +8,7 @@
 #include "worlds/EveryWorld.h"
 #include "worlds/LoginWorld.h"
 
+#include <documents/Document.h>
 #include <documents/Print.h>
 
 #include <array>
@@ -79,6 +80,17 @@ namespace
 		return Out + "\n";
 	}
 
+	// A paragraph, a heading ("##Terms") or a point of a list, what is bold in it between stars.
+	std::string WrittenAs(const Documents::FBlock& Block)
+	{
+		std::string Out = std::string(Block.Heading, '#') + Block.Mark;
+		for (const Documents::FRun& Run : Block.Words.Runs)
+		{
+			Out += Run.bBold ? "*" + Run.Text + "*" : Run.Text;
+		}
+		return Out + "\n";
+	}
+
 	// A filled document line by line, each ending with a line feed: what is in none of them is not printed.
 	std::string LinesOf(const Documents::FDocument& Filled)
 	{
@@ -106,6 +118,13 @@ namespace
 			for (const std::vector<std::string>& Row : Part.Rows)
 			{
 				Out += Joined(Row);
+			}
+			for (const Documents::FBlocks& Blocks : Part.Beside)
+			{
+				for (const Documents::FBlock& Block : Blocks)
+				{
+					Out += WrittenAs(Block);
+				}
 			}
 		}
 		return Out;
@@ -209,6 +228,20 @@ namespace
 			const FRemote Got = Make(Name);
 			CHECK_EQ(Got.Error(), std::string());
 			return Got.Status == 200 ? Got.Body["result"].get<st_id>() : 0;
+		}
+		[[nodiscard]] st_id Copied(st_id View, const std::string& Name) const
+		{
+			const FRemote Got = Ask(Admin, "copy_printed_document", FJsonDoc::array({View, Name}));
+			CHECK_EQ(Got.Error(), std::string());
+			return Got.Status == 200 ? Got.Body["result"].get<st_id>() : 0;
+		}
+		// The XML a view has of its own.
+		static std::string ArchOf(st_id View)
+		{
+			std::string Out;
+			AsSystem([&](FEnv& Env)
+			{ Out = std::string(Env["ir.ui.view"].Browse({View}).Get("arch_db").AsStr()); });
+			return Out;
 		}
 	};
 
@@ -754,7 +787,7 @@ namespace
 			const Server::FHeaders Manager = LogIn("eva", EvaPw);
 			const Server::FHeaders Nobody = LogIn("nia", NiaPw);
 			const std::map<std::string, std::string> Before = Everything::WholeDatabase();
-			const std::vector<std::pair<std::string, FJsonDoc>> Calls{{"printed_documents", FJsonDoc::array({"sale.order"})}, {"make_printed_document", FJsonDoc::array({"sale.order", "Mine"})}, {"drop_printed_document", FJsonDoc::array({Note})}};
+			const std::vector<std::pair<std::string, FJsonDoc>> Calls{{"printed_documents", FJsonDoc::array({"sale.order"})}, {"make_printed_document", FJsonDoc::array({"sale.order", "Mine"})}, {"copy_printed_document", FJsonDoc::array({World.Paper, "Mine"})}, {"drop_printed_document", FJsonDoc::array({Note})}};
 			for (const auto& [Method, Arguments] : Calls)
 			{
 				for (const Server::FHeaders& Who : {World.Seller, Manager, Nobody})
@@ -768,6 +801,7 @@ namespace
 			// Ada looks after the settings and sells nothing: orders, and what is printed of them, are not there for her.
 			CHECK_EQ(World.Listed(World.Ada), std::string());
 			CHECK_EQ(World.Ask(World.Ada, "make_printed_document", FJsonDoc::array({"sale.order", "Hers"})).Status, 404);
+			CHECK_EQ(World.Ask(World.Ada, "copy_printed_document", FJsonDoc::array({World.Paper, "Hers"})).Status, 404);
 			CHECK_EQ(World.Listed(World.Admin), std::string("Quotation / Order (app), Note (own, unpublished)"));
 		});
 
@@ -832,8 +866,107 @@ namespace
 		});
 	}
 
+	void CopiedDocumentTests()
+	{
+		Run("studio paper: a copy stands by itself, and who gets which part stays as in the first", []
+		{
+			const FPaperWorld World;
+			const st_id Slip = FPaperWorld::Shipped(R"(<document string="Slip"><p groups="base.group_system">Inside</p><p>For all</p></document>)");
+			const st_id Copy = World.Copied(Slip, "Slip (copy)");
+			CHECK_EQ(World.Listed(World.Admin), std::string("Quotation / Order (app), Slip (app), Slip (copy) (own, unpublished)"));
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array(), 0, "", Copy), 1);
+			FPaperWorld::Shipped(R"(<xpath expr="//p[2]" position="replace"><p>Another</p></xpath>)", Slip);
+			CHECK_EQ(World.Printed(Slip), std::string("Slip\nAnother\n"));
+			CHECK_EQ(World.Printed(Copy), std::string("Slip (copy)\nFor all\n"));
+			CHECK_EQ(World.Printed(Copy, UserCalled("admin")), std::string("Slip (copy)\nInside\nFor all\n"));
+			CHECK_EQ(World.Ask(World.Admin, "copy_printed_document", FJsonDoc::array({World.Form, "A form"})).Status, 404);
+		});
+
+		Run("studio paper: a copy is without what goes with an app, and has it again when the app is back", []
+		{
+			const FPaperWorld World;
+			const st_id Card = FPaperWorld::AddOf("document", 0, R"(<document string="Card"><group><field name="name"/><field name="sale_order_count"/></group><p domain="[('order_ids', '!=', False)]">Buys here</p><p>Hello</p></document>)");
+			const st_id Copy = World.Copied(Card, "Mine");
+			FPaperWorld::TakeAway("ir.ui.view", Card);
+			const std::string Before = FPaperWorld::ArchOf(Copy);
+			CHECK(Has(Before, "sale_order_count") && Has(Before, "Buys here"));
+			std::string Why;
+			CHECK(Host::Uninstall("sale", Why));
+			CHECK_EQ(Why, std::string());
+			CHECK_EQ(FPaperWorld::ArchOf(Copy), std::string(R"(<document string="Mine"><group><field name="name"/></group><p>Hello</p></document>)"));
+			CHECK(Install({"sale"}, &Why));
+			CHECK_EQ(Why, std::string());
+			CHECK_EQ(FPaperWorld::ArchOf(Copy), Before);
+		});
+
+		Run("studio paper: a document taken out of the Print menu is printed by a button all the same, and stays out until it is put back", []
+		{
+			const FPaperWorld World;
+			const st_id Note = World.Made("Note");
+			const FJsonDoc Off = SetAttribute(InDocument(), "menu", "0");
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({NewWords("Hello"), Off}), 0, "", Note), 1);
+			CHECK_EQ(World.Offered(World.Seller), std::string("Quotation / Order"));
+			CHECK_EQ(World.Listed(World.Admin), std::string("Quotation / Order (app), Note (own)"));
+			CHECK_EQ(On(World.Seller, "sale.order", "print", FJsonDoc{{"ids", FJsonDoc::array({World.Own})}, {"document", Note}}).Status, 200);
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({NewWords("Bye"), Off}), 1, "", Note), 2);
+			CHECK_EQ(World.Offered(World.Seller), std::string("Quotation / Order"));
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({NewWords("Bye")}), 2, "", Note), 3);
+			CHECK_EQ(World.Offered(World.Seller), std::string("Quotation / Order, Note"));
+			CHECK_EQ(World.Refusal(FJsonDoc::array({Off})), std::string(NoChange)); // an app's always stands there
+		});
+	}
+
+	void LookTests()
+	{
+		Run("studio paper: a field of a linked record is printed, and is not there for who may not see it", []
+		{
+			const FPaperWorld World;
+			const FJsonDoc Name = FieldAt("partner_id.name");
+			CHECK_EQ(World.PrintedWith(FJsonDoc::array({NewGroup("facts"), AddTo("field", "partner_id.name", "inside", ElementAt("group", "studio_group")), SetAttribute(Name, "string", "Customer: Name")})), std::string("Slip\nCustomer: Name: Customer\n"));
+			const st_id Card = FPaperWorld::AddOf("document", 0, R"(<document string="Card"><p>Hello</p></document>)");
+			for (const std::string Path : {"parent_id.sale_order_count", "parent_id.nowhere"}) // what only sellers see, and what nobody does
+			{
+				const FJsonDoc Asked = FJsonDoc::array({AddTo("field", Path, "inside", InDocument())});
+				CHECK_EQ(World.Keep(World.Ada, Asked.dump(), 0, Card).Error(), "There is no field '" + Path + "' that could be printed here.");
+			}
+		});
+
+		Run("studio paper: words are printed as headings, as lists, in bold and with a field between them", []
+		{
+			const FPaperWorld World;
+			const auto Part = [](const char* Name, const char* As, const char* Runs)
+			{
+				FJsonDoc Out = AddTo("p", Name, "inside", InDocument());
+				const FJsonDoc Said = FJsonDoc::parse(Runs);
+				Out["new"]["runs"] = Said;
+				Out["new"]["as"] = As;
+				return Out;
+			};
+			const FJsonDoc Heading = Part("studio_a", "h2", R"([{"text": "To <"}, {"field": "partner_id"}, {"text": ">"}])");
+			const FJsonDoc Points = Part("studio_b", "ol", R"([{"text": "First "}, {"text": "now", "bold": true}, {"text": "\n\nThen"}])");
+			CHECK_EQ(World.PrintedWith(FJsonDoc::array({Heading, Points})), std::string("Slip\n##To <Customer>\n1.First *now*\n2.Then\n"));
+			for (const FJsonDoc& Wrong : {Part("studio_c", "script", R"([{"text": "x"}])"), Part("studio_c", "h1", R"([{"text": "x", "color": "red"}])"), Part("studio_c", "h1", R"([{"text": "x", "bold": "yes"}])")})
+			{
+				CHECK_EQ(Wrong.dump() + World.Refusal(FJsonDoc::array({Wrong})), Wrong.dump() + NoChange);
+			}
+		});
+
+		Run("studio paper: a barcode stands by itself and not in a group, and a column without anything in it is left out", []
+		{
+			const FPaperWorld World;
+			const FJsonDoc Bars = SetAttribute(FieldAt("name"), "widget", "barcode");
+			CHECK_EQ(World.PrintedWith(FJsonDoc::array({AddTo("field", "name", "inside", InDocument()), Bars, SetAttribute(FieldAt("name"), "nolabel", "1")})), std::string("Slip\nO-own\n"));
+			const st_id View = FPaperWorld::Shipped(R"(<document string="Slip"><group><field name="name"/></group></document>)");
+			CHECK_EQ(World.Refusal(FJsonDoc::array({Bars}), View), std::string("A barcode stands by itself, in a title or in a table. Take it out of its group first."));
+			const FJsonDoc Table = NewTable({"name", "discount"});
+			CHECK_EQ(World.PrintedWith(FJsonDoc::array({Table, SetAttribute(FieldAt("discount"), "hide_empty", "1")})), std::string("Slip\nDescription\nline\n"));
+		});
+	}
+
 	void AppsStudioPaperTestsEach()
 	{
+		CopiedDocumentTests();
+		LookTests();
 		ArrangingTests();
 		WordsTests();
 		ConditionTests();

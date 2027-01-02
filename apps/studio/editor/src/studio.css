@@ -318,7 +318,7 @@ html, body, #studio { height: 100%; }
 .st-drop { align-self: flex-start; color: var(--danger); }
 .st-within { align-self: flex-start; max-width: 100%; overflow: hidden; }
 .st-paper { container-type: inline-size; width: 100%; max-width: var(--wide); margin: 0 auto 40px; animation: st-rise .28s var(--st-ease); }
-.st-sheet { position: relative; display: flex; flex-direction: column; min-height: var(--high); padding: 4em 5em 3em; overflow: hidden; font: var(--letters)/1.4 Arial, Helvetica, sans-serif; color: #22262c; background: #fff; box-shadow: 0 10px 40px rgb(0 0 0 / .28); }
+.st-sheet { position: relative; display: flex; flex-direction: column; min-height: var(--high); padding: var(--above, 4em) var(--beside, 5em) var(--below, 3em); overflow: hidden; font: var(--letters)/1.4 Arial, Helvetica, sans-serif; color: #22262c; background: #fff; box-shadow: 0 10px 40px rgb(0 0 0 / .28); }
 .serif .st-sheet { font-family: Georgia, 'Times New Roman', serif; }
 .st-sheet :is(p, h1) { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .st-sheet address { font-style: normal; }
@@ -354,7 +354,7 @@ html, body, #studio { height: 100%; }
 .look-boxed :is(.st-sheet-to, .st-paper-part.facts) { padding: .8em; border: 1px solid var(--secondary); }
 .look-boxed .st-paper-part :is(th, td) { border: 1px solid var(--secondary); }
 :is(.look-boxed, .look-bold) .st-paper-part th { color: #fff; background: var(--primary); }
-.look-bold .st-sheet-head { margin: -4em -5em 0; padding: 2.4em 5em 1.4em; border: 0; background: var(--primary); }
+.look-bold .st-sheet-head { margin: calc(-1 * var(--above, 4em)) calc(-1 * var(--beside, 5em)) 0; padding: 2.4em var(--beside, 5em) 1.4em; border: 0; background: var(--primary); }
 .look-bold .st-sheet-head :is(b, small, address) { color: #fff; }
 .look-bold .st-sheet h1 { font-size: 2.5em; }
 .look-bold .st-paper-part.totals .st-fact:last-child { color: #fff; background: var(--primary); }

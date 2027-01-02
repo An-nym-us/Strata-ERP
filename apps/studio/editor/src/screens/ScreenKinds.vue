@@ -27,7 +27,7 @@ export default {
     <a v-for="one in side.kinds" :key="one.key" :href="at(one.key)" :class="{on: one.key === side.address}">{{ one.label }}</a>
     <template v-if="side.documents.list">
       <i />
-      <a v-for="one in side.documents.list" :key="one.view" :href="at(paperAt(one))" :class="{on: paperAt(one) === side.address}" :title="t('What is printed')"><StudioIcon name="words" :size="13" />{{ one.name }}<small v-if="!one.published">{{ one.down ? t('Taken down') : t('Not published yet') }}</small></a>
+      <a v-for="one in side.documents.list" :key="one.view" :href="at(paperAt(one))" :class="{on: paperAt(one) === side.address}" :title="t('What is printed')"><StudioIcon name="words" :size="13" />{{ one.name }}<small v-if="!one.offered">{{ one.published ? t('Not in the Print menu') : t('Not published yet') }}</small></a>
       <button type="button" :title="t('A new document to print')" :aria-label="t('A new document to print')" @click="isMaking = true"><StudioIcon name="plus" :size="14" /></button>
     </template>
   </nav>

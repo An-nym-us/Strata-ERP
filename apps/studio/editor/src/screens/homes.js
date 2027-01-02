@@ -4,6 +4,7 @@
 // each left them: `asWritten` makes those of homes, `asHomes` homes of those.
 import { mainAttrs } from './buttons.js'
 import { filterAttrs, isMade, isPaper, isWithin, keyOf, nodeAt, placeOrMessages as placeOf, tagOf } from './places.js'
+import { fieldNodes, saidBy } from './runs.js'
 
 // A copy to move about in; each element remembers the one it was made of.
 function twinOf(node, parent = null) {
@@ -64,8 +65,9 @@ function newIn(screen, element, holder) {
   const { tag, name, columns } = element
   const lines = linesOf(screen, holder)
   const nth = insidesOf(screen).filter(({ added }) => added && !added.within && added.tag === tag && added.name === name && (added.lines || '') === lines).length + 1
-  const made = { ...(tag === 'box' ? { tag: 'div', attrs: { name: 'button_box' } } : { tag, attrs: { name, ...filterAttrs(element) } }), children: [], added: { tag, name, ...(lines ? { lines } : {}), nth, added: true } }
-  made.children = columns ? [listOf(columns, made)] : []
+  // Words on paper are a paragraph, or what else they say they are; their home stays when they become something else.
+  const made = { ...(tag === 'box' ? { tag: 'div', attrs: { name: 'button_box' } } : { tag: element.as || tag, attrs: { name, ...filterAttrs(element) } }), children: [], added: { tag, name, ...(lines ? { lines } : {}), nth, added: true } }
+  made.children = columns ? [listOf(columns, made)] : element.runs ? fieldNodes(element.runs, made) : []
   if (tag === 'box') {
     takeBoxOver(screen, made)
   }
@@ -86,6 +88,9 @@ function doIt(screen, change, what, target) {
   if (change.do === 'move' && what && target && what.parent && !insidesOf(what).includes(target) && (change.where === 'inside' || target.parent)) {
     takeOut(what)
     putAt(what, change.where, target)
+  }
+  if (change.do === 'say' && what) {
+    what.children = fieldNodes(saidBy(change), what)
   }
   return what
 }

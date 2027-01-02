@@ -305,6 +305,29 @@ const st_field_slot* Studio::SlotOf(const FRecordset& Holder, std::string_view N
 	return st_find_slot(Holder.Raw().cache->model, Detail::MakePermanentName(Name));
 }
 
+const st_field_slot* Studio::SlotAlong(const FRecordset& Holder, std::string_view Path)
+{
+	constexpr int MostSteps = 10;
+	FRecordset At = Holder.Browse({});
+	for (int Step = 0; Step < MostSteps; ++Step)
+	{
+		const size_t Dot = std::min(Path.find('.'), Path.size());
+		const std::string Name(Path.substr(0, Dot));
+		const st_field_slot* const Slot = SlotOf(At, Name);
+		if (!Slot || Dot == Path.size())
+		{
+			return Slot;
+		}
+		if (Slot->type != ST_F_MANY2ONE)
+		{
+			return nullptr;
+		}
+		At = At.Related(Name);
+		Path.remove_prefix(Dot + 1);
+	}
+	return nullptr;
+}
+
 Studio::FScreenFields Studio::FieldsOf(const FRecordset& Holder, const std::string& Arch)
 {
 	return ReadingOf(Holder, Arch).Found;

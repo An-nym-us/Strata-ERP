@@ -115,15 +115,19 @@ struct FStudioScreen : Strata::TModel<FStudioScreen>
 	STRATA_METHOD("written", Written)
 	std::string Written_Implementation(int64_t View, std::string_view Changes);
 
-	// The printed documents of a model, as JSON: [{"view", "name", "own": whether it was made in Studio, "published": whether the Print
-	// menu shows it, "down": whether it was published and taken out of that menu}], those of the apps and those made here, also the ones
-	// nobody published yet. Empty where the caller may not read the model, as where there is none.
+	// The printed documents of a model, as JSON: [{"view", "name", "own": whether it was made in Studio, "published": whether an
+	// app ships it or it was ever published, so that a button can print it, "offered": whether the Print menu shows it}], those of the apps
+	// and those made here, also the ones nobody published yet. Empty where the caller may not read the model, as where there is none.
 	STRATA_METHOD("printed_documents", Documents)
 	std::string Documents_Implementation(std::string_view Model);
 	// Makes a document of that name for a model and gives the number of its view, to be arranged like any other. Nobody finds it in
 	// the Print menu until it is published.
 	STRATA_METHOD("make_printed_document", MakeDocument)
 	int64_t MakeDocument_Implementation(std::string_view Model, std::string_view Name);
+	// Makes a document of that name out of another one, an app's or Studio's, as it is published: with what every app and Studio changed
+	// on it, and the roles of its parts. It stands by itself then (CopiedDocuments.h).
+	STRATA_METHOD("copy_printed_document", CopyDocument)
+	int64_t CopyDocument_Implementation(int64_t View, std::string_view Name);
 	// Deletes a document made in Studio, with its drafts and its history. One of an app's is refused.
 	STRATA_METHOD("drop_printed_document", DropDocument)
 	void DropDocument_Implementation(int64_t View);
@@ -140,6 +144,8 @@ private:
 struct FStudioView : Strata::TExtend<FStudioView, Strata::FIrUiView>
 {
 	STRATA_MODEL_CLASS(FStudioView)
+	// Of a copy of a printed document: what was copied, whole, from which the copy is written anew (CopiedDocuments.h).
+	Strata::FText StudioCopied = Text("studio_copied").String("Copied Document").Groups("base.group_system");
 	STRATA_METHOD("unlink", OnUnlink)
 	bool OnUnlink_Implementation(Strata::FSuper Super);
 	STRATA_METHOD("write", OnWrite)

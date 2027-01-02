@@ -89,14 +89,25 @@ namespace Studio
 	//       until the engine holds it (bLimitsHold in Conditions.h)
 	//
 	// Of a printed document (a view of the kind "document") the parts are "document", "title", "group", "field", "list" (of a table)
-	// and "p" (words). What can be done with them is another list, in PaperChanges.cpp. "move" and "roles" are as above, "remove"
-	// takes every part but the whole, "set" takes "string", "nolabel", "widget" and, of the whole, "address". Beside them:
-	//   {"do": "add", "new": {"tag": "p", "name": "studio_k3f9", "text": "Thank you."}, ...}
+	// and "p" (words), and those of WrittenParts: headings, lists, a line and the end of a page. What can be done with them is another list,
+	// in PaperChanges.cpp. "move" and "roles" are as above, "remove" takes every part but the whole, "set" takes what stands in Settings
+	// there: of the whole "address" and its paper, of a part its heading, how it is written, its size, side and colours, of a column its
+	// width and its sum, of a list the order and the grouping of the lines. Beside them:
+	//   {"do": "add", "new": {"tag": "p", "name": "studio_k3f9", "text": "Thank you.", "as": "h2"}, ...}     words; "as": what else than a
+	//       paragraph they are, "h1", "h2", "h3", or "ul" and "ol" with a point for each line
+	//   {"do": "add", "new": {"tag": "p", "name": "studio_k3f9", "runs": [{"text": "Dear "}, {"field": "partner_id", "bold": true}]}, ...}
+	//       words that do not all look the same, and fields between them: "bold", "italic" and "underlined" are true or not said, beside them
+	//       "size", "color" and "ground"; a field can be written ("widget") as "monetary" or "date"
+	//   {"do": "add", "new": {"tag": "hr" | "pagebreak", "name": "studio_k3f9"}, ...}     a line, and the end of a page
 	//   {"do": "add", "new": {"tag": "group", "name": "studio_k3f9", "kind": "facts" | "totals"}, ...}
 	//   {"do": "add", "new": {"tag": "field", "name": "line_ids", "columns": ["product_id", "quantity"]}, ...}     a table
-	//   {"do": "say", "what": <p>, "text": "...", "rules": [...]}     other words in its place; "rules": the condition it had
+	//   {"do": "say", "what": <p>, "text" or "runs": ..., "looks": {"align": "right"}, "rules": [...]}     other words in its place;
+	//       "looks" and "rules": how it looked, and the condition it had
 	//   {"do": "when", "what": <place>, "rules": [["state", "=", "sale"]]}     printed only then (PrintRulesText); no rules: always
-	// Columns go by their number there, and no place says "lines".
+	//   {"do": "set", "what": {"tag": "document", "nth": 1}, "attribute": "menu", "value": "0"}     a document made in Studio is not offered
+	//       in the Print menu (IsOffered in Paper.h). It is no change of the view: PutInPlace sees to it
+	// A field can be one of a linked record there, one link away ("partner_id.vat"; RequireLinkedFields in Paper.h). Columns go by their
+	// number, and no place says "lines".
 	inline constexpr std::string_view PaperKind = "document";
 
 	inline constexpr size_t MostChanges = 1000; // an element of a view holds no more than this, and each change is one within <data>

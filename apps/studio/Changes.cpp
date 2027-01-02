@@ -91,7 +91,7 @@ namespace Studio
 			const std::string Tag = TextOf(Place, "tag");
 			const std::string Name = TextOf(Place, "name");
 			const int64_t Nth = NumberOf(Place, "nth", 1);
-			if (!(bAnyKind ? IsPlainName(Tag) : IsAmong(Tags, Tag)) || (!Name.empty() && !IsPlainName(Name)) || Nth < 1 || Nth > 10000)
+			if (!(bAnyKind ? IsPlainName(Tag) : IsAmong(Tags, Tag) || IsAmong(WrittenParts, Tag)) || (!Name.empty() && !IsPlainName(Name)) || Nth < 1 || Nth > 10000)
 			{
 				RefuseChange();
 			}
@@ -246,6 +246,18 @@ namespace Studio
 			return Attribute == "main" ? SettingMain(What, Value) : SettingOf(What, Attribute, Value);
 		}
 
+		// Refuses to do more to an app's own HTML of such a name on a screen than keep it from people.
+		void RefuseWrittenPart(const FDocument& Change)
+		{
+			const FDocument* const What = MemberOf(Change, "what");
+			const FDocument* const At = MemberOf(Change, "at");
+			const bool bKeeps = TextOf(Change, "do") == "roles" || (TextOf(Change, "do") == "set" && TextOf(Change, "attribute") == "invisible" && TextOf(Change, "value") == "1");
+			if ((What != nullptr && !bKeeps && IsAmong(WrittenParts, TextOf(*What, "tag"))) || (At != nullptr && IsAmong(WrittenParts, TextOf(*At, "tag"))))
+			{
+				RefuseChange();
+			}
+		}
+
 		// Refuses what only a printed document has (PaperChanges.cpp). The text of a button is the one its letter begins with (ButtonIn).
 		void RefusePaper(const FDocument& Change)
 		{
@@ -262,6 +274,7 @@ namespace Studio
 			{
 				RefuseChange();
 			}
+			RefuseWrittenPart(Change);
 		}
 
 		// A line between filters that an app put into a search stays: without it the filters beside it would find more than the app meant.
