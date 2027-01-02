@@ -714,6 +714,25 @@ button.list-card-tick {
   pointer-events: none;
 }
 
+/* A card's own buttons: a line of their own under what it says, which scrolls sideways when there are many. */
+.list-card:has(> .row-buttons) {
+  flex-wrap: wrap;
+}
+
+.list-card > .row-buttons {
+  flex: 0 0 100%;
+  gap: 8px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+
+.list-card > .row-buttons .btn.row-button {
+  flex: none;
+  height: var(--tap);
+  padding: 0 14px;
+  font-size: 15px;
+}
+
 .list-card-picture:is(img, .face) {
   flex: none;
   align-self: center;

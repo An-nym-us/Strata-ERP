@@ -1,6 +1,5 @@
 // Server actions (ir.actions.server) run on the records a person chose, as that person: which ones a model's screens offer,
 // and running one. Each step is an ordinary write or method call of the request, checked as one sent from outside is.
-#include "access/Access.h"
 #include "Strata/Base.h"
 #include "basics/OutsideJson.h"
 #include "server/ServerActions.h"
@@ -9,12 +8,12 @@
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
 #include "server/ServerScreens.h"
+#include "views/ServerButtons.h"
 
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include <base/models/ir_actions.h>
 
@@ -29,19 +28,14 @@ namespace Strata::Server
 			return std::string(Record.Get(Field).AsStr());
 		}
 
-		// Whether the person may run the action: it is for everybody, or for one of their roles.
-		bool MayUse(const FRequest& ClientRequest, const FRecordset& Action)
-		{
-			const std::vector<st_id> Roles = Action.Related("group_ids").Ids();
-			return Roles.empty() || Core::HoldsAny(ClientRequest.Env(), Roles);
-		}
-
 		// The action, if it is one of `Model`'s the person may run. Any other is answered as one that is not there.
+		// review: the running. A button and the menu "Actions" both come here, whatever they were sent, and each action under this
+		// one is asked about as well.
 		FRecordset UsableAction(const FRequest& ClientRequest, const FModelClass* Model, st_id Id)
 		{
-			// access: MayUse, right below; the records it works on are the person's own request
-			const FRecordset Action = Strata::FEnv(ClientRequest.Env()->Raw()).Sudo()["ir.actions.server"].Browse({Id}).Exists();
-			if (Action.IsEmpty() || TextIn(Action, "model_name") != Model->NameText || !MayUse(ClientRequest, Action))
+			// access: MayRunAction, right below; the records it works on are the person's own request
+			const FRecordset Action = Core::ServerActionOf(Strata::FEnv(ClientRequest.Env()->Raw()), *Model, std::to_string(Id));
+			if (Action.IsEmpty() || !Core::MayRunAction(ClientRequest.Env(), Action))
 			{
 				RefuseRequest(404, "there is no server action " + std::to_string(Id) + " for model '" + Model->NameText + "'");
 			}
@@ -105,7 +99,7 @@ namespace Strata::Server
 			if (Kind == "ir.actions.server")
 			{
 				const FModelClass* Model = ReadableModel(ClientRequest, TextIn(Action, "model_name"));
-				if ((Model == nullptr) || !MayUse(ClientRequest, Action))
+				if ((Model == nullptr) || !Core::MayRunAction(ClientRequest.Env(), Action))
 				{
 					return false;
 				}
@@ -153,13 +147,13 @@ namespace Strata::Server
 
 	FJson BoundActions(const FRequest& ClientRequest, const FModelClass* Model)
 	{
-		const Strata::FEnv System = Strata::FEnv(ClientRequest.Env()->Raw()).Sudo(); // access: MayUse, for each of them below
+		const Strata::FEnv System = Strata::FEnv(ClientRequest.Env()->Raw()).Sudo(); // access: MayRunAction, for each of them below
 		const FRecordset Bound = Base::Search(System["ir.actions.server"], FDomain{{.Field = "binding_model_id.model", .OperatorCode = ST_EQ, .Value = FValue(std::string_view(Model->NameText))}, {.Field = "binding_type", .OperatorCode = ST_EQ, .Value = "action"}}.OrderBy("sequence, name, id"));
 		FJson Out = FJson::array();
 		for (uint32_t Index = 0; Index < Bound.Num(); ++Index)
 		{
 			const FRecordset Action = Bound[Index];
-			if (TextIn(Action, "model_name") == Model->NameText && MayUse(ClientRequest, Action))
+			if (TextIn(Action, "model_name") == Model->NameText && Core::MayRunAction(ClientRequest.Env(), Action))
 			{
 				Out.push_back({{"id", Action.Id()}, {"name", TextIn(Action, "name")}, {"views", TextIn(Action, "binding_view_types")}});
 			}

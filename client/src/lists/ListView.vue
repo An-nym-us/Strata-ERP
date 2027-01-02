@@ -29,9 +29,10 @@ import { useSearch } from '../search/search.js'
 import { currencyTotals, withCurrencies } from '../shared/money.js'
 import { attempt, currencyOf, notify, offerUndo, sure } from '../shared/store.js'
 import { boundTo, followAction, runServerAction } from '../shared/actions.js'
+import { isAgreed } from '../shared/agreed.js'
 import { valuesAsShown } from '../shared/shown-values.js'
 import { t } from '../shared/texts.js'
-import { columnNames, firstOrder, isCellEmpty, listColumns, offered, readNames, rowNames } from '../views/views.js'
+import { askedByPress, buttonsIn, columnNames, firstOrder, forPicked, isCellEmpty, isDoing, listColumns, offered, readNames, rowCells, rowNames, serverActionOf } from '../views/views.js'
 import { useShownColumns } from './shown-columns.js'
 import { gripIn, withoutGrip } from './row-order.js'
 import { useRowOrder } from './row-moves.js'
@@ -47,6 +48,7 @@ import ListCards from './ListCards.vue'
 import ListPages from './ListPages.vue'
 import ListPlaces from './ListPlaces.vue'
 import RecordCount from '../search/RecordCount.vue'
+import RowButtons from './RowButtons.vue'
 import RowEditor from './RowEditor.vue'
 import RowSheet from './RowSheet.vue'
 import TileStrip from '../boards/TileStrip.vue'
@@ -54,13 +56,14 @@ import TileStrip from '../boards/TileStrip.vue'
 // How high a phone's card is: its lines of text, and the room in it and under it. In the styles both are part of --line-high.
 const CARD_LINE = 22
 const CARD_ROOM = 38
+const CARD_BUTTONS = 56 // the line of a card's own buttons, each as high as a thumb needs, and the gap over it
 
 export default {
   name: 'ListView',
 
   components: {
     ChangeMany, ColumnsMenu, ControlPanel, CountUp, FieldCard, FieldValue, ListCards, ListPages, ListPlaces, RecordCount,
-    RowEditor, RowGrip, RowSheet, TileStrip,
+    RowButtons, RowEditor, RowGrip, RowSheet, TileStrip,
   },
 
   props: { action: Object, screens: Object, trail: Object, kind: String, crumbs: Array },
@@ -81,6 +84,10 @@ export default {
     const columns = withoutGrip(everyColumn)
     const { shown: inTable, optional, chosen, toggle: toggleColumn } = useShownColumns(() => `${model}/${screens.ids?.list || 0}`, () => columns)
     const card = cardFields(columns) // what stands where on a phone's cards
+    const cells = computed(() => rowCells(screens.list, inTable.value, action.names)) // the columns shown, and the buttons between them
+    const nameCell = computed(() => cells.value.findIndex((cell) => cell.column)) // where a group says its name
+    const rowButtons = buttonsIn(rowCells(screens.list, [], action.names)) // all of them, for the cards
+    const cardButtons = rowButtons.length ? CARD_BUTTONS : 0
     const search = useSearch(props)
     const { view, domain, grouping, keep, open, live } = search
     const ownOrder = firstOrder(screens.list)
@@ -118,7 +125,7 @@ export default {
       records: everyRecord,
     })
     // What is drawn.
-    const { whenAtRest, frame, place: spot, long, widths, narrowest, tell, drawn, style, look, goTo, above, below, refit } = useScrolling({ count: () => lineCount(data.parts), card: () => CARD_ROOM + (CARD_LINE * cardLines(card)) })
+    const { whenAtRest, frame, place: spot, long, widths, narrowest, tell, drawn, style, look, goTo, above, below, refit } = useScrolling({ count: () => lineCount(data.parts), card: () => CARD_ROOM + (CARD_LINE * cardLines(card)) + cardButtons })
     // Cards became a table or the other way round, or a column came or went: what was measured is measured again.
     watch(() => [device.phone, columnNames(inTable.value).join()], async () => {
       await nextTick()
@@ -824,25 +831,40 @@ export default {
       }
       load()
     }
-    // The view's own buttons (the <header> of the list, as in Odoo: methods of the model, run on all the records picked). They
-    // stand beside the title while records are picked, and on a phone in the gear, which offers for them too: one value for
-    // many, archive, duplicate.
-    const header = screens.list && screens.list.children.find((node) => node.tag === 'header')
-    const own = (header ? header.children : []).filter((node) => node.tag === 'button' && node.attrs.type === 'object')
+    // The view's own buttons (the <header> of the list, as in Odoo: methods of the model and kept actions, run on all the records
+    // picked). They stand beside the title while records are picked, a kept action's also before, when it cannot be pressed
+    // yet, and on a phone in the gear, which offers for them too: one value for many, archive, duplicate.
+    const own = forPicked(screens.list, action.names)
+    const inBar = computed(() => (device.phone ? [] : own.filter((node) => picking.value || serverActionOf(node.attrs))))
     const run = async (work) => {
       const done = await attempt(() => work([...selected]).then(() => true))
       return done ? load() : undefined
     }
     // The screen as it stands, for what a method or an action on the records picked opens next.
     const opening = (ids) => search.opening(ids.length === 1 ? ids[0] : 0, () => load())
+    const askFor = async (node, ids, how) => {
+      const [what, body] = askedByPress(node.attrs)
+      const got = await attempt(() => api.model(model, what, { ...body, ids }))
+      if (got) {
+        await followAction(got.result, how)
+      }
+    }
     const pressOwn = async (node) => {
-      if (node.attrs.confirm && !(await sure(node.attrs.confirm, node.attrs.string || t('Go on')))) {
+      if (await isAgreed(node.attrs)) {
+        const ids = [...selected]
+        await askFor(node, ids, opening(ids))
+      }
+    }
+    // A button in the row of one record. What is typed in a row is saved first; what was done shows where the list stands.
+    const pressRow = async (node, record) => {
+      if (!(await editing.leave()) || !(await isAgreed(node.attrs))) {
         return
       }
-      const ids = [...selected]
-      const got = await attempt(() => api.model(model, `call/${encodeURIComponent(node.attrs.name)}`, { ids }))
-      if (got) {
-        await followAction(got.result, opening(ids))
+      if (isDoing(node)) {
+        await askFor(node, [record.id], search.opening(record.id, () => load(true)))
+      } else {
+        await noteSpot() // coming back finds the list where it stands now
+        await search.openFrom(record.id, node.attrs.name)
       }
     }
     const put = (active) =>
@@ -861,7 +883,7 @@ export default {
       // The server actions offered for this model's lists, run on the records picked.
       ...boundTo(screens.actions, 'list').map((one) => ({ label: one.name, run: () => runServerAction(model, one.id, [...selected], opening([...selected])) })),
     ])
-    const picks = computed(() => may.unlink || session.user.may_export || acts.value.length > 0) // whether there is anything to pick records for
+    const picks = computed(() => may.unlink || session.user.may_export || own.length > 0 || acts.value.length > 0) // whether there is anything to pick records for
     // A value changed from the table itself (its stars, its state): saved at once.
     const inPlace = changesInPlace()
     const change = async (record, column, value) => {
@@ -895,7 +917,7 @@ export default {
     const helpText = computed(() => String(action.help || '').replace(/<[^>]*>/gu, ' ').replace(/\s+/gu, ' ').trim())
     return {
       t,
-      ordered, move, back, keepOrder, helpText, scrolled, scrolledTo, columns, inTable, optional, own, pressOwn, chosen, toggleColumn, isCellEmpty, view, data, facets: search.facets, counted, countThem, range, placesShown, choosePlaces, leavePlaces, idsShown, selected, picked, allPicked, may, staggerOf, currencyOf, digitsOfTotal, totalText, wordsOfTotal, widthOf, rows, grouping, whole, shown, positioned, canPrev, canNext, isNumber, cellLook, formatNumber,
+      ordered, move, back, keepOrder, helpText, scrolled, scrolledTo, columns, inTable, cells, nameCell, rowButtons, optional, own, inBar, pressOwn, pressRow, chosen, toggleColumn, isCellEmpty, view, data, facets: search.facets, counted, countThem, range, placesShown, choosePlaces, leavePlaces, idsShown, selected, picked, allPicked, may, staggerOf, currencyOf, digitsOfTotal, totalText, wordsOfTotal, widthOf, rows, grouping, whole, shown, positioned, canPrev, canNext, isNumber, cellLook, formatNumber,
       frame, long, widths, narrowest, tell, style, look, above, below, lineCount, MOST,
       picking, hold, letGo, tookTap, noMenu, sortable, sortBy, sortMark, turn, wheeled, toStart, toEnd, press, startNew, editing, typing: editing.row, place, toggle, toggleAll, removeSelected, toggleGroup, moreGroups, change, columnOf, changing, acts, picks, load, fields, lit: live.state.lit, device, card, sorts, pickNone,
     }
@@ -917,7 +939,7 @@ export default {
         </span>
         <button v-else-if="may.create" class="btn primary" type="button" @click="startNew()">{{ t('New') }}</button>
       </template>
-      <template #after><template v-if="picking && !device.phone"><button v-for="node in own" :key="node.attrs.name" class="btn own-act" type="button" @click="pressOwn(node)">{{ node.attrs.string || node.attrs.name }}</button></template><button v-if="may.unlink && selected.size" class="btn danger" type="button" @click="removeSelected">{{ t('Delete') }} ({{ formatNumber(selected.size) }})</button></template>
+      <template #after><button v-for="node in inBar" :key="own.indexOf(node)" class="btn own-act" type="button" :disabled="!picking" :title="node.attrs.help || null" @click="pressOwn(node)">{{ node.attrs.string || node.attrs.name }}</button><button v-if="may.unlink && selected.size" class="btn danger" type="button" @click="removeSelected">{{ t('Delete') }} ({{ formatNumber(selected.size) }})</button></template>
       <template #right>
         <span v-if="!grouping" class="pager">
           <span class="pager-text"><template v-if="positioned"><ListPlaces v-if="shown.last" :words="placesShown(shown.first, shown.last)" :chosen="Boolean(range)" @choose="choosePlaces" @leave="leavePlaces" /><template v-else>0-0</template> / </template><RecordCount :count="counted.count" :more="counted.more" :action="action" @all="countThem" /></span>
@@ -930,7 +952,7 @@ export default {
     <ColumnsMenu :optional="optional" :chosen="chosen" @pick="toggleColumn" />
     <div ref="frame" :class="[device.phone ? 'sheet-cards' : 'sheet-table', {typing, long, scrolled}]" :style="style" @scroll.passive="scrolledTo" @pointerover="tell" @wheel="wheeled">
       <template v-if="device.phone">
-        <ListCards :rows="rows" :card="card" :columns="columns" :above="above" :below="below" :selected="selected" :lit="lit" :picks="picks" :picking="picking" :sums="counted.count ? data.sums : {}" :currencies="data.currencies" @open="(record) => tookTap(record.id) || press(record, 0)" @group="toggleGroup" @more="moreGroups" @pick="toggle" @hold="({id, press: down}) => hold(id, down)" @let-go="letGo" />
+        <ListCards :rows="rows" :card="card" :columns="columns" :buttons="rowButtons" :press="pressRow" :above="above" :below="below" :selected="selected" :lit="lit" :picks="picks" :picking="picking" :sums="counted.count ? data.sums : {}" :currencies="data.currencies" @open="(record) => tookTap(record.id) || press(record, 0)" @group="toggleGroup" @more="moreGroups" @pick="toggle" @hold="({id, press: down}) => hold(id, down)" @let-go="letGo" />
         <nav v-if="!grouping && (long || canPrev || canNext)" class="cards-pages" :aria-label="t('Pages')"><ListPages :short="Boolean(range)" :prev="canPrev" :next="canNext" @start="toStart" @turn="turn" @end="toEnd" /></nav>
       </template>
       <table v-else class="grid" :class="{picking, ordered, chosen: optional.length}" :aria-rowcount="lineCount(data.parts)" :style="long && widths ? {minWidth: `${narrowest}px`} : null">
@@ -938,41 +960,44 @@ export default {
         <thead>
           <tr>
             <th class="check"><input v-if="picks && !grouping" type="checkbox" :checked="allPicked" :aria-label="t('Select all')" @change="toggleAll"></th>
-            <FieldCard v-for="column in inTable" :key="column.name" tag="th" :class="{num: isNumber(column.field), sortable: sortable(column), narrow: column.width}" :style="widthOf(column)" :field="column.field" :attrs="column.node.attrs" :model="action.res_model" @click="sortBy(column)">{{ column.label }}{{ sortMark(column) }}</FieldCard>
+            <template v-for="{key, column} in cells" :key="key"><FieldCard v-if="column" tag="th" :class="{num: isNumber(column.field), sortable: sortable(column), narrow: column.width}" :style="widthOf(column)" :field="column.field" :attrs="column.node.attrs" :model="action.res_model" @click="sortBy(column)">{{ column.label }}{{ sortMark(column) }}</FieldCard><th v-else class="row-act" /></template>
           </tr>
         </thead>
         <tbody>
-          <RowEditor v-if="typing && !typing.record && place === 'top'" key="new" :editing="editing" :columns="inTable" :fields="fields" :model="action.res_model" />
-          <tr v-if="above" class="unseen" aria-hidden="true"><td :colspan="inTable.length + 1" :style="{height: `${above}px`}" /></tr>
+          <RowEditor v-if="typing && !typing.record && place === 'top'" key="new" :editing="editing" :cells="cells" :fields="fields" :model="action.res_model" />
+          <tr v-if="above" class="unseen" aria-hidden="true"><td :colspan="cells.length + 1" :style="{height: `${above}px`}" /></tr>
           <template v-for="(row, at) in rows" :key="row.key">
             <tr v-if="row.kind === 'group'" class="group-row" :style="{'--i': staggerOf(at)}" @click="toggleGroup(row.part)">
               <td class="check"><button class="group-fold" type="button" :aria-expanded="row.part.open" :aria-label="row.part.group.label" @click.stop="toggleGroup(row.part)">{{ row.part.open ? '▾' : '▸' }}</button></td>
-              <td v-for="(column, nth) in inTable" :key="column.name" :class="{num: isNumber(column.field) && nth > 0}">
-                <template v-if="nth === 0"><span class="group-name" :style="{'--deep': row.part.group.depth}">{{ row.part.group.label }}</span> <span class="muted">({{ formatNumber(row.part.group.count) }})</span></template>
-                <template v-else-if="typeof row.part.group.sums[column.name] === 'number'"><span class="total-words">{{ wordsOfTotal(column) }}</span> {{ totalText(row.part.group.sums[column.name], column, currencyOf(row.part.group.currencies[column.name])) }}</template>
+              <td v-for="({key, column}, nth) in cells" :key="key" :class="{num: column && isNumber(column.field) && nth !== nameCell}">
+                <template v-if="nth === nameCell"><span class="group-name" :style="{'--deep': row.part.group.depth}">{{ row.part.group.label }}</span> <span class="muted">({{ formatNumber(row.part.group.count) }})</span></template>
+                <template v-else-if="column && typeof row.part.group.sums[column.name] === 'number'"><span class="total-words">{{ wordsOfTotal(column) }}</span> {{ totalText(row.part.group.sums[column.name], column, currencyOf(row.part.group.currencies[column.name])) }}</template>
               </td>
             </tr>
-            <tr v-else-if="row.kind === 'rest'" class="more-row"><td class="check" /><td :colspan="inTable.length"><button class="btn group-name quiet" type="button" :style="{'--deep': row.part.rest.depth}" @click="moreGroups(row.part)">{{ t('Show more groups') }}</button></td></tr>
+            <tr v-else-if="row.kind === 'rest'" class="more-row"><td class="check" /><td :colspan="cells.length"><button class="btn group-name quiet" type="button" :style="{'--deep': row.part.rest.depth}" @click="moreGroups(row.part)">{{ t('Show more groups') }}</button></td></tr>
             <tr v-else-if="row.kind === 'more'" class="more-row">
-              <td class="check" /><td :colspan="inTable.length" class="muted">{{ t('the first {0} of {1}', formatNumber(MOST), formatNumber(row.part.stretch.total)) }}</td>
+              <td class="check" /><td :colspan="cells.length" class="muted">{{ t('the first {0} of {1}', formatNumber(MOST), formatNumber(row.part.stretch.total)) }}</td>
             </tr>
-            <tr v-else-if="!row.record" class="coming-row" aria-hidden="true"><td class="check" /><td v-for="column in inTable" :key="column.name"><i /></td></tr>
-            <tr v-else-if="row.record.gone" class="gone-row"><td class="check" /><td :colspan="inTable.length" class="muted">{{ t('This record is no longer here.') }}</td></tr>
-            <RowEditor v-else-if="typing && typing.record && typing.id === row.record.id" :editing="editing" :columns="inTable" :fields="fields" :model="action.res_model" />
+            <tr v-else-if="!row.record" class="coming-row" aria-hidden="true"><td class="check" /><td v-for="{key, column} in cells" :key="key"><i v-if="column" /></td></tr>
+            <tr v-else-if="row.record.gone" class="gone-row"><td class="check" /><td :colspan="cells.length" class="muted">{{ t('This record is no longer here.') }}</td></tr>
+            <RowEditor v-else-if="typing && typing.record && typing.id === row.record.id" :editing="editing" :cells="cells" :fields="fields" :model="action.res_model" />
             <tr v-else class="record-row" :class="{picked: selected.has(row.record.id), lit: lit.has(row.record.id)}" :style="{'--i': staggerOf(at)}" @click="tookTap(row.record.id) || press(row.record, columnOf($event))" @pointerdown="picks && hold(row.record.id, $event)" @pointerup="letGo" @pointercancel="letGo" @pointerleave="letGo" @contextmenu="noMenu">
               <td class="check" @click.stop="picks && $event.target === $event.currentTarget && toggle(row.record.id)"><RowGrip v-if="ordered" @move="move(row.record, $event)" @keep="keepOrder" @back="back" /><input v-if="picks" type="checkbox" :checked="selected.has(row.record.id)" :aria-label="t('Select')" @change="toggle(row.record.id)"></td>
-              <td v-for="column in inTable" :key="column.name" :class="cellLook(column.field)" :style="widthOf(column)">
-                <div v-if="!isCellEmpty(column, row.record)" class="one-line"><FieldValue :field="column.field" :attrs="column.node.attrs" :value="row.record[column.name]" :record="row.record" :may="may.write" @edit="change(row.record, column, $event)" /></div>
-              </td>
+              <template v-for="{key, column, buttons} in cells" :key="key">
+                <td v-if="column" :class="cellLook(column.field)" :style="widthOf(column)">
+                  <div v-if="!isCellEmpty(column, row.record)" class="one-line"><FieldValue :field="column.field" :attrs="column.node.attrs" :value="row.record[column.name]" :record="row.record" :may="may.write" @edit="change(row.record, column, $event)" /></div>
+                </td>
+                <td v-else class="row-act" @click.stop><RowButtons :buttons="buttons" :values="row.record" :press="(node) => pressRow(node, row.record)" /></td>
+              </template>
             </tr>
           </template>
-          <tr v-if="below" class="unseen" aria-hidden="true"><td :colspan="inTable.length + 1" :style="{height: `${below}px`}" /></tr>
-          <RowEditor v-if="typing && !typing.record && place !== 'top'" key="new" :editing="editing" :columns="inTable" :fields="fields" :model="action.res_model" />
+          <tr v-if="below" class="unseen" aria-hidden="true"><td :colspan="cells.length + 1" :style="{height: `${below}px`}" /></tr>
+          <RowEditor v-if="typing && !typing.record && place !== 'top'" key="new" :editing="editing" :cells="cells" :fields="fields" :model="action.res_model" />
         </tbody>
         <tfoot v-if="Object.keys(data.sums).length && counted.count">
           <tr>
             <td />
-            <td v-for="column in inTable" :key="column.name" :class="{num: isNumber(column.field)}"><template v-if="typeof data.sums[column.name] === 'number'"><span class="total-words">{{ wordsOfTotal(column) }}</span> <CountUp :value="data.sums[column.name]" :show="(n) => totalText(n, column, currencyOf(data.currencies[column.name]))" :digits="digitsOfTotal(column, currencyOf(data.currencies[column.name]))" arrive :place="`sum/${action.id}/${column.name}`" /></template></td>
+            <td v-for="{key, column} in cells" :key="key" :class="{num: column && isNumber(column.field)}"><template v-if="column && typeof data.sums[column.name] === 'number'"><span class="total-words">{{ wordsOfTotal(column) }}</span> <CountUp :value="data.sums[column.name]" :show="(n) => totalText(n, column, currencyOf(data.currencies[column.name]))" :digits="digitsOfTotal(column, currencyOf(data.currencies[column.name]))" arrive :place="`sum/${action.id}/${column.name}`" /></template></td>
           </tr>
         </tfoot>
       </table>

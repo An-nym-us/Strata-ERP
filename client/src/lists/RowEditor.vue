@@ -1,6 +1,7 @@
 <script>
 // The row of a list that is being typed in (rowediting.js): its cells are fields like those of a
-// form, working on the row's values. A field that is only read stays drawn as the list draws it.
+// form, working on the row's values. A field that is only read stays drawn as the list draws it, and the row's buttons
+// (views.js rowCells) come back with the row once it is saved.
 import { onMounted, ref } from 'vue'
 
 import { cellLook, widthOf } from './cut-text.js'
@@ -14,7 +15,7 @@ const REACHED = 'input:not([disabled]), select:not([disabled]), textarea:not([di
 export default {
   name: 'RowEditor',
   components: { FieldValue, FieldWidget },
-  props: { editing: Object, columns: Array, fields: Object, model: String },
+  props: { editing: Object, cells: Array, fields: Object, model: String },
 
   setup(props, { expose }) {
     expose({})
@@ -57,11 +58,14 @@ export default {
 <template>
   <tr ref="root" class="row-editing" :class="{busy: now.busy}" @keydown.enter="enter" @keydown.tab.exact="tab" @keydown.esc="discard">
     <td class="check" aria-hidden="true">✎</td>
-    <td v-for="column in columns" :key="column.name" :class="cellLook(column.field)" :style="widthOf(column)">
-      <template v-if="!isCellEmpty(column, now.values)">
-        <div v-if="drawnOnly(column)" class="one-line"><FieldValue :field="column.field" :attrs="column.node.attrs" :value="now.values[column.name]" :record="now.values" /></div>
-        <FieldWidget v-else :node="column.node" />
-      </template>
-    </td>
+    <template v-for="{key, column} in cells" :key="key">
+      <td v-if="column" :class="cellLook(column.field)" :style="widthOf(column)">
+        <template v-if="!isCellEmpty(column, now.values)">
+          <div v-if="drawnOnly(column)" class="one-line"><FieldValue :field="column.field" :attrs="column.node.attrs" :value="now.values[column.name]" :record="now.values" /></div>
+          <FieldWidget v-else :node="column.node" />
+        </template>
+      </td>
+      <td v-else class="row-act" />
+    </template>
   </tr>
 </template>

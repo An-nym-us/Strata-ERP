@@ -43,6 +43,7 @@ STRATA_STATIC_APP(AppTlinked, "tlinked", "1.0", "sale")
 		<record id="boxes" model="ir.actions.act_window"><field name="name">Boxes</field><field name="res_model">tl.box</field></record>
 		<record id="parts" model="ir.actions.act_window"><field name="name">Parts</field><field name="res_model">tl.part</field></record>
 		<record id="begin" model="ir.actions.act_window"><field name="name">Quiet</field><field name="res_model">tl.quiet</field><field name="target">new</field></record>
+		<record id="mark" model="ir.actions.server"><field name="name">Mark</field><field name="model_id" ref="model_tl_box"/><field name="update_path">note</field><field name="value">"marked"</field></record>
 	</odoo>)");
 }
 
@@ -408,10 +409,102 @@ namespace
 		});
 	}
 
+	// A server action of a model, made by the administrator. Gives its number.
+	st_id ServerAction(const FLinkedWorld& World, const char* Model, const char* Path, const std::vector<st_id>& Roles)
+	{
+		const FJsonDoc Found = On(World.AsAdmin, "ir.model", "search", {{"domain", FJsonDoc::array({FJsonDoc::array({"model", "=", Model})})}}).Body;
+		const FJsonDoc Values{{"name", "Kept"}, {"model_id", Found.at("ids").at(0)}, {"update_path", Path}, {"value", "null"}, {"group_ids", Roles}};
+		return On(World.AsAdmin, "ir.actions.server", "create", {{"values", Values}}).Body.value("id", st_id{0});
+	}
+
+	std::string RunButton(const std::string& Action)
+	{
+		return R"(<button type="action" string="Run" name="ir.actions.server,)" + Action + R"("/>)";
+	}
+
+	void KeptActionTests()
+	{
+		Run("buttons of kept actions: whoever may run the action gets the button, by the same question as its running, and one that goes takes its button along", []
+		{
+			const FLinkedWorld World;
+			st_id Managers = 0;
+			AsSystem([&](FEnv& Env)
+			{ Managers = Env.Ref("sale.group_sale_manager").Id(); });
+			const std::string Mark = FLinkedWorld::IdOf("tlinked.mark");
+			const st_id Managed = ServerAction(World, "tl.box", "note", {Managers});
+			const st_id Goes = ServerAction(World, "tl.box", "note", {});
+			CHECK(Managed != 0 && Goes != 0);
+			const st_id View = FLinkedWorld::View("tl.box", "<form><header>" + RunButton("tlinked.mark") + RunButton(std::to_string(Managed)) + RunButton(std::to_string(Goes)) + "</header><field name=\"name\"/></form>");
+			const auto HasButton = [&](const FHeaders& Who, const std::string& Number)
+			{ return Has(FLinkedWorld::Form(Who, "tl.box", View), "\"ir.actions.server," + Number + "\""); };
+			CHECK(HasButton(World.AsSal, Mark)); // by its number, whatever the view calls it
+			CHECK(HasButton(World.AsSal, std::to_string(Goes)) && !HasButton(World.AsSal, std::to_string(Managed)));
+			CHECK(HasButton(World.AsAdmin, std::to_string(Managed)));
+			const auto Ran = [&](const FHeaders& Who, st_id Action)
+			{ return On(Who, "tl.box", "run_action", {{"action", Action}, {"ids", {World.Box}}}).Status; };
+			CHECK_EQ(Ran(World.AsSal, Goes), 200);
+			CHECK(Ran(World.AsSal, Managed) >= 400);
+			CHECK_EQ(On(World.AsAdmin, "ir.actions.server", "unlink", {{"ids", {Goes}}}).Status, 200);
+			CHECK(!HasButton(World.AsSal, std::to_string(Goes)) && HasButton(World.AsSal, Mark));
+
+			const st_id Veiled = ServerAction(World, "tl.veiled", "box_id", {});
+			const st_id OfVeiled = FLinkedWorld::View("tl.veiled", "<form><header>" + RunButton(std::to_string(Veiled)) + "</header></form>");
+			CHECK(Has(FLinkedWorld::Form(World.AsAdmin, "tl.veiled", OfVeiled), "ir.actions.server"));
+			CHECK(!Has(FLinkedWorld::Form(World.AsSal, "tl.veiled", OfVeiled), "ir.actions.server")); // it sets a field they do not see
+		});
+
+		Run("buttons of kept actions: a view that names none, or one of other records, is refused in words", []
+		{
+			const FLinkedWorld World;
+			const st_id OfThings = ServerAction(World, "tl.thing", "name", {});
+			const auto Refused = [&](const std::string& Inside)
+			{ return On(World.AsAdmin, "ir.ui.view", "create", {{"values", {{"name", "wrong"}, {"model", "tl.box"}, {"type", "form"}, {"arch", "<form>" + Inside + "</form>"}}}}).Error(); };
+			CHECK(Has(Refused(RunButton("987654")), "there is no server action '987654'"));
+			CHECK(Has(Refused(RunButton("tlinked.gone")), "there is no server action 'tlinked.gone'"));
+			CHECK(Has(Refused(RunButton(std::to_string(OfThings))), "for the records of 'tl.box'"));
+			CHECK(Has(Refused(R"(<button type="action" name="ir.actions.report,1"/>)"), "is nothing a button runs"));
+			CHECK_EQ(Refused("<field name=\"part_ids\"><list><field name=\"box_id\"/></list></field>" + RunButton("tlinked.mark")), "");
+			CHECK(Has(Refused("<field name=\"part_ids\"><list>" + RunButton("tlinked.mark") + "<field name=\"box_id\"/></list></field>"), "for the records of 'tl.part'"));
+			CHECK(Has(Refused(R"(<div name="button_box"><button type="action" name="ir.actions.server,tlinked.mark" counts="1"/></div>)"), "names a window by its number"));
+			CHECK(Has(Refused(R"(<div name="button_box"><button type="action" name="987654" counts="1"/></div>)"), "there is no window"));
+		});
+
+		Run("counted windows: what a window shows for the record, as whoever asks, and nothing for one that is wrong or not theirs", []
+		{
+			const FLinkedWorld World;
+			FLinkedWorld::Things("box_id", World.Box, 2);
+			FLinkedWorld::Things("box_id", World.Inner, 1);
+			FLinkedWorld::Things("other_box_id", World.Box, 1);
+			FLinkedWorld::Things("box_id", World.Box, 1, "hidden"); // kept from them by a record rule
+			FJsonDoc Made = FJsonDoc::array();
+			for (const char* Domain : {"[('box_id', 'in', active_ids), ('name', '!=', 'active_id')]", "[('create_uid', '=', uid)]", "[('box_id', '=', no_such)]", "[('no_such', '=', 1)]", "[('box_id', '=', active_id)"})
+			{
+				AsSystem([&](FEnv& Env)
+				{
+					Made.push_back(Base::Create(Env["ir.actions.act_window"], Env.Vals({{"name", "Counted"}, {"res_model", "tl.thing"}, {"domain", Domain}})).Id());
+					Env.Commit();
+				});
+			}
+			const st_id OfOne = std::stoll(FLinkedWorld::IdOf("tlinked.of_one"));
+			const st_id Secrets = std::stoll(FLinkedWorld::IdOf("tlinked.secrets"));
+			FJsonDoc Windows = Made;
+			Windows.push_back(OfOne);
+			Windows.push_back(Secrets);
+			Windows.push_back(987654);
+			const FRemote Got = On(World.AsSal, "tl.box", "linked_counts", FJsonDoc{{"id", World.Box}, {"links", ThingsOfBox()}, {"windows", Windows}});
+			CHECK_EQ(Got.Status, 200);
+			const FJsonDoc Wanted{{Made.at(0).dump(), Counted(2)}, {Made.at(1).dump(), Counted(0)}, {std::to_string(OfOne), Counted(3)}};
+			CHECK_EQ(Got.Body.at("windows"), Wanted);
+			CHECK_EQ(Got.Body.at("counts").at("tl.thing.box_id"), Counted(3));
+			CHECK_EQ(On(World.AsSal, "tl.box", "linked_counts", FJsonDoc{{"id", World.Box}, {"links", FJsonDoc::array()}, {"windows", std::vector<st_id>(101, OfOne)}}).Status, 400);
+		});
+	}
+
 	void ServerLinkedButtonsTestsEach()
 	{
 		WhichButtons();
 		CountTests();
+		KeptActionTests();
 	}
 } // namespace
 

@@ -12,12 +12,13 @@ import { totalText, totalledBy, wordsOfTotal } from './totals.js'
 import { t } from '../shared/texts.js'
 import CardTotals from './CardTotals.vue'
 import RecordCard from './RecordCard.vue'
+import RowButtons from './RowButtons.vue'
 
 export default {
   name: 'ListCards',
-  components: { CardTotals, RecordCard },
-  // that are not drawn; picks: whether a record can be picked at all; currencies: the one each of the sums is in (money.js)
-  props: { rows: Array, card: Object, columns: Array, above: Number, below: Number, selected: Object, lit: Object, picks: Boolean, picking: Boolean, sums: Object, currencies: Object },
+  components: { CardTotals, RecordCard, RowButtons },
+  // that are not drawn; buttons: each card's own, press(node, record) what one does; picks: whether a record can be picked at all; currencies: the one each of the sums is in (money.js)
+  props: { rows: Array, card: Object, columns: Array, buttons: { type: Array, default: () => [] }, press: Function, above: Number, below: Number, selected: Object, lit: Object, picks: Boolean, picking: Boolean, sums: Object, currencies: Object },
   emits: ['open', 'group', 'more', 'pick', 'hold', 'letGo'],
 
   setup(props, { expose }) {
@@ -43,7 +44,9 @@ export default {
       <RecordCard
         v-else :card="card" :record="row.record" :ticks="picks && !device.touch" :picking="picking" :picked="selected.has(row.record.id)" :class="{lit: lit.has(row.record.id)}" :style="{'--i': staggerOf(at)}" @pick="$emit('pick', row.record.id)" @click="$emit('open', row.record)" @keyup.enter.self="$emit('open', row.record)"
         @pointerdown="picks && $emit('hold', {id: row.record.id, press: $event})" @pointerup="$emit('letGo')" @pointercancel="$emit('letGo')" @pointerleave="$emit('letGo')" @contextmenu="noMenu"
-      />
+      >
+        <RowButtons v-if="buttons.length" :buttons="buttons" :values="row.record" :press="(node) => press(node, row.record)" :disabled="picking" />
+      </RecordCard>
     </template>
     <div v-if="below" :style="{height: `${below}px`}" aria-hidden="true" />
   </div>

@@ -351,6 +351,11 @@ An app built for 18 goes on working. New for whoever builds apps:
   `widget="handle"` to drag its rows into order. In printed documents `hide_empty="1"` leaves out a column of numbers that has none. `widget="radio"` shows
   every choice of a selection as a button. A smart button stands on a form for every model that links to it.
 - A button in the `<header>` of a list or a board with `type="action"` and `display="always"` stands above it whether records are picked or not, as in Odoo.
+- `<button type="action" name="ir.actions.server,12"/>` runs a kept server action, named by its number or its external name: in a form, over and in the rows of a list or of lines, and on a board's
+  card. It is there for whoever may run the action, and runs with their rights ([docs/VIEWS.md](docs/VIEWS.md)). A view that names none, or one for another model, is refused when it is saved.
+- **Buttons among the columns of a list and of lines are drawn**, each row's own. Until now a `<button>` there was left out without a word, so an app that has one shows it now.
+- `invisible` of a button in the `<header>` of a list is obeyed, as far as it asks for no record. It was not read before. A button on a board's card shows its `icon` and its `help`.
+- `counts="1"` on a button of the button box that opens a window: it shows how many records the window has for this record, up to 10,000.
 - In printed documents: `widget="barcode"` draws a text as an EAN or a Code 128, a `<field>` may be one of a linked record (`product_id.barcode`), and
   `<document labels="4x12" paper="57x32" copies="quantity">` prints labels, each record as often as its whole number says. `<button type="print">` prints
   the form's record, or the records one of its fields lists.

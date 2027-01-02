@@ -14,6 +14,7 @@ import { dragFrom } from '../shared/drag.js'
 import { catalogOf } from './catalog.js'
 import { PAGE, barOf, boardParts, columnsOf, keepBoard, keptBoard, placeAt, takeProgress } from './kanban.js'
 import { followAction } from '../shared/actions.js'
+import { isAgreed } from '../shared/agreed.js'
 import { formatNumber } from '../server/moments.js'
 import { amountText, isMany } from '../shared/format.js'
 import { currencyTotals } from '../shared/money.js'
@@ -24,7 +25,7 @@ import { attempt, currencyOf, loadViews, offerUndo, sure } from '../shared/store
 import { valuesAsShown } from '../shared/shown-values.js'
 import { saveToTakeBack } from '../shared/taking-back.js'
 import { t } from '../shared/texts.js'
-import { offered } from '../views/views.js'
+import { askedByPress, isDoing, offered } from '../views/views.js'
 import { focus } from '../shared/focus.js'
 import { givenForLife } from '../shared/for-life.js'
 import ControlPanel from '../search/ControlPanel.vue'
@@ -585,10 +586,11 @@ export default {
       data.menu = null
       if (attrs.type === 'open' || attrs.type === 'edit') {
         await search.open(record.id, everyCard())
-      } else if (attrs.type === 'action') {
+      } else if (attrs.type === 'action' && !isDoing({ attrs })) {
         await search.openFrom(record.id, attrs.name)
-      } else if (attrs.type === 'object' && (!attrs.confirm || (await sure(attrs.confirm, attrs.string || t('Go on'))))) {
-        const got = await attempt(() => api.model(model, `call/${encodeURIComponent(attrs.name)}`, { ids: [record.id] }))
+      } else if (isDoing({ attrs }) && (await isAgreed(attrs))) {
+        const [what, body] = askedByPress(attrs)
+        const got = await attempt(() => api.model(model, what, { ...body, ids: [record.id] }))
         await followAction(got && got.result, search.opening(record.id, refresh))
       }
     }

@@ -17,7 +17,7 @@ export const ELEMENTS = {
   notebook: { attrs: words('name'), inside: words('page') },
   page: { attrs: words('name'), inside: words('field group button separator label div p widget') },
   field: { attrs: words('name widget readonly required nolabel placeholder help domain context options optional sum avg width column_invisible hide_empty confirm statusbar_visible decoration-danger decoration-warning decoration-success decoration-info decoration-muted interval type precision colspan'), inside: words('list kanban form') },
-  button: { attrs: words('name type help confirm special context action icon document records display hide_empty'), inside: words('field span div') },
+  button: { attrs: words('name type help confirm special context action icon document records display hide_empty counts'), inside: words('field span div') },
   separator: { attrs: words('name'), inside: [] },
   label: { attrs: words('for'), inside: [] },
   widget: { attrs: words('name title bg_color'), inside: [] },

@@ -145,7 +145,7 @@ export function withRecord(trail, record) {
 }
 
 // The record `id` on a trail that stands on it already, or on its list, or on the new record it was until it was saved.
-export const standingOn = (trail, id) => (typeof trail.record === 'number' ? trail : withRecord(trail, id))
+const standingOn = (trail, id) => (typeof trail.record === 'number' ? trail : withRecord(trail, id))
 
 // The address of an action opened for the record `id` of the trail on screen, on its list or on one of its records ('new' too).
 export function openedFor(trail, id, action, query, record = '') {
@@ -170,6 +170,15 @@ function givenBy(action, record) {
 // The trail one step deeper: a record reached through a link from the one on screen.
 export function withLink(trail, model, id) {
   return { action: trail.action, record: trail.record, links: [...trail.links, { model, id }], from: trail.from || null }
+}
+
+// The screen `how` (actions.js, openAction), with a record reached from the one it stands on in that one's place: a record in a
+// window over it, or a line.
+export const standingBelow = (how, model, id) => {
+  const { trail, query = {} } = how
+  return trail && how.id
+    ? { ...how, id, trail: withLink(standingOn(trail, how.id), model, id) }
+    : { ...how, id, trail: { action: model, record: id, links: [], from: null }, query: query.m ? { m: query.m } : {} }
 }
 
 // Where a window action leads that takes the place of the screen: its list, or a form at once where it is one of a form alone

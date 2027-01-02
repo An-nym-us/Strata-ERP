@@ -5,12 +5,13 @@ import { isUnfilled, keptAnswers, reactions } from '../forms/editing.js'
 import { goToEmptyCell } from '../forms/lines.js'
 import { cellLook, widthOf } from '../lists/cut-text.js'
 import { showWarning } from '../shared/store.js'
-import { isCellEmpty } from '../views/views.js'
+import { buttonsIn, isCellEmpty } from '../views/views.js'
 import { t } from '../shared/texts.js'
 import DialogBox from '../shared/DialogBox.vue'
 import FieldWidget from './FieldWidget.vue'
 import LineFields from '../forms/LineFields.vue'
 import RecordCard from '../lists/RecordCard.vue'
+import RowButtons from '../lists/RowButtons.vue'
 
 // One line: its cells are fields like any others, working on the line's values. The model reacts to what is typed (its
 // onchange methods), so the unit of a product is there before anything is saved. On a phone (`card` says what stands
@@ -20,7 +21,7 @@ export default {
   name: 'X2manyRow',
 
   components: {
-    DialogBox, RecordCard,
+    DialogBox, RecordCard, RowButtons,
 
     get FieldWidget() {
       return FieldWidget // each draws the other: it is there once both are read
@@ -32,6 +33,7 @@ export default {
   },
 
   props: {
+    cells: Array, run: Function, // its columns and the buttons between them (views.js rowCells), and what a press of one does: run(node, line)
     line: Object, change: Function, columns: Array, fields: Object, model: String, editable: Boolean, removable: Boolean,
     beside: Object, // what its record's list gives its reactions (editing.js)
     passed: Object, // values it shows of its record as that stands in the form, in place of its own
@@ -111,7 +113,10 @@ export default {
     }
     watch(() => parent.lacking, goThere, { flush: 'post' })
     onMounted(goThere)
-    return { isCellEmpty, cellLook, widthOf, names, lacking, opens, open, press, typing, tap, remove, t }
+    // Its buttons, which stand in cells of their own, or together on its card.
+    const ofCard = computed(() => buttonsIn(props.cells))
+    const pressHere = (node) => props.run(node, props.line)
+    return { parent, ofCard, pressHere, isCellEmpty, cellLook, widthOf, names, lacking, opens, open, press, typing, tap, remove, t }
   },
 }
 </script>
@@ -119,6 +124,7 @@ export default {
 <template>
   <RecordCard v-if="card" :class="{lacks: lacking}" :card="card" :record="names" :picking="picking" :picked="picked" @click="tap" @keyup.enter.self="tap">
     <button v-if="picking" class="list-card-pick" type="button" :aria-label="t('Select')" @click.stop="$emit('pick')" />
+    <RowButtons v-if="ofCard.length" :buttons="ofCard" :values="names" :press="pressHere" :disabled="parent.busy" />
     <DialogBox v-if="typing" :title="line.id ? t('Line') : t('New line')" @close="typing = false">
       <LineFields :columns="columns.filter((column) => !isCellEmpty(column, names))" :values="line.values" :lacking="lacking" />
       <template #foot><button v-if="removable && editable" class="btn danger quiet" type="button" @click="remove">{{ t('Remove') }}</button><button v-if="opens" class="btn" type="button" @click="open">{{ t('Open') }}</button><button class="btn primary" type="button" @click="typing = false">{{ t('Done') }}</button></template>
@@ -126,7 +132,10 @@ export default {
   </RecordCard>
   <tr v-else :class="{'record-row': opens && !editable}" @click="press">
     <slot />
-    <td v-for="column in columns" :key="column.name" :class="[cellLook(column.field), {lacking: lacking === column.name}]" :style="widthOf(column)"><FieldWidget v-if="!isCellEmpty(column, names)" :node="column.node" /></td>
+    <template v-for="{key, column, buttons} in cells" :key="key">
+      <td v-if="column" :class="[cellLook(column.field), {lacking: lacking === column.name}]" :style="widthOf(column)"><FieldWidget v-if="!isCellEmpty(column, names)" :node="column.node" /></td>
+      <td v-else class="row-act" @click.stop><RowButtons :buttons="buttons" :values="names" :press="pressHere" :disabled="parent.busy" /></td>
+    </template>
     <td v-if="editable" class="line-x"><button v-if="opens" class="inline rel-open" type="button" :title="t('Open')" :aria-label="t('Open')" @click="open">→</button><button v-if="removable" class="tag-x" type="button" :aria-label="t('Remove line')" @click="$emit('remove')">×</button></td>
   </tr>
 </template>

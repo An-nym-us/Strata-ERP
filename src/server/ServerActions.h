@@ -91,6 +91,9 @@ namespace Strata::Server
 	// {"counts": {"sale.order.partner_id": {"count": 5, "more": false}}}. Only those they may read are counted, by the record
 	// rules and in the companies they work in, archived ones left out as in any list; "more" says that there are others past
 	// the thousand counted. A link that is none, and one kept from them, are left out alike.
+	// With "windows": [12, ...], the numbers of window actions, also how many records each shows when it is opened for this one:
+	// {"windows": {"12": {"count": 5, "more": false}}}, by the condition kept with the window, up to ten thousand. One that is not
+	// there, that is not the person's, or whose condition cannot be worked out here is left out.
 	FJson DoLinkedCounts(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// ---- ServerCall.cpp
