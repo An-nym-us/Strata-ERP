@@ -7,6 +7,7 @@ import { nameOf, pictureOf } from '@client/shared/store.js'
 import { t } from '@client/shared/texts.js'
 import StudioIcon from '../kit/StudioIcon.vue'
 import { useSide } from '../kit/own-side.js'
+import CodePicture from './CodePicture.vue'
 import LaterLine from './LaterLine.vue'
 import OtherRecord from './OtherRecord.vue'
 import PaperPart from './PaperPart.vue'
@@ -16,13 +17,14 @@ import { partsOf } from './paper.js'
 import { usePointing } from './pointing.js'
 
 const COLOR = /^#[0-9a-f]{6}$/iu
+const SHEET = /^\d{1,4}x\d{1,4}$/u // two sides in millimetres
 const LOOKS = ['light', 'boxed', 'bold', 'striped']
 const SIZES = { a4: [210, 297], letter: [215.9, 279.4], legal: [215.9, 355.6], a5: [148, 210] } // millimetres
 const LETTERS = 9.5 / 2.835 // millimetres: how high the usual letters are on paper
 
 export default {
   name: 'PaperCanvas',
-  components: { LaterLine, OtherRecord, PaperPart, PointingGlass, ScreenKinds, StudioIcon },
+  components: { CodePicture, LaterLine, OtherRecord, PaperPart, PointingGlass, ScreenKinds, StudioIcon },
 
   setup(_props, { expose }) {
     expose({})
@@ -33,11 +35,24 @@ export default {
     const company = computed(() => screen.later.sheet.company)
     const look = computed(() => (LOOKS.includes(company.value.report_look) ? company.value.report_look : LOOKS[0]))
     // The usual size of a country is for the server to know: such a sheet is drawn as A4, and not told where it ends.
-    const isKnown = computed(() => company.value.paper_format in SIZES || company.value.paper_format === 'custom')
+    const isKnown = computed(() => Boolean(screen.later.seen.attrs.paper) || company.value.paper_format in SIZES || company.value.paper_format === 'custom')
+    const sheet = computed(() => screen.later.seen.attrs)
+    const isBare = computed(() => sheet.value.bare === '1')
+    // The two sides of the paper: what the document says, else the company.
+    const sides = computed(() => {
+      const { paper_format: format, paper_width: wide, paper_height: high } = company.value
+      const usual = format === 'custom' && wide > 0 && high > 0 ? [wide, high] : SIZES[format] || SIZES.a4
+      const said = SHEET.test(sheet.value.paper || '') && !sheet.value.labels ? sheet.value.paper.split('x').map(Number) : usual
+      const { orientation } = sheet.value
+      return orientation ? [...said].sort((one, other) => (orientation === 'landscape' ? other - one : one - other)) : said
+    })
     const style = computed(() => {
-      const { paper_format: format, paper_width: wide, paper_height: high, primary_color: primary, secondary_color: secondary } = company.value
-      const [width, height] = format === 'custom' && wide > 0 && high > 0 ? [wide, high] : SIZES[format] || SIZES.a4
-      return { '--letters': `${(LETTERS / width) * 100}cqw`, '--high': `${(height / width) * 100}cqw`, '--wide': `${width}mm`, '--primary': COLOR.test(primary || '') ? primary : '#1f4e79', '--secondary': COLOR.test(secondary || '') ? secondary : '#6b788c' }
+      const { primary_color: primary, secondary_color: secondary } = company.value
+      const [width, height] = sides.value
+      const inWidth = (millimetres) => `${(millimetres / width) * 100}cqw`
+      const [beside, above] = SHEET.test(sheet.value.margins || '') ? sheet.value.margins.split('x').map(Number) : []
+      const margins = beside === undefined ? {} : { '--beside': inWidth(beside), '--above': inWidth(above), '--below': inWidth(above) }
+      return { '--letters': inWidth(LETTERS), '--high': inWidth(height), '--wide': `${width}mm`, '--primary': COLOR.test(primary || '') ? primary : '#1f4e79', '--secondary': COLOR.test(secondary || '') ? secondary : '#6b788c', ...margins }
     })
     const address = computed(() => {
       const of = company.value
@@ -56,7 +71,7 @@ export default {
     }
     const pointing = usePointing(screen, { paper, drawings })
     const recordName = computed(() => (screen.record.id ? nameOf(screen.model, screen.record.id) : ''))
-    return { screen, paper, isChoosing, drawn, company, look, isKnown, style, address, logo, shows, isUntitled, pointing, recordName, t }
+    return { screen, paper, isChoosing, drawn, company, look, isKnown, isBare, sides, style, address, logo, shows, isUntitled, pointing, recordName, t }
   },
 }
 </script>
@@ -69,17 +84,17 @@ export default {
   <OtherRecord v-if="isChoosing" @close="isChoosing = false" />
   <div ref="paper" class="st-paper st-screen" :class="[`look-${look}`, {looking: screen.looking, serif: company.font === 'serif'}]" :style="style">
     <article class="st-sheet" data-part="0" @load.capture="pointing.measure">
-      <header class="st-sheet-head">
+      <header v-if="!isBare" class="st-sheet-head">
         <div><img v-if="logo" :src="`/api/files/${logo}/small`" alt=""><b v-else>{{ company.name }}</b><small v-if="company.report_header">{{ company.report_header }}</small></div>
         <address><span v-for="(line, at) in address" :key="at">{{ line }}</span></address>
       </header>
       <address v-if="screen.later.sheet.addressee.length" class="st-sheet-to"><span v-for="(line, at) in screen.later.sheet.addressee" :key="at">{{ line }}</span></address>
       <template v-for="title in drawn.titles" :key="title.at">
-        <h1 v-if="shows(title)" :data-part="title.at" :class="{pale: title.why || title.empty}">{{ title.word }}<span v-for="fact in title.facts.filter((one) => !one.empty || !screen.looking)" :key="fact.at" :data-part="fact.at" :class="{pale: fact.empty}">{{ ` ${fact.text || fact.label}` }}</span><small v-if="title.why" class="st-why">{{ title.why }}</small></h1>
+        <h1 v-if="shows(title)" :data-part="title.at" :class="{pale: title.why || title.empty}">{{ title.word }}<span v-for="fact in title.facts.filter((one) => !one.empty || !screen.looking)" :key="fact.at" :data-part="fact.at" :class="{pale: fact.empty}"><CodePicture v-if="fact.code" :kind="fact.code" :text="fact.text" /><template v-else>{{ ` ${fact.text || fact.label}` }}</template><small v-if="fact.noCode && !screen.looking" class="st-why">{{ fact.noCode }}</small></span><small v-if="title.why" class="st-why">{{ title.why }}</small></h1>
       </template>
       <h1 v-if="isUntitled">{{ drawn.name }}</h1>
-      <template v-for="part in drawn.parts" :key="part.at"><PaperPart v-if="shows(part)" :part="part" :looking="screen.looking" :nothing="screen.record.id ? t('Nothing to show here') : ''" /></template>
-      <footer v-if="company.report_footer" class="st-sheet-foot">{{ company.report_footer }}</footer>
+      <template v-for="part in drawn.parts" :key="part.at"><PaperPart v-if="shows(part)" :part="part" :looking="screen.looking" :paper="sides[0]" :nothing="screen.record.id ? t('Nothing to show here') : ''" /></template>
+      <footer v-if="company.report_footer && !isBare" class="st-sheet-foot">{{ company.report_footer }}</footer>
       <i v-if="isKnown" class="st-sheet-end"><span>{{ t('About here the page ends') }}</span></i>
     </article>
     <PointingGlass :pointing="pointing" />

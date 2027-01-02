@@ -4,6 +4,7 @@
 #include "Buttons.h"
 #include "Changes.h"
 #include "Checks.h"
+#include "CopiedDocuments.h"
 #include "Dashboard.h"
 #include "Filters.h"
 #include "KeptRoles.h"
@@ -103,6 +104,42 @@ namespace
 			Studio::RefuseChange();
 		}
 		return Arch;
+	}
+
+	// The XML of a document as people have it now, empty where it does not open.
+	std::string PaperNow(const FRecordset& View)
+	{
+		try
+		{
+			return Studio::WholeScreen(View);
+		}
+		catch (const FError&)
+		{
+			return "";
+		}
+	}
+
+	// Refuses a printed document that whoever arranges may not have so: what only the whole of it tells. `Env`: theirs. `View`: under Sudo.
+	void RequirePaper(const FEnv& Env, const FRecordset& View, const Studio::FDocument& Changes)
+	{
+		if (!Studio::IsOffered(Changes) && View.Get("key").AsStr() != Studio::DocumentKey)
+		{
+			Studio::RefuseChange(); // an app's always stands in the Print menu
+		}
+		const std::string Model = Studio::TextIn(View, "model");
+		const std::string Layer = Studio::LayerOf(Changes, Studio::TextIn(View, "type"));
+		const auto Look = [&]
+		{ return TriedLayer(View, Layer, Studio::WholeScreen); };
+		const std::string Arch = Studio::WithLinkedFields(Look, Layer);
+		// What people have already was put there by somebody who may see it, and is let be for who may not: each reader gets their own.
+		// access: asked as whoever arranges, never as the system
+		Studio::RequireLinkedFields(Env[Model], {TriedLayer(View, "", Studio::WholeScreen), PaperNow(View)}, Arch);
+		// Whether each part stands where it is printed: after the fields, as what it says names them.
+		TriedLook(View, Changes);
+		if (std::ranges::any_of(Changes, Studio::SaysWords)) // untested (always so): it only spares writing the document once more
+		{
+			Studio::RequireRolesInWords(LookOf(View), Changes);
+		}
 	}
 
 	// Whether the screen can be shown with these changes. Without any it is tried with a layer that changes nothing: only
@@ -600,7 +637,7 @@ void FStudioScreen::CheckContent_Implementation(int64_t View, std::string_view C
 	Studio::RequireButtons(Env(), Screen, Read);
 	if (Studio::IsPaper(Screen))
 	{
-		TriedLook(Screen, Read); // whether each part stands where it is printed, which only the whole document tells
+		RequirePaper(Env(), Screen, Read);
 	}
 }
 
@@ -614,9 +651,9 @@ void FStudioScreen::PutInPlace_Implementation(int64_t View, std::string_view Cha
 		TriedLook(Screen, Read); // refuses a button in the wrong place; not after the layer is on, as a later view may move it
 	}
 	Studio::RefuseWhatStops(Screen, Read);
-	if (Screen.Get("key").AsStr() == Studio::DocumentKey && !Screen.Get("active").AsBool())
+	if (const bool bOffered = Studio::IsOffered(Read); Screen.Get("key").AsStr() == Studio::DocumentKey && Screen.Get("active").AsBool() != bOffered)
 	{ // before the layer is on: a view that is written is fitted to the version before this one
-		Base::Write(Screen, Screen.Env().Vals({{"active", true}}));
+		Base::Write(Screen, Screen.Env().Vals({{"active", bOffered}}));
 	}
 	Studio::PutLayer(Screen, Studio::WithRolesNow(Screen.Env(), Studio::LayerOf(Read, Studio::TextIn(Screen, "type"), Studio::WriteActions(Screen, Read))));
 	if (Studio::ClosedIn(Screen.Env(), Read).empty()) // what stays closed is not told twice
@@ -896,6 +933,7 @@ bool FStudioModule::OnWrite_Implementation(FSuper Super, FVals Vals)
 	if (Vals.Has("state"))
 	{
 		const FEnv System = Env().Sudo();
+		Studio::FitCopies(System); // before the layers on them, which are tried on what the copies are now
 		FRecordset Arranged = System["ir.ui.view"];
 		for (const FRecordset& Screen : AllArranged(System))
 		{
@@ -922,6 +960,7 @@ bool FStudioRoleName::OnWrite_Implementation(FSuper Super, FVals Vals)
 	Roles.merge(RolesSaid(Sudo()));
 	if (!Roles.empty())
 	{
+		Studio::FitCopies(System, true);
 		Studio::FitHidden(System, Roles);
 	}
 	return bDone;
@@ -940,6 +979,7 @@ bool FStudioRoleName::OnUnlink_Implementation(FSuper Super)
 	const FEnv System = Env().Sudo();
 	Studio::TakeScreensTurn(System);
 	const bool bGone = Super();
+	Studio::FitCopies(System, true);
 	Studio::FitHidden(System, Roles);
 	return bGone;
 }

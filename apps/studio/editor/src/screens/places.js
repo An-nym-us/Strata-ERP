@@ -1,9 +1,10 @@
 // Where things are on a screen: naming an element of a view the way the server finds it again (Changes.h), and what may be
 // put where.
 import { walk } from '@client/views/xml.js'
+import { WORDED } from './runs.js'
 
 const PLAIN = /^[\w.-]+$/u
-const TAGS = ['box', 'field', 'group', 'page', 'button', 'notebook', 'separator', 'sheet', 'header', 'form', 'list', 'graph', 'pivot', 'calendar', 'gantt', 'kanban', 'card', 'footer', 'search', 'filter', 'document', 'title', 'p']
+const TAGS = ['box', 'field', 'group', 'page', 'button', 'notebook', 'separator', 'sheet', 'header', 'form', 'list', 'graph', 'pivot', 'calendar', 'gantt', 'kanban', 'card', 'footer', 'search', 'filter', 'document', 'title', 'hr', 'pagebreak', ...WORDED]
 
 // Whether a view is a printed document, where the columns of a table are arranged like all else.
 export const isPaper = (arch) => arch.tag === 'document'
@@ -19,8 +20,8 @@ const tablesIn = (arch) =>
     .flatMap((field) => field.children.filter((child) => child.tag === 'list').map((list) => ({ lines: field.attrs.name, list, columns: list.children.filter((child) => child.tag === 'field'), buttons: buttonsOf(list) })))
 
 // Every element of the view that is its own; what is written inside a field is another model's, and is never picked but on paper and
-// for the columns and the buttons of the lines on a form.
-const outer = (arch) => [arch, ...walk(arch, isPaper(arch) ? [] : ['field'])]
+// for the columns and the buttons of the lines on a form. On paper a sentence is one thing with the fields in it.
+const outer = (arch) => [arch, ...walk(arch, isPaper(arch) ? WORDED : ['field'])]
 function elements(arch) {
   const tables = new Map()
   if (arch.tag === 'form') {
@@ -161,16 +162,19 @@ export function mayHold(container, moved) {
 // A field that is printed as a table: its lines, with the columns of the list in it.
 export const isTable = (node) => node.tag === 'field' && Boolean(node.columns || node.children.some((child) => child.tag === 'list'))
 
+// How a field is drawn that is a code to scan, 'barcode' or 'qrcode', else ''. `code`: of a new one that has no attributes yet.
+export const codeOf = (node) => (['barcode', 'qrcode'].includes(node.attrs?.widget || node.code) ? node.attrs?.widget || node.code : '')
+
 // The same for paper, where anything else would vanish without a word (Paper.cpp).
 function holdsOnPaper(container, moved) {
   const isFact = moved.tag === 'field' && !isTable(moved)
   switch (container.tag) {
     case 'document':
-      return ['title', 'group', 'field', 'p'].includes(moved.tag)
+      return ['title', 'group', 'field', 'hr', 'pagebreak', ...WORDED].includes(moved.tag)
     case 'group':
-      return isFact
+      return isFact && !codeOf(moved)
     case 'title':
-      return isFact && !moved.attrs.domain // it would be printed whatever its condition says
+      return isFact && !moved.attrs.domain && codeOf(moved) !== 'qrcode' // it would be printed whatever its condition says
     default:
       return false
   }

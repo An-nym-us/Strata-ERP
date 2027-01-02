@@ -1290,22 +1290,27 @@ async function drawPaper(changes, parseXml) {
     row.splice(where === 'inside' ? row.length : row.indexOf(target) + (where === 'after' ? 1 : 0), 0, node)
   }
   const rule = (node, rules) => (rules.length ? (node.attrs.domain = python(rules)) : delete node.attrs.domain)
+  // Words as the server writes them, a field or something bold among them.
+  const worded = ({ text, runs }) => (runs || [{ text }]).map((run) => {
+    const inner = run.field ? { tag: 'field', attrs: { name: run.field, ...(run.widget ? { widget: run.widget } : {}) }, children: [] } : { text: run.text }
+    return run.bold ? { tag: 'b', attrs: {}, children: [inner] } : inner
+  })
   for (const one of changes) {
     const [what, at] = [nodeAt(root, one.what), nodeAt(root, one.at)]
     if ((one.do !== 'add' && !what) || (one.at !== undefined && !at)) {
       throw new Error('This cannot be changed that way.')
     }
     if (one.do === 'add') {
-      const { tag, name, kind, columns, text } = one.new
+      const { tag: made, name, kind, columns, as: tag = made } = one.new
       const list = { tag: 'list', attrs: {}, children: (columns || []).map((column) => ({ tag: 'field', attrs: { name: column }, children: [] })) }
-      place({ tag, attrs: { name, ...(kind === 'totals' ? { class: 'totals' } : {}) }, children: columns ? [list] : text ? [{ text }] : [] }, one.where, at)
+      place({ tag, attrs: { name, ...(kind === 'totals' ? { class: 'totals' } : {}) }, children: columns ? [list] : made === 'p' ? worded(one.new) : [] }, one.where, at)
     } else if (one.do === 'remove') {
       cut(what)
     } else if (one.do === 'move') {
       cut(what)
       place(what, one.where, at)
     } else if (one.do === 'say') {
-      what.children = [{ text: one.text }]
+      what.children = worded(one)
       rule(what, one.rules)
     } else if (one.do === 'when') {
       rule(what, one.rules)
@@ -1332,7 +1337,7 @@ async function openPaper({ published = [], own = false, number = 1, records = [S
       return { ...all, ...told(model, action, body) }
     },
   })
-  Object.assign(server.methods, { look: (_, changes) => drawPaper(JSON.parse(changes), loaded.parseXml), roles: () => '[]', after: () => '{"roles": {}, "views": []}', printed_documents: () => JSON.stringify([{ view: 12, name: 'Order', own, published: number > 0 }]) })
+  Object.assign(server.methods, { look: (_, changes) => drawPaper(JSON.parse(changes), loaded.parseXml), roles: () => '[]', after: () => '{"roles": {}, "views": []}', printed_documents: () => JSON.stringify([{ view: 12, name: 'Order', own, published: !own || number > 0, offered: !own || number > 0 }]) })
   const screen = loaded.side()
   await screen.open('47.paper.12')
   await passTurns(60)
@@ -1790,7 +1795,7 @@ const partStubs = () => boardStubs({
   ...Object.fromEntries(PARTS.map((name) => [`../${name}.vue`, PLAIN_PART])),
   '../screens/FilterRules.vue': moduleOf("export default { inheritAttrs: false, props: { model: String }, render() { return 'The rules of ' + this.model } }"),
   '../kit/PickList.vue': moduleOf("export default { props: { things: Array }, emits: ['pick'], render() { return 'Choose: ' + this.things.map((one) => one.label).join(', ') } }"),
-  ...Object.fromEntries(['./TakeDashboard.vue', './NumberTile.vue', './RecordsTile.vue', './OnlyWhen.vue', './ButtonLook.vue', './FieldLook.vue', './HiddenFrom.vue', './LineColumns.vue', './LinkLimit.vue', './OwnActions.vue', './ScreenSettings.vue', './SearchPicked.vue', './WhoMay.vue'].map((name) => [name, moduleOf('export default { render: () => null }')])),
+  ...Object.fromEntries(['./TakeDashboard.vue', './NumberTile.vue', './RecordsTile.vue', './OnlyWhen.vue', './ButtonLook.vue', './FieldLook.vue', './HiddenFrom.vue', './LineColumns.vue', './LinkLimit.vue', './LinkedFields.vue', './OwnActions.vue', './PaperLines.vue', './PaperLooks.vue', './PaperSheet.vue', './PaperWords.vue', './ScreenSettings.vue', './SearchPicked.vue', './WhoMay.vue'].map((name) => [name, moduleOf('export default { render: () => null }')])),
 })
 async function partOfBoard(name) {
   await loadScreens()
@@ -3183,12 +3188,87 @@ test('a column is known after a later view as well, unless that view changed wha
 async function openPart(name, side, props) {
   const nothing = stubs['./kit/StudioIcon.vue']
   const kit = Object.fromEntries(['PanelPart', 'PanelPick', 'PanelRoles', 'PanelSwitch', 'PanelText', 'StudioIcon'].map((one) => [`../kit/${one}.vue`, nothing]))
-  const windows = Object.fromEntries(['DropDocument', 'PrintRules', 'FieldChoice'].map((one) => [`./${one}.vue`, nothing]))
+  const windows = Object.fromEntries(['DropDocument', 'FieldChoice', 'LinkedFields', 'NewDocument', 'PaperColors', 'PaperLines', 'PaperLooks', 'PaperSheet', 'PaperWords', 'PrintRules'].map((one) => [`./${one}.vue`, nothing]))
   const parts = Object.fromEntries(['server/moments', 'shared/exchange', 'shared/format'].map((one) => [`@client/${one}.js`, import.meta.resolve(`@client/${one}.js`)]))
   const component = await loadComponent(new URL(`../../apps/studio/editor/src/screens/${name}.vue`, import.meta.url), { ...kit, ...windows, ...parts, vue: mounted, '@client/shared/texts.js': texts, '@client/shared/store.js': store })
   const sent = []
   return { sent, part: setUp(component, side, props, { emit: (...what) => sent.push(what) }) }
 }
+
+test('a copy of a document is called as it, and its window says that what is not published is not in it', async () => {
+  const { screen, change, pick, printed } = await openPaper()
+  const first = await openPart('NewDocument', screen, { of: 'Order' })
+  assert.deepEqual([first.part.name.value, first.part.hasDraft, (await openPart('NewDocument', screen, { of: '' })).part.name.value], ['Order (copy)', false, ''])
+  pick('p')
+  await change(() => printed({ words: 'Bye' }))
+  const { part, sent } = await openPart('NewDocument', screen, { of: 'Order' })
+  assert.equal(part.hasDraft, true)
+  globalThis.location = { hash: '' }
+  server.methods.copy_printed_document = () => 31
+  await part.go()
+  assert.deepEqual([server.asked.at(-1), globalThis.location.hash, sent], [['copy_printed_document', [12, 'Order (copy)']], '#/screens/47.paper.31', [['close']]])
+  delete globalThis.location
+})
+
+test('a document made here is taken out of the Print menu and put back, and both are said', async () => {
+  const OFF = { do: 'set', attribute: 'menu', value: '0', what: { tag: 'document', nth: 1 } }
+  const { screen, change, pick } = await openPaper({ own: true })
+  const { part } = await openPart('PaperSheet', screen)
+  pick('document')
+  assert.deepEqual([part.isOwn.value, part.isInMenu.value], [true, true])
+  assert.deepEqual(await change(() => part.set('menu', '0')), [OFF])
+  assert.deepEqual([part.isInMenu.value, screen.sentences()], [false, ['Order is not in the Print menu']])
+  assert.deepEqual(await change(() => part.set('menu', '')), [])
+  const off = (await openPaper({ own: true, published: [OFF] })).screen
+  assert.deepEqual([off.documents.isNew, off.sentences()], [false, []])
+  off.draft.change([])
+  await passTurns(60)
+  assert.deepEqual(off.sentences(), ['Order is in the Print menu again'])
+})
+
+test('words keep their looks and the fields between them while they are typed', async () => {
+  await loadScreens()
+  const { lookedSo, plainWords, retyped, withField } = await editorPart('screens/runs.js')
+  const nameOf = () => 'Customer'
+  const RUNS = [{ text: 'Dear ' }, { field: 'partner_id', bold: true }, { text: ', hi' }]
+  assert.equal(plainWords(RUNS, nameOf), 'Dear [Customer], hi')
+  assert.deepEqual(retyped(RUNS, 'Dear [Customer], hello', nameOf), [RUNS[0], RUNS[1], { text: ', hello' }])
+  assert.deepEqual(retyped(RUNS, 'Dear Customer], hi', nameOf), [{ text: 'Dear , hi' }], 'a field whose name is touched goes whole')
+  const marked = lookedSo(RUNS, 0, 4, { italic: true }, nameOf)
+  assert.deepEqual(marked, [{ text: 'Dear', italic: true }, { text: ' ' }, RUNS[1], RUNS[2]])
+  assert.deepEqual(lookedSo(marked, 0, 4, { italic: false }, nameOf), RUNS)
+  assert.deepEqual(withField(RUNS, 4, { field: 'name' }, nameOf), [{ text: 'Dear' }, { field: 'name' }, { text: ' ' }, RUNS[1], RUNS[2]])
+})
+
+test('a field of a linked record is found by its words, and is called after the link as well', async () => {
+  const { screen, change } = await openPaper()
+  exchange.forgetFields()
+  server.fields['res.partner'] = [{ name: 'vat', type: 'char', label: 'Tax ID', searchable: true }, { name: 'child_ids', type: 'one2many', label: 'Taxed people', model: 'res.partner', searchable: true }]
+  const { part } = await openPart('AddToPaper', screen)
+  const typed = async (words) => {
+    part.find.value = words
+    await passTurns(20)
+    return part.linked.found.map(part.linked.foundAs)
+  }
+  assert.deepEqual([await typed('t'), await typed('tax')], [[], ['Tax ID, of Customer']])
+  await part.linked.open(ORDER.partner_id)
+  assert.deepEqual([part.linked.title, part.linked.inside.map((field) => field.name)], ['Fields of: Customer', ['partner_id.vat']])
+  const changes = await change(() => part.addField(part.linked.inside[0]))
+  assert.deepEqual(changes, [
+    { do: 'add', new: { tag: 'field', name: 'partner_id.vat' }, where: 'inside', at: { tag: 'group', nth: 1 } },
+    { do: 'set', attribute: 'string', value: 'Customer: Tax ID', what: { tag: 'field', name: 'partner_id.vat', nth: 1 } },
+  ])
+})
+
+test('a column that is there only if something stands in it is pale where nothing does, and a 0 is nothing', async () => {
+  await loadScreens()
+  const { partsOf } = await editorPart('screens/paper.js')
+  const { parseXml } = await import('@client/views/xml.js')
+  const arch = parseXml('<document><field name="line_ids"><list><field name="product"/><field name="price" hide_empty="1"/></list></field></document>')
+  const fields = Object.fromEntries(LINE.map((field) => [field.name, field]))
+  const pale = (...prices) => partsOf(arch, { values: SO7, names: {}, kept: new Map(), lines: { line_ids: { fields, more: 0, rows: prices.map((price, id) => ({ id, product: 'Thing', price })) } } }, ORDER).parts[0].columns.map((one) => one.pale)
+  assert.deepEqual([pale(0, 0), pale(0, 5)], [[false, true], [false, false]])
+})
 
 test('the window of conditions takes whole ones alone, and leaves what it cannot make as it is', async () => {
   const { screen } = await openPaper()

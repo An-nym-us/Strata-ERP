@@ -1,5 +1,7 @@
-// The printed documents of a model (Screen.h): which there are, and those made in Studio, from making one to taking it away.
+// The printed documents of a model (Screen.h): which there are, and those made in Studio, from making or copying one to taking
+// it away.
 #include "Checks.h"
+#include "CopiedDocuments.h"
 #include "FieldKinds.h"
 #include "Layer.h"
 #include "Paper.h"
@@ -27,6 +29,35 @@ namespace
 	{
 		return Studio::MayRead(Env, Model) && !(Env[Model].Raw().cache->model->flags & ST_MF_ABSTRACT) &&
 		       Base::Search(Env.Sudo()["ir.model"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}, {.Field = "transient", .OperatorCode = ST_EQ, .Value = true}}).IsEmpty();
+	}
+
+	// Refuses one more document of this name for a model, and has the others wait who make one, so that none is too many.
+	void RequireRoomFor(const FEnv& Env, const std::string& Model, const std::string& Name)
+	{
+		if (!HasRecordsToPrint(Env, Model))
+		{
+			throw FMissingError(LOCTEXT("NothingToPrint", "There are no records here that could be printed."));
+		}
+		if (!Studio::IsLabel(Name))
+		{
+			throw FError(FLocText::Format(LOCTEXT("DocumentName", "Give the document a name of at most {0} characters."), Studio::LongestLabel));
+		}
+		Env.LockKey("making a document");
+		if (Base::SearchCount(Env.Sudo()["ir.ui.view"], FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = Studio::DocumentKey}, {.Field = "model", .OperatorCode = ST_EQ, .Value = Model}}.WithArchived()) >= MostOwnDocuments)
+		{
+			throw FError(FLocText::Format(LOCTEXT("DocumentsMost", "At most {0} documents can be made here. Take one away first."), MostOwnDocuments));
+		}
+	}
+
+	// A document of Studio's, in nobody's Print menu yet. `Copied`: what it is a copy of, empty for none.
+	int64_t MakeView(const FEnv& Env, const std::string& Model, const std::string& Name, const std::string& Arch, const std::string& Copied = "")
+	{
+		FVals Values = Env.Vals({{"name", Name}, {"model", Model}, {"type", Studio::PaperKind}, {"key", Studio::DocumentKey}, {"active", false}, {"arch_db", Arch}});
+		if (!Copied.empty())
+		{
+			Values.Set("studio_copied", Copied);
+		}
+		return Base::Create(Env.Sudo()["ir.ui.view"], Values).Id(); // access: RequireSettings, which both callers ask first
 	}
 
 	// What a new document begins with: whom it is written to and the title. That is the only contact the records link to, or of
@@ -79,9 +110,8 @@ std::string FStudioScreen::Documents_Implementation(std::string_view Model)
 	const FDomain Documents{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}, {.Field = "type", .OperatorCode = ST_EQ, .Value = Studio::PaperKind}, {.Field = "inherit_id", .OperatorCode = ST_EQ, .Value = FValue()}};
 	for (const FRecordset&& View : Base::Search(Env().Sudo()["ir.ui.view"], (Documents && There).OrderBy("priority, id").WithArchived()))
 	{
-		const bool bActive = View.Get("active").AsBool();
-		const bool bDown = !bActive && Studio::HasBeenPublished(View);
-		Out.push_back({{"view", View.Id()}, {"name", Studio::TitleOfDocument(View)}, {"own", View.Get("key").AsStr() == Studio::DocumentKey}, {"published", bActive}, {"down", bDown}});
+		const bool bOffered = View.Get("active").AsBool(), bPublished = Studio::HasBeenPublished(View);
+		Out.push_back({{"view", View.Id()}, {"name", Studio::TitleOfDocument(View)}, {"own", View.Get("key").AsStr() == Studio::DocumentKey}, {"published", bPublished}, {"offered", bOffered}});
 	}
 	return Out.dump();
 }
@@ -90,21 +120,24 @@ int64_t FStudioScreen::MakeDocument_Implementation(std::string_view Model, std::
 {
 	Studio::RequireSettings(Env());
 	const std::string Of(Model), Called(Name);
-	if (!HasRecordsToPrint(Env(), Of))
+	RequireRoomFor(Env(), Of, Called);
+	return MakeView(Env(), Of, Called, StartOf(Env()[Of], Called));
+}
+
+int64_t FStudioScreen::CopyDocument_Implementation(int64_t View, std::string_view Name)
+{
+	Studio::RequireSettings(Env());
+	RequireEditor(View);
+	const FRecordset Copied = ScreenCalled(View);
+	if (!Studio::IsPaper(Copied))
 	{
-		throw FMissingError(LOCTEXT("NothingToPrint", "There are no records here that could be printed."));
+		throw FMissingError(LOCTEXT("NoDocument", "This is no printed document."));
 	}
-	if (!Studio::IsLabel(Called))
-	{
-		throw FError(FLocText::Format(LOCTEXT("DocumentName", "Give the document a name of at most {0} characters."), Studio::LongestLabel));
-	}
-	const FRecordset Views = Env().Sudo()["ir.ui.view"];
-	Env().LockKey("making a document");
-	if (Base::SearchCount(Views, FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = Studio::DocumentKey}, {.Field = "model", .OperatorCode = ST_EQ, .Value = Of}}.WithArchived()) >= MostOwnDocuments)
-	{
-		throw FError(FLocText::Format(LOCTEXT("DocumentsMost", "At most {0} documents can be made here. Take one away first."), MostOwnDocuments));
-	}
-	return Base::Create(Views, Env().Vals({{"name", Called}, {"model", Of}, {"type", Studio::PaperKind}, {"key", Studio::DocumentKey}, {"active", false}, {"arch_db", StartOf(Env()[Of], Called)}})).Id();
+	const std::string Of = Studio::TextIn(Copied, "model"), Called(Name);
+	RequireRoomFor(Env(), Of, Called);
+	// review: with its roles, never as WholeScreen has it: the copy would show everybody what is kept from some
+	const std::string Arch = Studio::CopiedAs(Studio::WholeWithRoles(Copied), Called);
+	return MakeView(Env(), Of, Called, Arch, Arch);
 }
 
 void FStudioScreen::DropDocument_Implementation(int64_t View)

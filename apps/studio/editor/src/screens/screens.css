@@ -14,6 +14,32 @@
 /* What is not printed for this record is grey and not see-through: its words have to be read. */
 .st-paper .st-sheet .pale { opacity: 1; color: #6b7078; }
 .st-paper .st-sheet .pale :is(b, span, td) { color: inherit; }
+/* Words as they look on paper (WordsPart.vue), codes to scan (CodePicture.vue), and what stands between the parts of a document. */
+.st-words.h1 { font-size: 1.7em; font-weight: 700; color: var(--primary); }
+.st-words.h2 { font-size: 1.35em; font-weight: 700; color: var(--primary); }
+.st-words.h3 { font-size: 1.1em; font-weight: 700; color: var(--primary); }
+.st-points { margin: 0; padding-inline-start: 2em; }
+.st-points li { white-space: pre-line; overflow-wrap: anywhere; }
+.st-sheet hr { margin: .4em 0; border: 0; border-top: 1px solid var(--secondary); }
+.st-break { padding: .2em 0; text-align: center; border-top: 1px dashed #9aa1ab; }
+.looking .st-break { visibility: hidden; }
+.st-code { display: inline-flex; flex-direction: column; align-items: center; max-width: 100%; color: #22262c; }
+.st-code svg { display: block; fill: currentcolor; }
+.st-code.barcode svg { width: 16em; max-width: 100%; height: 3.4em; }
+.st-code.qrcode svg { aspect-ratio: 1; }
+.st-code small { font-size: .8em; font-weight: 400; overflow-wrap: anywhere; }
+.st-sheet h1 .st-code { margin-inline-start: .5em; font-size: .5em; }
+.side-middle { text-align: center; }
+.side-right { text-align: right; }
+.st-paper-part .st-together td { color: var(--primary); }
+.st-paper-part .st-sums td { border-top: 1px solid var(--primary); }
+/* A colour to choose: a spot of it. */
+.st-colors { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-color { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 50%; cursor: pointer; }
+.st-color.none { background: linear-gradient(to top right, transparent 47%, var(--danger) 47% 53%, transparent 53%); }
+.st-color.on { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The way into the fields of a linked record has its arrow at the end. */
+.st-into { justify-content: space-between; }
 /* The panel goes to its heading when something was picked from the list. */
 .st-head:focus { outline: 0; }
 .st-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }

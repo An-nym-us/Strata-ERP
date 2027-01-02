@@ -5,6 +5,7 @@
 #include "Documents.h"
 
 #include <array>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -47,4 +48,17 @@ namespace Studio
 
 	// One change of a printed document as a piece of the view (PaperChanges.cpp).
 	std::string PaperChangeOf(const FDocument& Change);
+
+	// The words a part of a printed document says ("text" or "runs" of `Holder`), as they stand between its tags; `Tag`: of the part, as a
+	// list has a point for each line (PaperWords.cpp).
+	std::string WordsIn(const FDocument& Holder, std::string_view Tag);
+
+	// Whether this is a size, a side or a colour words on paper can have.
+	bool IsLook(std::string_view Attribute, std::string_view Value);
+
+	// Those of these attributes that `Holder` says, as they stand in a tag.
+	std::string LooksIn(const FDocument& Holder, std::initializer_list<const char*> Known);
+
+	// The parts of a printed document with words or a line, beside a paragraph. On a screen an app's own HTML may have tags of these names.
+	inline constexpr std::array<std::string_view, 7> WrittenParts{{"h1", "h2", "h3", "ul", "ol", "hr", "pagebreak"}};
 } // namespace Studio

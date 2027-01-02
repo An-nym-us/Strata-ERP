@@ -6,36 +6,68 @@ import { api, session } from '@client/server/api.js'
 import { fieldsOf } from '@client/shared/exchange.js'
 import { t } from '@client/shared/texts.js'
 import { sentences } from './changes.js'
-import { isTotals, wordsOf } from './paper.js'
-import { saidApart, saidOnPaper, shortened, withoutGone } from './paperchanges.js'
-import { isTable, parentsOf } from './places.js'
+import { calledAlong, isPath, isTotals } from './paper.js'
+import { isOffMenu, menuSaid, saidApart, saidOnPaper, shortened, withoutGone } from './paperchanges.js'
+import { codeOf, isTable, parentsOf } from './places.js'
+import { WORDED, isPoints, plainWords, runsOf } from './runs.js'
 import { sheetReader } from './sheet.js'
+
+// What the panel calls a part that is no field, and its picture.
+function kindOfPart(node) {
+  switch (node.tag) {
+    case 'document':
+      return { name: t('Whole document'), icon: 'form' }
+    case 'title':
+      return { name: t('Title'), icon: 'tag' }
+    case 'group':
+      return isTotals(node) ? { name: t('Totals'), icon: 'number' } : { name: t('Facts'), icon: 'pairs' }
+    case 'p':
+      return { name: t('Words'), icon: 'words' }
+    case 'hr':
+      return { name: t('Line'), icon: 'line' }
+    case 'pagebreak':
+      return { name: t('New page'), icon: 'copy' }
+    default:
+      return isPoints(node.tag) ? { name: t('Points'), icon: 'dots' } : WORDED.includes(node.tag) ? { name: t('Heading'), icon: 'size' } : null
+  }
+}
 
 // `call`: asks a method of studio.screen.
 export function documentsOf(screen, call) {
   let reader = null
   const ask = (model, action, body) => api.model(model, action, body, true)
-
-  // The column's table, the field in the view, on the paper as it is now or as the app ships it; null for any other part.
-  const tableAround = (node) => {
-    const list = [screen.arch, screen.shipped].map((arch) => parentsOf(arch).get(node)).find(Boolean)
-    return list?.tag === 'list' ? [screen.arch, screen.shipped].map((arch) => parentsOf(arch).get(list)).find(Boolean) : null
+  const goTo = (view) => {
+    location.hash = `#/screens/${screen.address.split('.')[0]}.paper.${view}`
   }
 
+  const holderOf = (node) => [screen.arch, screen.shipped].map((arch) => parentsOf(arch).get(node)).find(Boolean) || null
+  // The column's table, the field in the view, on the paper as it is now or as the app ships it; null for any other part.
+  const tableAround = (node) => {
+    const list = holderOf(node)
+    return list?.tag === 'list' ? holderOf(list) : null
+  }
+  const linesOf = (table) => screen.later.sheet.lines[table.attrs.name] || { fields: {}, linked: {} }
+  const linkedNow = () => screen.later.sheet?.linked || {} // none before a sheet was read
+
   const documents = reactive({
-    list: null, // [{ view, name, own, published, down: whether it was taken out of the Print menu }], null where there are no records to print
+    // [{ view, name, own, published: whether an app ships it or a version of it was published, offered: whether it stands in the Print
+    // menu }], null where there are no records to print
+    list: null,
     // The document that is arranged now.
     current: computed(() => (screen.kind === 'document' && documents.list?.find((one) => one.view === screen.draft.thing)) || null),
-    // Nobody can print it: it was not published yet, or was taken out of the Print menu, where publishing puts it again.
-    isNew: computed(() => Boolean(documents.current?.own) && (!screen.draft.published.number || Boolean(documents.current.down))),
+    // It stands nowhere yet though nobody took it out of the Print menu here: it was not published, or was put aside elsewhere. Publishing
+    // it as it is puts it there.
+    isNew: computed(() => {
+      const { current } = documents
+      return Boolean(current?.own) && (!screen.draft.published.number || (!current.offered && !isOffMenu(screen.draft.published.content)))
+    }),
 
     async learn(model, isKept = true) {
       documents.list = isKept ? JSON.parse(await call('printed_documents', [model])) : null
     },
-    async make(name) {
-      const view = await call('make_printed_document', [screen.model, name])
-      location.hash = `#/screens/${screen.address.split('.')[0]}.paper.${view}`
-    },
+    // Makes one that begins with its title, or a copy of the one that is open, and goes to it.
+    make: async (name) => goTo(await call('make_printed_document', [screen.model, name])),
+    copy: async (name) => goTo(await call('copy_printed_document', [screen.draft.thing, name])),
     async drop() {
       const { draft } = screen
       await draft.keep()
@@ -67,54 +99,55 @@ export function documentsOf(screen, call) {
 
     fieldOf(node) {
       const table = tableAround(node)
-      return (table ? screen.later.sheet.lines[table.attrs.name]?.fields : screen.fields)?.[node.attrs.name] || null
+      const { fields, linked } = table ? linesOf(table) : { fields: screen.fields, linked: linkedNow() }
+      return fields[node.attrs.name] || linked?.[node.attrs.name] || null
     },
     // The fields of the lines a table prints.
-    fieldsIn: (table) => screen.later.sheet.lines[table.attrs.name]?.fields || {},
+    fieldsIn: (table) => linesOf(table).fields,
     tableAround,
     // What the panel calls a part, and its picture.
     kindOf(node) {
-      switch (node.tag) {
-        case 'document':
-          return { name: t('Whole document'), icon: 'form' }
-        case 'title':
-          return { name: t('Title'), icon: 'tag' }
-        case 'group':
-          return isTotals(node) ? { name: t('Totals'), icon: 'number' } : { name: t('Facts'), icon: 'pairs' }
-        case 'p':
-          return { name: t('Words'), icon: 'words' }
-        default:
-          return isTable(node) ? { name: t('Table'), icon: 'bars' } : tableAround(node) ? { name: t('Column'), icon: 'compare' } : parentsOf(screen.arch).get(node) === screen.arch ? { name: t('Text'), icon: 'text' } : { name: t('Fact'), icon: 'tag' }
-      }
+      const code = { barcode: { name: t('Barcode'), icon: 'barcode' }, qrcode: { name: t('QR code'), icon: 'qrcode' } }[codeOf(node)]
+      return kindOfPart(node) || (isTable(node) ? { name: t('Table'), icon: 'bars' } : tableAround(node) ? { name: t('Column'), icon: 'compare' } : code || (parentsOf(screen.arch).get(node) === screen.arch ? { name: t('Text'), icon: 'text' } : { name: t('Fact'), icon: 'tag' }))
     },
+    // What a field in a sentence is called.
+    nameInWords: (name) => calledAlong(name, screen.fields, linkedNow()),
     nameOf(node, home) {
       if (!node) {
         // Taken off since: what it was a field of is not said any more.
         const known = [screen.fields, ...Object.values(screen.later.sheet.lines).map((one) => one.fields)].map((fields) => fields[home.name]).find(Boolean)
-        return home.tag === 'field' ? known?.label || home.name : home.tag === 'p' ? t('Words') : t('Facts')
+        const field = () => known?.label || (isPath(home.name) ? documents.nameInWords(home.name) : home.name)
+        return home.tag === 'field' ? field() : home.tag === 'group' ? t('Facts') : kindOfPart({ ...home, attrs: {} })?.name || t('Words')
       }
-      if (node.tag === 'p') {
-        return shortened(wordsOf(node)) || t('Words')
+      if (WORDED.includes(node.tag)) {
+        return shortened(plainWords(runsOf(node), documents.nameInWords)) || documents.kindOf(node).name
       }
-      return node.attrs.string || (node.tag === 'field' && (documents.fieldOf(node)?.label || node.attrs.name)) || documents.kindOf(node).name
+      if (node.tag === 'list' && holderOf(node)) {
+        return documents.nameOf(holderOf(node)) // it is picked as its table
+      }
+      const table = node.tag === 'field' && tableAround(node)
+      const called = () => documents.fieldOf(node)?.label || (isPath(node.attrs.name) ? t('A field of a linked record') : node.attrs.name)
+      return node.attrs.string || (node.tag === 'field' && (table || !isPath(node.attrs.name) ? called() : documents.nameInWords(node.attrs.name))) || documents.kindOf(node).name
     },
 
     // `nameOf`: what a part is called, by its home, also one that was taken off since.
     sentences(changes, published, nameOf) {
-      const calledNow = (home) => (home.tag === 'p' && screen.nodeOf(home) ? screen.nameNow(home) : nameOf(home)) // words go by what they say now
+      const calledNow = (home) => (WORDED.includes(home.tag) && screen.nodeOf(home) ? screen.nameNow(home) : nameOf(home)) // words go by what they say now
       const tableOf = (home) => {
         const table = home.tag === 'field' && tableAround(screen.nodeOf(home))
         return table ? documents.nameOf(table) : ''
       }
-      const said = saidOnPaper({ call: calledNow, tableOf, fields: screen.fields, shipped: screen.shipped })
-      const lines = sentences(...saidApart([changes, withoutGone(published, changes, screen.shipped)], screen.shipped), calledNow, screen.roleName, undefined, said)
-      if (!documents.isNew) {
-        return lines
+      const linesAt = (home) => {
+        const table = screen.nodeOf(home) && holderOf(screen.nodeOf(home))
+        return table ? linesOf(table).fields : {}
       }
+      const said = saidOnPaper({ call: calledNow, tableOf, fields: screen.fields, linesOf: linesAt, nameOf: documents.nameInWords, shipped: screen.shipped })
+      const lines = sentences(...saidApart([changes, withoutGone(published, changes, screen.shipped)], screen.shipped), calledNow, screen.roleName, undefined, said)
       const name = screen.later.seen.attrs.string || documents.current.name
-      return [documents.current.down ? t('{0} is in the Print menu again', name) : t('A new document: {0}', name), ...lines]
+      const isPutBack = documents.isNew && screen.draft.published.number
+      const isMade = documents.isNew && !isPutBack
+      return [...(isMade ? [t('A new document: {0}', name)] : []), ...(isPutBack && !isOffMenu(changes) ? [t('{0} is in the Print menu again', name)] : menuSaid(changes, published, name)), ...lines]
     },
   })
   return documents
 }
-
