@@ -5,10 +5,12 @@
 #include "Changes.h"
 #include "Checks.h"
 #include "Dashboard.h"
+#include "Filters.h"
 #include "KeptRoles.h"
 #include "KeptThings.h"
 #include "Layer.h"
 #include "Needs.h"
+#include "OwnActions.h"
 #include "Paper.h"
 #include "Screen.h"
 #include "ScreenFields.h"
@@ -42,23 +44,6 @@ namespace
 	constexpr const char* TellingAction = "studio.ir_cron_tell_of_screens"; // the scheduled action that tells (data/ir_cron_data.xml)
 	constexpr std::string_view ScreensTurn = "arranging studio.screen";     // kept by whoever arranges a screen or fits them (FEnv::LockKey)
 
-	// Refuses the first field new filters ask for that the records cannot be searched by, and the first condition of a part of a
-	// document or of a screen they cannot be asked. `View`: under Sudo.
-	void RequireFilters(const FRecordset& View, const Studio::FDocument& Changes)
-	{
-		const std::string Model = Studio::TextIn(View, "model");
-		const FRecordset Records = View.Env()[Model];
-		Studio::RequireSearchable(Records, Studio::FieldsSearched(Changes));
-		if (Studio::IsPaper(View))
-		{
-			Studio::RequirePrintRules(Records, Changes);
-		}
-		else
-		{
-			Studio::RequireScreenRules(Records, Changes);
-		}
-	}
-
 	// The XML of a view, for every role together, as it would be with this layer; nothing of it stays. What comes after Studio's
 	// changes is put aside: the places they name are counted without it. `View`: under Sudo.
 	std::string TriedLayer(const FRecordset& View, const std::string& Layer, std::string (*Read)(const FRecordset&))
@@ -71,6 +56,24 @@ namespace
 			Arch = Read(View);
 		});
 		return Arch;
+	}
+
+	// Refuses the first field filters ask for that the records cannot be searched by, and the first condition of a part of a document
+	// or of a screen they cannot be asked. `Env`: whoever arranges, or the system, for what hangs on whose rights they are
+	// (RequireLimits). `View`: under Sudo.
+	void RequireConditions(const FEnv& Env, const FRecordset& View, const Studio::FDocument& Changes)
+	{
+		const std::string Model = Studio::TextIn(View, "model");
+		const FRecordset Records = View.Env()[Model];
+		if (Studio::IsPaper(View))
+		{
+			Studio::RequirePrintRules(Records, Changes);
+			return;
+		}
+		Studio::RequireSearches(Records, Changes, [&]
+		{ return TriedLayer(View, "", Studio::WholeScreen); });
+		Studio::RequireScreenRules(Records, Changes);
+		Studio::RequireLimits(Env, Records, Changes);
 	}
 
 	// How a screen is written with other changes, for KeptThings.h and Buttons.h.
@@ -106,7 +109,7 @@ namespace
 	{
 		try
 		{
-			RequireFilters(View, Changes);
+			RequireConditions(View.Env(), View, Changes);
 			Studio::RequireButtons(View.Env(), View, Changes); // whether all is there, never whose rights
 			TriedLook(View, Changes, "<data/>");
 			return true;
@@ -564,7 +567,7 @@ void FStudioScreen::CheckContent_Implementation(int64_t View, std::string_view C
 	{
 		Studio::RequireRoles(Env(), {Missing});
 	}
-	RequireFilters(Screen, Read);
+	RequireConditions(Env(), Screen, Read);
 	Studio::RequireButtons(Env(), Screen, Read);
 	if (Studio::IsPaper(Screen))
 	{
@@ -737,6 +740,13 @@ std::string FStudioScreen::ButtonChoices_Implementation(int64_t View)
 	return Choices.dump();
 }
 
+std::string FStudioScreen::FiltersAtStart_Implementation(int64_t View)
+{
+	RequireEditor(View);
+	const FRecordset Screen = ScreenCalled(View);
+	return (Studio::TextIn(Screen, "type") == "search" ? Studio::StartingFilters(Env(), Screen) : Studio::FDocument::array()).dump();
+}
+
 std::string FStudioScreen::NeededBy_Implementation(int64_t View, std::string_view Changes)
 {
 	const Studio::FDocument Read = ReadChanges(View, Changes);
@@ -823,6 +833,7 @@ bool FStudioModule::OnWrite_Implementation(FSuper Super, FVals Vals)
 		FitLayers(Arranged);
 		Studio::FitApps(Base::Search(System["studio.app"], FDomain()));
 		Studio::FitDashboards(Base::Search(System["studio.dashboard"], FDomain()));
+		Studio::FitActions(System);
 	}
 	return bDone;
 }

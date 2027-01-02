@@ -237,22 +237,6 @@ namespace Studio
 			}
 		}
 
-		// The records a change of what stands at a place is about: the lines, for a column.
-		FRecordset RecordsAt(const FRecordset& Records, const FDocument& Place)
-		{
-			const std::string Lines = TextOf(Place, "lines");
-			if (Lines.empty())
-			{
-				return Records;
-			}
-			const st_field_slot* const Slot = SlotOf(Records, Lines);
-			if ((Slot == nullptr) || (Slot->type != ST_F_ONE2MANY && Slot->type != ST_F_MANY2MANY))
-			{
-				throw FError(FLocText::Format(LOCTEXT("NoLines", "'{0}' has no lines."), Lines));
-			}
-			return Records.Related(Lines);
-		}
-
 		// Whether a field leads to files or pictures, which nobody knows by a name.
 		bool LeadsToFiles(const FRecordset& Records, const st_field_slot& Slot, const std::string& Field)
 		{
@@ -329,6 +313,21 @@ namespace Studio
 		const std::string Added = (Sum == nullptr) ? "" : " sum_field=\"" + FieldIn(*Sum) + "\"";
 		// Before all that is in the board: a client draws the first bar it finds.
 		return "<xpath expr=\"(//kanban)[1]/*[1]\" position=\"before\"><progressbar field=\"" + FieldIn(*MemberOf(Change, "field")) + "\" colors=\"" + Escaped(TonesText(Change)) + "\"" + Added + "/></xpath>";
+	}
+
+	FRecordset RecordsAt(const FRecordset& Records, const FDocument& Place)
+	{
+		const std::string Lines = TextOf(Place, "lines");
+		if (Lines.empty())
+		{
+			return Records;
+		}
+		const st_field_slot* const Slot = SlotOf(Records, Lines);
+		if ((Slot == nullptr) || (Slot->type != ST_F_ONE2MANY && Slot->type != ST_F_MANY2MANY))
+		{
+			throw FError(FLocText::Format(LOCTEXT("NoLines", "'{0}' has no lines."), Lines));
+		}
+		return Records.Related(Lines);
 	}
 
 	void RequireScreenRules(const FRecordset& Records, const FDocument& Changes)

@@ -25,6 +25,12 @@ namespace Studio
 	// conditions in all, or a way of more than 200 letters, is refused.
 	std::vector<std::string> FieldsIn(const FDocument& Conditions);
 
+	// Whether the engine keeps to the attribute `and_domain` of a field, the rules for what it offers beside the app's own. Not yet: so
+	// nobody can make any, and the editor shows nothing of them (LIMITS_HOLD in LinkLimit.vue).
+	inline constexpr bool bLimitsHold = false;
+	// Refuses limits of links while they do not hold.
+	void RequireHeld(bool bHold);
+
 	// Names of fields, elements and roles are of these letters: nothing in one can end the quotes it is written in.
 	inline bool IsPlainName(std::string_view Name)
 	{

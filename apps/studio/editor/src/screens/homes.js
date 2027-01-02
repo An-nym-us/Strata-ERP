@@ -3,7 +3,7 @@
 // screen as the apps ship it, or for one that was added its name and `added`. The server takes places as the changes before
 // each left them: `asWritten` makes those of homes, `asHomes` homes of those.
 import { mainAttrs } from './buttons.js'
-import { isMade, isPaper, isWithin, keyOf, nodeAt, placeOf, tagOf } from './places.js'
+import { filterAttrs, isMade, isPaper, isWithin, keyOf, nodeAt, placeOf, tagOf } from './places.js'
 
 // A copy to move about in; each element remembers the one it was made of.
 function twinOf(node, parent = null) {
@@ -60,10 +60,11 @@ function listOf(columns, table) {
 const linesOf = (screen, list) => (list.tag === 'list' && list.parent?.tag === 'field' && !isPaper(screen) ? list.parent.attrs.name : '')
 
 // A new element as it comes onto the screen in this holder, with its home.
-function newIn(screen, { tag, name, columns }, holder) {
+function newIn(screen, element, holder) {
+  const { tag, name, columns } = element
   const lines = linesOf(screen, holder)
   const nth = insidesOf(screen).filter(({ added }) => added && !added.within && added.tag === tag && added.name === name && (added.lines || '') === lines).length + 1
-  const made = { ...(tag === 'box' ? { tag: 'div', attrs: { name: 'button_box' } } : { tag, attrs: { name } }), children: [], added: { tag, name, ...(lines ? { lines } : {}), nth, added: true } }
+  const made = { ...(tag === 'box' ? { tag: 'div', attrs: { name: 'button_box' } } : { tag, attrs: { name, ...filterAttrs(element) } }), children: [], added: { tag, name, ...(lines ? { lines } : {}), nth, added: true } }
   made.children = columns ? [listOf(columns, made)] : []
   if (tag === 'box') {
     takeBoxOver(screen, made)

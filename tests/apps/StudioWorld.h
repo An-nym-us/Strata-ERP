@@ -488,6 +488,7 @@ namespace StudioTests
 			        {"look", FJsonDoc::array({View, "[]"})},
 			        {"fitting", FJsonDoc::array({View, "[]"})},
 			        {"screens_to_open", FJsonDoc::array({View})},
+			        {"filters_at_start", FJsonDoc::array({View})},
 			        {"button_choices", FJsonDoc::array({View})},
 			        {"needed_by", FJsonDoc::array({View, "[]"})},
 			        {"after", FJsonDoc::array({View, "[]"})},

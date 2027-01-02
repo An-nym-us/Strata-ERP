@@ -35,6 +35,12 @@ namespace Studio
 	std::string WhenOf(const FDocument& Change);
 	std::string BarOf(const FDocument& Change);
 
+	// A new filter of a search, other rules for one of an app, and what a link offers (Filters.cpp). Which fields there are RequireSearches
+	// and RequireLimits say.
+	std::string FilterOf(const FDocument& New);
+	std::string RulesOf(const FDocument& Change);
+	std::string LimitOf(const FDocument& Change);
+
 	// One change of a printed document as a piece of the view (PaperChanges.cpp).
 	std::string PaperChangeOf(const FDocument& Change);
 } // namespace Studio

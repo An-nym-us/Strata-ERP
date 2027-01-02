@@ -12,6 +12,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,7 +35,6 @@ namespace Studio
 		// What a chart, a table or a calendar is drawn from: attributes that name a field, and those of a few values.
 		constexpr std::array<std::string_view, 5> FieldNames{{"date_start", "date_stop", "color", "default_group_by", "highlight_color"}};
 		constexpr std::array<std::string_view, 6> Choices{{"type", "interval", "mode", "default_scale", "order", "stacked"}};
-		constexpr std::array<std::string_view, 6> Parts{{"hour", "day", "week", "month", "quarter", "year"}}; // of the calendar
 		constexpr std::array<std::string_view, 15> Chosen{{"bar", "line", "pie", "row", "col", "measure", "hour", "day", "week", "month", "quarter", "year", "asc", "desc", "0"}};
 
 		// What else can be set: an attribute, the tags it is for and the values it takes, with a blank between them. No values: the name of a field.
@@ -102,27 +102,6 @@ namespace Studio
 			// On a screen that is made out of the one a button of Studio's is on, its name is a number, which changes; its id lasts.
 			const std::string Lasting = Tag == "button" && Name.starts_with("studio_") ? " or @id='" + Name + "'" : "";
 			return "(//" + Tag + (Name.empty() ? "" : "[@name='" + Name + "'" + Lasting + "]") + ")[" + std::to_string(Nth) + "]";
-		}
-
-		// The field a new filter groups by, as "date_order" or "date_order:month"; empty where it holds conditions.
-		std::string GroupedBy(const FDocument& New)
-		{
-			const std::string Asked = TextOf(New, "group_by");
-			const size_t Colon = Asked.find(':');
-			if (!Asked.empty() && (!IsPlainName(Asked.substr(0, Colon)) || (Colon != std::string::npos && !IsAmong(Parts, Asked.substr(Colon + 1)))))
-			{
-				RefuseChange();
-			}
-			return Asked;
-		}
-
-		// A new filter of a search: rules, or a field to group by.
-		std::string FilterOf(const FDocument& New)
-		{
-			const std::string Grouped = GroupedBy(New);
-			const FDocument None;
-			return "<filter name=\"" + TextOf(New, "name") + "\" " +
-			       (Grouped.empty() ? "domain=\"" + Escaped(ConditionsText(ListOf(New, "conditions", None))) : "context=\"" + Escaped("{'group_by': '" + Grouped + "'}")) + "\"/>";
 		}
 
 		// A new bar at the top of a form, or a new box of smart buttons.
@@ -273,6 +252,20 @@ namespace Studio
 			}
 		}
 
+		// A line between filters that an app put into a search stays: without it the filters beside it would find more than the app meant.
+		void RequireLineStays(const FDocument& Change)
+		{
+			if (TextOf(Change, "do") != "remove")
+			{
+				return;
+			}
+			const FDocument What = PlaceOf(Change, "what");
+			if (TextOf(What, "tag") == "separator" && !TextOf(What, "name").starts_with("studio_"))
+			{
+				RefuseChange();
+			}
+		}
+
 		// A column stays in the table it is in, and nothing but a field can become one.
 		void RequireSameTable(const FDocument& Change, bool bNew)
 		{
@@ -305,6 +298,14 @@ namespace Studio
 			if (Doing == "roles")
 			{
 				return RoleSettingOf(Change);
+			}
+			if (Doing == "rules")
+			{
+				return RulesOf(Change);
+			}
+			if (Doing == "limit")
+			{
+				return LimitOf(Change);
 			}
 			if (Doing == "when")
 			{
@@ -421,6 +422,10 @@ namespace Studio
 		std::string Out;
 		for (const FDocument& Change : Changes)
 		{
+			if (Kind == "search")
+			{
+				RequireLineStays(Change);
+			}
 			Out += Kind == PaperKind ? PaperChangeOf(Change) : ScreenChangeOf(Change);
 		}
 		for (const auto& [Name, Lead] : Leads)
@@ -443,24 +448,6 @@ namespace Studio
 			Roles.push_back(Role.get<std::string>());
 		}
 		return Roles;
-	}
-
-	std::vector<std::string> FieldsSearched(const FDocument& Changes)
-	{
-		std::vector<std::string> Searched;
-		for (const FDocument& Change : Changes)
-		{
-			// Only what is added was looked at by LayerOf: a filter written beside any other change is made nowhere, and may be of any shape.
-			const FDocument* New = TextOf(Change, "do") == "add" ? MemberOf(Change, "new") : nullptr;
-			if ((New != nullptr) && TextOf(*New, "tag") == "filter")
-			{
-				const std::string Grouped = GroupedBy(*New);
-				const FDocument None;
-				const std::vector<std::string> Fields = Grouped.empty() ? FieldsIn(ListOf(*New, "conditions", None)) : std::vector<std::string>{Grouped.substr(0, Grouped.find(':'))};
-				Searched.insert(Searched.end(), Fields.begin(), Fields.end());
-			}
-		}
-		return Searched;
 	}
 
 	std::string_view NamedField(std::string_view Field)

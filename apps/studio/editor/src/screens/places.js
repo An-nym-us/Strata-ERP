@@ -132,7 +132,7 @@ export function mayHold(container, moved) {
       }
       return ['page', 'list', 'card', 'footer', 'search'].includes(container.tag) || (container.tag === 'group' && !holdsGroups(container))
     case 'separator':
-      return container.tag === 'page' || (container.tag === 'group' && !holdsGroups(container))
+      return ['page', 'search'].includes(container.tag) || (container.tag === 'group' && !holdsGroups(container))
     case 'group':
       return container.tag === 'page' || container.tag === 'sheet' || (container.tag === 'group' && (holdsGroups(container) || !container.children.length))
     case 'filter':
@@ -181,8 +181,17 @@ export function holdsIn(arch) {
 // Every field the screen shows, by name; those of its lines are other records'.
 export const fieldsOn = (arch) => new Set(outer(arch).filter((node) => node.tag === 'field').map((node) => node.attrs.name))
 
-// Which of a search's three lists an element is in: the fields typed words are looked for in, the filters, the groupings.
-export const searchList = (node) => (node.tag === 'filter' && /group_by/u.test(node.attrs.context || '') ? 'group' : node.tag)
+// Which of a search's three lists an element is in: the fields typed words are looked for in, the filters with the lines between them,
+// the groupings.
+export const searchList = (node) => (node.tag === 'filter' && /group_by/u.test(node.attrs.context || '') ? 'group' : node.tag === 'separator' ? 'filter' : node.tag)
+// What a new filter says of itself, as the client reads it: what it groups by, or the day it goes by and how far it reaches.
+export function filterAttrs(element) {
+  const { date, months, years } = element
+  return {
+    ...(element.group_by ? { context: `{'group_by': '${element.group_by}'}` } : {}),
+    ...(date ? { date, start_month: `${months[0]}`, end_month: `${months[1]}`, start_year: `${years[0]}`, end_year: `${years[1]}` } : {}),
+  }
+}
 
 // Whether an element can be taken up at all: not where an app wrote HTML of its own round it.
 export const movable = (parents, node, holds = mayHold) => Boolean(parents.get(node)) && holds(parents.get(node), node)

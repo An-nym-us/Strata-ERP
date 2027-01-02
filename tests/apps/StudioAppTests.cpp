@@ -508,6 +508,8 @@ namespace
 	std::map<std::string, std::map<std::string, std::vector<FJsonDoc>>> EveryMethod()
 	{
 		std::map<std::string, std::map<std::string, std::vector<FJsonDoc>>> Out{
+			{"studio.action", {{"actions_for", {"res.partner"}}}},
+			{"studio.action.version", {}},
 			{"studio.app", {{"begin_app", {1}}, {"make_app", {"{}"}}, {"menu_of_app", {1}}, {"own_apps", {}}, {"put_app_back", {1}}, {"screens_for_apps", {}}, {"take_app_away", {1, "x"}}, {"take_app_down", {1}}}},
 			{"studio.app.version", {{"fitting", {1, "{}"}}}},
 			{"studio.automation", {{"make_automation", {"x", "sale.order"}}, {"models_for_automations", {}}, {"own_automations", {}}, {"remove_automation", {1, "x"}}, {"rename_automation", {1, "x"}}, {"steps_for_automation", {1}}, {"switch_automation", {1, false}}, {"try_automation", {1, "{}", 1}}}},
@@ -516,8 +518,8 @@ namespace
 			{"studio.dashboard.version", {{"lost_in_dashboard", {1, "{}"}}}},
 			{"studio.entry", {}},
 			{"studio.made", {{"made_here", {}}, {"take_all_back", {"x"}}}},
-			{"studio.screen", {{"after", {1, "[]"}}, {"button_choices", {1}}, {"drop_printed_document", {1}}, {"fitting", {1, "[]"}}, {"look", {1, "[]"}}, {"make_printed_document", {"res.partner", "x"}}, {"needed_by", {1, "[]"}}, {"printed_documents", {"res.partner"}}, {"roles", {}}, {"screens_to_open", {1}}, {"written", {1, "[]"}}}}};
-		for (const char* const Versions : {"studio.app.version", "studio.automation.version", "studio.dashboard.version", "studio.screen"})
+			{"studio.screen", {{"after", {1, "[]"}}, {"button_choices", {1}}, {"drop_printed_document", {1}}, {"filters_at_start", {1}}, {"fitting", {1, "[]"}}, {"look", {1, "[]"}}, {"make_printed_document", {"res.partner", "x"}}, {"needed_by", {1, "[]"}}, {"printed_documents", {"res.partner"}}, {"roles", {}}, {"screens_to_open", {1}}, {"written", {1, "[]"}}}}};
+		for (const char* const Versions : {"studio.action.version", "studio.app.version", "studio.automation.version", "studio.dashboard.version", "studio.screen"})
 		{
 			Out[Versions].insert({{"content_of", {1, 1}}, {"drop_draft", {1, ""}}, {"keep_draft", {1, "{}", 0, ""}}, {"publish", {1, "", 0}}, {"work_on", {1}}});
 		}

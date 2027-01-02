@@ -83,6 +83,9 @@ struct FStudioScreen : Strata::TModel<FStudioScreen>
 	// buttons the engine makes on the form by itself (LinkedFrom there), and "box": whether the form has a box for them without the engine.
 	STRATA_METHOD("button_choices", ButtonChoices)
 	std::string ButtonChoices_Implementation(int64_t View);
+	// The windows that start with a filter of this search ticked, as JSON (StartingFilters in Filters.h); empty for any other screen.
+	STRATA_METHOD("filters_at_start", FiltersAtStart)
+	std::string FiltersAtStart_Implementation(int64_t View);
 	// Who needs what these changes take from the screen, as JSON (Needs.h says what is in it).
 	STRATA_METHOD("needed_by", NeededBy)
 	std::string NeededBy_Implementation(int64_t View, std::string_view Changes);

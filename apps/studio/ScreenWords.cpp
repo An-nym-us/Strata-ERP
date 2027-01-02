@@ -73,9 +73,20 @@ namespace
 		return Studio::Shortened(std::string(Studio::Trimmed(Out)));
 	}
 
-	// What a part is where it has no name for people.
-	std::string KindOf(const std::string& Tag)
+	// Whether a change puts its part into a search: what it names beside it is a filter, or the search itself.
+	bool IsInSearch(const Studio::FDocument& Change)
 	{
+		const Studio::FDocument* const At = Studio::MemberOf(Change, "at");
+		return At != nullptr && (Studio::TextOf(*At, "tag") == "filter" || Studio::TextOf(*At, "tag") == "search");
+	}
+
+	// What a part is where it has no name for people.
+	std::string KindOf(const std::string& Tag, bool bInSearch)
+	{
+		if (bInSearch && Tag == "separator")
+		{
+			return LOCTEXT("LostLine", "a line between filters").ToString();
+		}
 		if (!Studio::CanBeKept(Tag))
 		{
 			return LOCTEXT("LostSetting", "a setting").ToString();
@@ -100,7 +111,7 @@ namespace
 			const Studio::FDocument Part = PartOf(Change);
 			const std::string Tag = Studio::TextOf(Part, "tag"), Name = Studio::TextOf(Part, "name");
 			// A button is named after what it runs, and what Studio made after nothing.
-			Out = Name.empty() || Tag == "button" || Name.starts_with("studio_") ? KindOf(Tag) : Studio::Shortened(Studio::WordsOf(Name));
+			Out = Name.empty() || Tag == "button" || Name.starts_with("studio_") ? KindOf(Tag, IsInSearch(Change)) : Studio::Shortened(Studio::WordsOf(Name));
 		}
 		return Out;
 	}

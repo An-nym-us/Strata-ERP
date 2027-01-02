@@ -1,6 +1,8 @@
 id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
 access_studio_screen_system,studio.screen administrator,model_studio_screen,base.group_system,1,0,0,0
 access_studio_button_system,studio.button administrator,model_studio_button,base.group_system,1,0,0,0
+access_studio_action_system,studio.action administrator,model_studio_action,base.group_system,1,0,0,0
+access_studio_action_version_system,studio.action.version administrator,model_studio_action_version,base.group_system,1,0,0,0
 access_studio_app_system,studio.app administrator,model_studio_app,base.group_system,1,0,0,0
 access_studio_app_version_system,studio.app.version administrator,model_studio_app_version,base.group_system,1,0,0,0
 access_studio_entry_system,studio.entry administrator,model_studio_entry,base.group_system,1,0,0,0

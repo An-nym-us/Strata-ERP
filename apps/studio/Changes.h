@@ -61,6 +61,19 @@ namespace Studio
 	//       number that is added up, which may be left out. "field": "" takes the app's own bar away. One at the most
 	// These tidy a screen and protect nothing: a client works them out, and nothing but this screen keeps to them.
 	//
+	// What a search finds, and what a link offers (Filters.h):
+	//   {"do": "rules", "what": {"tag": "filter", "name": "late", "nth": 1}, "conditions": [["state", "=", "sale"]]}     other conditions
+	//       for a filter of an app that has some and goes by no date. Its name, its roles, its place and its words stay. A later one
+	//       takes the place of an earlier one; a filter of Studio's own is added with other conditions instead
+	//   {"do": "add", "new": {"tag": "filter", "name": "studio_k3f9", "date": "date_order", "months": [-2, 0], "years": [-2, 0]}, ...}
+	//       a filter by a day the records keep: the months and the years it offers, from the first to the last, counted from now, none
+	//       more than 24 away
+	//   {"do": "add", "new": {"tag": "separator", "name": "studio_s1"}, ...}     in a search a line between filters: of those on the same
+	//       side of it any one is enough, across it both must hold. An app's own line can be moved, and not taken off
+	//   {"do": "limit", "what": <field>, "conditions": [["active", "=", true]]}     of a link, or links shown as tags: which records it
+	//       offers, beside what the app says there. One to twenty rules about the linked records. It protects nothing, and is refused
+	//       until the engine holds it (bLimitsHold in Conditions.h)
+	//
 	// Of a printed document (a view of the kind "document") the parts are "document", "title", "group", "field", "list" (of a table)
 	// and "p" (words). What can be done with them is another list, in PaperChanges.cpp. "move" and "roles" are as above, "remove"
 	// takes every part but the whole, "set" takes "string", "nolabel", "widget" and, of the whole, "address". Beside them:
@@ -106,9 +119,6 @@ namespace Studio
 
 	// Every role a change names.
 	std::vector<std::string> RolesNamed(const FDocument& Change);
-
-	// Every field that new filters search or group by.
-	std::vector<std::string> FieldsSearched(const FDocument& Changes);
 
 	// The field a model built on studio.version named; refused when it named none. It is not in Version.cpp: there a compiler
 	// sees that the method that names none never returns, and another refuses a method that says so and gives a text.
