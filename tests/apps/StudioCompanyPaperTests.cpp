@@ -156,7 +156,10 @@ namespace
 			CHECK_EQ(FCompanyPaperWorld::Call(World.Seller, "work_on", FJsonDoc::array({World.Company})).Status, 404); // no such model is there for who does not look after the settings
 			CHECK_EQ(World.KeepWith(R"({"font": "serif"})"), std::string());
 			const auto Seen = [](const Server::FHeaders& Who)
-			{ return On(Who, "studio.paper", "count", FJsonDoc{{"domain", FJsonDoc::array()}}).Body["count"]; };
+			{
+				const FRemote Got = On(Who, "studio.paper", "count", FJsonDoc{{"domain", FJsonDoc::array()}});
+				return Got.Body.value("count", -1);
+			};
 			CHECK_EQ(Seen(World.Admin), 2); // the version there is, and one's own draft
 			CHECK_EQ(Seen(World.Ada), 1);
 		});
