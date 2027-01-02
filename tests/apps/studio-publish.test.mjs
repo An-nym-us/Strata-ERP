@@ -22,6 +22,8 @@ const Dialog = await partOf(new URL('../../apps/studio/editor/src/PublishDialog.
   '@client/shared/store.js': moduleOf(`export const notify = (words) => globalThis.said.push(words)
 export const sure = async () => true
 export const attempt = async (work) => { try { return await work() } catch (problem) { notify(problem.message) } }`),
+  './TakenOff.vue': nothing,
+  './as-shipped.js': moduleOf('export const isAllPutBack = () => false\nexport const takenOff = () => null'), // of what an app ships: studio-made.test.mjs
   './kit/NeedLines.vue': nothing,
   './kit/StudioIcon.vue': nothing,
   './kit/own-side.js': moduleOf('export const useSide = () => globalThis.side'),

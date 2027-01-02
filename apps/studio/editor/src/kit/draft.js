@@ -44,6 +44,7 @@ export function useDraft(model, unseen = () => false) {
     waiting: false, // there is something the server does not have yet, or did not say it has
     mark: '', // which draft of theirs the server has, as this window knows it
     state: '', // of the thing without what was arranged on it: an app may change that, and what stands here is not about it then
+    shipped: null, // the content that leaves the thing as its app ships it; null for what people made themselves
     unsure: '', // what a person is to look at before they publish, in words, since an app did
     elsewhere: false, // the same person went on with it in another window: nothing is sent until they say which one counts
     ready: false,
@@ -84,6 +85,7 @@ export function useDraft(model, unseen = () => false) {
       waiting: false,
       mark: got.draft ? got.draft.mark : got.state || '',
       state: got.state || '',
+      shipped: got.shipped || null,
       unsure: got.unsure || '',
       elsewhere: false,
       ready: true,
@@ -342,5 +344,7 @@ export function useDraft(model, unseen = () => false) {
     },
     // Brings an earlier version back as the draft, to look at and publish; false when another thing was opened before.
     bringBack: (number) => ofThisThing(async () => draft.change(JSON.parse(await call('content_of', [draft.thing, number])))),
+    // Makes the draft what leaves the thing as its app ships it: one step to undo. False as above.
+    putAllBack: () => ofThisThing(async () => draft.change(draft.shipped)),
   })
 }

@@ -24,6 +24,7 @@ struct FStudioApp : Strata::TModel<FStudioApp>
 	Strata::FChar Picture = Char("picture").Help("The drawing on the home screen, one of Studio's.");
 	Strata::FBoolean IsOwn = Boolean("is_own").String("Made in Studio").Default(false);
 	Strata::TMany2one<Strata::FIrUiMenu> RootId = Many2one("root_id", "ir.ui.menu").String("Top menu").OnDelete(Strata::Cascade).Index().Help("None until an app made here is published.");
+	Strata::FBoolean TakenDown = Boolean("taken_down").String("Taken down").Default(false).Help("Of an app made here: nobody is shown its menu, and all about it is kept.");
 	Strata::FMany2one AuthorId = Many2one("author_id", "res.users").String("Author").OnDelete(Strata::SetNull);
 
 	// What nobody published yet is there for whoever made it, as a draft is; when they are gone, for every administrator. That a
@@ -31,7 +32,7 @@ struct FStudioApp : Strata::TModel<FStudioApp>
 	Strata::FRecordRule OwnAppsRule = Rule("studio_app_own_rule", NSLOCTEXT("Studio", "RuleOwnApps", "What is published, and one's own apps"), Strata::FDomain{{.Field = "is_own", .OperatorCode = ST_EQ, .Value = true}} && (Strata::FDomain{{.Field = "root_id", .OperatorCode = ST_NE, .Value = Strata::FValue()}} || Strata::FDomain{{.Field = "author_id", .OperatorCode = ST_EQ, .Value = ::Strata::UserId}} || Strata::FDomain{{.Field = "author_id", .OperatorCode = ST_EQ, .Value = Strata::FValue()}})).OnFor({"base.group_system"});
 
 	// The apps made here, for the list in the editor, as JSON: [{"id", "name", "picture", "root": the number of its top menu, 0 until
-	// it is published}].
+	// it is published, "state": "draft", "shown" or "taken_down"}].
 	STRATA_METHOD("own_apps", Apps)
 	std::string Apps_Implementation();
 	// The number under which Studio arranges the shipped app of this top menu.
@@ -40,6 +41,12 @@ struct FStudioApp : Strata::TModel<FStudioApp>
 	// Makes an app with this content (Entries.h) as its maker's draft, which nobody else sees. Gives its number.
 	STRATA_METHOD("make_app", Make)
 	int64_t Make_Implementation(std::string_view Content);
+	// Takes an app made here out of the menu; everything about it is kept. One that is published meanwhile stays out of it.
+	STRATA_METHOD("take_app_down", TakeDown)
+	void TakeDown_Implementation(int64_t App);
+	// Shows one that was taken down again, as it was published last.
+	STRATA_METHOD("put_app_back", PutBack)
+	void PutBack_Implementation(int64_t App);
 	// Deletes an app made here, whose name was typed: its entries, its arrangement and its history. The screens stay.
 	STRATA_METHOD("take_app_away", TakeAway)
 	void TakeAway_Implementation(int64_t App, std::string_view Called);
@@ -77,6 +84,8 @@ struct FStudioAppVersion : Strata::TModel<FStudioAppVersion>
 	void PutInPlace_Implementation(int64_t App, std::string_view Content);
 	STRATA_METHOD("_starting_content", StartingContent)
 	std::string StartingContent_Implementation(int64_t App);
+	STRATA_METHOD("_ships", Ships)
+	bool Ships_Implementation(int64_t App);
 
 	// The content without the entries that open what is gone, as an app may have gone since the draft was kept.
 	STRATA_METHOD("fitting", Fitting)

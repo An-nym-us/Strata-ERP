@@ -11,8 +11,9 @@ export const GIVES_WAY = ['kept', 'works', 'places', 'devices', 'looks', 'sides'
 // What has given way where this many are `left`.
 export const gaveWay = (left) => new Set(GIVES_WAY.slice(0, GIVES_WAY.length - left))
 
-// The lists of buttons behind "More". What is on stays in sight, so that nobody looks for the way back from the preview.
-export function behindMore(gone, { redo = [], sides, devices, looks }) {
-  const lists = [redo, gone.has('sides') ? sides : [], gone.has('devices') ? devices : [], gone.has('looks') ? looks.filter((one) => !one.isOn) : []]
+// The lists of buttons behind "More". What is on stays in sight, so that nobody looks for the way back from the preview. `always`:
+// those that stand nowhere else.
+export function behindMore(gone, { redo = [], sides, devices, looks, always = [] }) {
+  const lists = [redo, gone.has('sides') ? sides : [], gone.has('devices') ? devices : [], gone.has('looks') ? looks.filter((one) => !one.isOn) : [], always]
   return lists.filter((list) => list.length)
 }

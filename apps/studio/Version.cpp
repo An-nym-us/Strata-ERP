@@ -18,19 +18,18 @@ namespace
 	constexpr size_t LongestNote = 1000; // bytes
 	constexpr uint32_t MostShown = 100;  // versions the history tells of; older ones are kept
 
-	// Who published a version, by name; somebody who is no longer there, or nobody, has none.
-	std::string AuthorOf(const FRecordset& Version)
-	{
-		const FRecordset Author = Version.IsEmpty() ? Version : Version.Related("author_id");
-		return Author.IsEmpty() ? LOCTEXT("Somebody", "Somebody").ToString() : std::string(Author.Get("name").AsStr());
-	}
-
 	// Tells a draft, or none, from another one, from what it was before, and from one made for another state of the thing.
 	std::string MarkOf(const FRecordset& Draft, const std::string& State)
 	{
 		return Draft.IsEmpty() ? State : std::to_string(Draft.Id()) + "." + std::to_string(Draft.Get("times_kept").AsInt()) + (State.empty() ? "" : ".") + State;
 	}
 } // namespace
+
+std::string Studio::AuthorOf(const FRecordset& Version)
+{
+	const FRecordset Author = Version.IsEmpty() ? Version : Version.Related("author_id");
+	return Author.IsEmpty() ? LOCTEXT("Somebody", "Somebody").ToString() : std::string(Author.Get("name").AsStr());
+}
 
 std::string_view FStudioVersion::ThingField_Implementation()
 {
@@ -79,6 +78,11 @@ std::string FStudioVersion::StartingContent_Implementation(int64_t /*unused*/)
 	return "[]";
 }
 
+bool FStudioVersion::Ships_Implementation(int64_t /*unused*/) noexcept(false)
+{
+	return false;
+}
+
 std::string FStudioVersion::TellAssistant_Implementation(int64_t Thing, std::string_view, std::string_view)
 {
 	RequireEditor(Thing);
@@ -105,6 +109,11 @@ FRecordset FStudioVersion::DraftOf(int64_t Thing)
 	return VersionsOf(Thing, {{.Field = "state", .OperatorCode = ST_EQ, .Value = "draft"}, {.Field = "author_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Env().Uid())}});
 }
 
+FRecordset FStudioVersion::PublishedOf(int64_t Thing)
+{
+	return VersionsOf(Thing, {{.Field = "state", .OperatorCode = ST_EQ, .Value = "published"}});
+}
+
 // Before anything is read: what was read earlier would still be as it was before the one waited for. Who has no right to the model
 // at all does not get this far, and the others are refused right after.
 void FStudioVersion::KeepToOneself(int64_t Thing)
@@ -116,7 +125,9 @@ std::string FStudioVersion::WorkOn_Implementation(int64_t Thing)
 {
 	RequireEditor(Thing);
 	const std::string ThingState = StateOfThing(Thing);
-	Studio::FDocument Out{{"published", 0}, {"content", Studio::Parsed(StartingContent(Thing))}, {"draft", nullptr}, {"history", Studio::FDocument::array()}, {"state", ThingState}, {"unsure", ""}};
+	const Studio::FDocument Starting = Studio::Parsed(StartingContent(Thing));
+	const Studio::FDocument Shipped = Ships(Thing) ? Starting : Studio::FDocument();
+	Studio::FDocument Out{{"published", 0}, {"content", Starting}, {"draft", nullptr}, {"history", Studio::FDocument::array()}, {"state", ThingState}, {"unsure", ""}, {"shipped", Shipped}};
 	for (const FRecordset&& Version : VersionsOf(Thing, {{.Field = "state", .OperatorCode = ST_NE, .Value = "draft"}}))
 	{
 		if (Version.Get("state").AsStr() == "published")
@@ -125,7 +136,7 @@ std::string FStudioVersion::WorkOn_Implementation(int64_t Thing)
 			Out.update(Studio::Parsed(AsItStands(Thing, Version.Id())));
 		}
 		Out["history"].push_back({{"number", Version.Get("number").AsInt()},
-		                          {"author", AuthorOf(Version)},
+		                          {"author", Studio::AuthorOf(Version)},
 		                          {"on", Version.Get("published_on").AsDatetime().ToString()},
 		                          {"note", std::string(Version.Get("note").AsStr())}});
 	}
@@ -189,20 +200,43 @@ int64_t FStudioVersion::Publish_Implementation(int64_t Thing, std::string_view R
 	{
 		throw FError(LOCTEXT("NoDraft", "There is no draft to publish."));
 	}
-	const FRecordset Current = VersionsOf(Thing, {{.Field = "state", .OperatorCode = ST_EQ, .Value = "published"}});
-	const int64_t Last = Current.IsEmpty() ? 0 : Current.Get("number").AsInt();
-	if (Last != Based)
+	const FRecordset Current = PublishedOf(Thing);
+	if ((Current.IsEmpty() ? 0 : Current.Get("number").AsInt()) != Based)
 	{
-		throw FError(FLocText::Format(LOCTEXT("Overtaken", "{0} published a newer version while you were working. Look at it first; your draft is kept."), AuthorOf(Current)));
+		throw FError(FLocText::Format(LOCTEXT("Overtaken", "{0} published a newer version while you were working. Look at it first; your draft is kept."), Studio::AuthorOf(Current)));
 	}
 	FitAnew(Thing, Draft.Id());
 	const std::string Arrangement = Studio::Parsed(AsItStands(Thing, Draft.Id()))["content"].dump();
+	return PutOut(Thing, Draft, Arrangement, Reason);
+}
+
+int64_t FStudioVersion::PublishAs(int64_t Thing, std::string_view Arrangement, std::string_view Words)
+{
+	RequireEditor(Thing);
+	return PutOut(Thing, Env().Sudo()[Model()], Arrangement, Words); // access: RequireEditor was asked just above
+}
+
+int64_t FStudioVersion::PutOut(int64_t Thing, const FRecordset& Version, std::string_view Arrangement, std::string_view Words)
+{
 	CheckContent(Thing, Arrangement);
 	PutInPlace(Thing, Arrangement);
+	const FRecordset Current = PublishedOf(Thing);
+	const int64_t Next = (Current.IsEmpty() ? 0 : Current.Get("number").AsInt()) + 1;
 	Base::Write(Current, Env().Vals({{"state", "past"}}));
-	Base::Write(Draft, Env().Vals({{"state", "published"}, {"number", Last + 1}, {"note", Reason}, {"published_on", Now()}, {"content", Arrangement}}));
-	RememberState(Thing, Draft.Id());
-	return Last + 1;
+	FVals Values = Env().Vals({{"state", "published"}, {"number", Next}, {"note", Words}, {"published_on", Now()}, {"content", Arrangement}});
+	st_id Written = Version.Id();
+	if (Version.IsEmpty())
+	{
+		Values.Set(ThingField(), FValue::Ref(Thing));
+		Values.Set("author_id", FValue::Ref(Env().Uid()));
+		Written = Base::Create(Version, Values).Id();
+	}
+	else
+	{
+		Base::Write(Version, Values);
+	}
+	RememberState(Thing, Written);
+	return Next;
 }
 
 std::string FStudioVersion::ContentOf_Implementation(int64_t Thing, int64_t Version)

@@ -61,6 +61,14 @@ namespace Studio
 	// The versions of a screen that were published, the newest first, which is what is published now, as many as the history tells of.
 	Strata::FRecordset PublishedOn(const Strata::FRecordset& View, uint32_t Most = 100);
 
+	// How many views this one is made out of.
+	int StepsBelow(Strata::FRecordset View);
+
+	// The views of others that inherit from these, by name and number, "'mine' (12), 'yours' (15)"; empty for none.
+	std::string BuiltOn(const Strata::FRecordset& Views);
+	// Refuses to take views of Studio's away while others inherit from them, and names those.
+	void RequireNoneBuiltOn(const Strata::FRecordset& Views);
+
 	// The external name an app's file gave a record (ir.model.data), none where no file did.
 	Strata::FRecordset NamedBy(const Strata::FRecordset& Record);
 

@@ -228,17 +228,6 @@ namespace
 		return false;
 	}
 
-	// How many views this one is made out of.
-	int StepsBelow(FRecordset View)
-	{
-		int Out = 0;
-		for (View = View.Related("inherit_id"); Out < Studio::MostInherited && !View.IsEmpty(); View = View.Related("inherit_id"))
-		{
-			++Out;
-		}
-		return Out;
-	}
-
 	// All screens somebody has arranged, or has a draft for, each after those it is made out of: it is drawn with their layers. It is
 	// asked to fit them: until that is saved nobody keeps a draft or publishes, who would not know of the app's change yet.
 	std::vector<FRecordset> AllArranged(const FEnv& System)
@@ -254,7 +243,7 @@ namespace
 		{
 			Out.push_back(View);
 		}
-		std::ranges::stable_sort(Out, {}, StepsBelow);
+		std::ranges::stable_sort(Out, {}, Studio::StepsBelow);
 		return Out;
 	}
 
@@ -600,6 +589,11 @@ void FStudioScreen::PutInPlace_Implementation(int64_t View, std::string_view Cha
 	Studio::PutLayer(Screen, Studio::LayerOf(Read, Studio::TextIn(Screen, "type"), Studio::WriteActions(Screen, Read)));
 	TellOfScreen(Screen, "");               // whoever publishes has looked
 	FitLayers(ArrangedOf(Screen) - Screen); // a screen made out of this one may have been arranged with what is gone now
+}
+
+bool FStudioScreen::Ships_Implementation(int64_t /*unused*/) noexcept(false)
+{
+	return true;
 }
 
 // One for all screens: whoever changes an app's view cannot know yet which of them somebody is about to begin a draft for.

@@ -87,6 +87,43 @@ namespace
 		return Draft.IsEmpty() ? Studio::FAppAbout{Studio::TextIn(App, "name"), Studio::TextIn(App, "picture"), {}} : ReadContent(App, Draft.Get("content").AsStr()).About;
 	}
 
+	// An app made here that is about to be shown, hidden or deleted, under Sudo: whoever publishes it meanwhile waits, as an entry
+	// published then would be left on the home screen.
+	FRecordset OwnAppToChange(const FEnv& Env, int64_t App)
+	{
+		Studio::RequireSettings(Env); // first: nobody else makes them wait who arrange the app
+		Cast<FStudioVersion>(Env["studio.app.version"]).KeepToOneself(App);
+		FRecordset Found = AppToArrange(Env, App);
+		if (!Found.Get("is_own").AsBool())
+		{
+			RefuseApp();
+		}
+		return Found;
+	}
+
+	// Takes an app made here out of the menu, or puts it back there. One that nobody published is in no menu.
+	void ShowApp(const FEnv& Env, int64_t App, bool bShown)
+	{
+		const FRecordset Found = OwnAppToChange(Env, App);
+		const std::optional<Studio::FAppContent> Content = Studio::PublishedContent(Found);
+		if (Content && Found.Get("taken_down").AsBool() == bShown)
+		{
+			Base::Write(Found, Found.Env().Vals({{"taken_down", !bShown}}));
+			Studio::WriteMenu(Found, *Content);
+			Studio::FitDashboardsIn(Found, *Content);
+		}
+	}
+
+	// Of an app made here, as the list of the editor names it.
+	std::string StateOf(const FRecordset& App)
+	{
+		if (App.Related("root_id").IsEmpty())
+		{
+			return "draft";
+		}
+		return App.Get("taken_down").AsBool() ? "taken_down" : "shown";
+	}
+
 	FRecordset EntriesOf(const FRecordset& Apps)
 	{
 		return Base::Search(Apps.Env()["studio.entry"], FDomain{{.Field = "app_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Apps)}});
@@ -101,7 +138,7 @@ std::string FStudioApp::Apps_Implementation()
 	{
 		const FRecordset Root = App.Related("root_id");
 		const Studio::FAppAbout About = ShownAbout(App, Env().Uid());
-		Out.push_back({{"id", App.Id()}, {"name", About.Name}, {"picture", About.Picture}, {"root", Root.IsEmpty() ? 0 : Root.Id()}});
+		Out.push_back({{"id", App.Id()}, {"name", About.Name}, {"picture", About.Picture}, {"root", Root.IsEmpty() ? 0 : Root.Id()}, {"state", StateOf(App)}});
 	}
 	return Out.dump();
 }
@@ -135,15 +172,19 @@ int64_t FStudioApp::Make_Implementation(std::string_view Content)
 	return App;
 }
 
+void FStudioApp::TakeDown_Implementation(int64_t App)
+{
+	ShowApp(Env(), App, false);
+}
+
+void FStudioApp::PutBack_Implementation(int64_t App)
+{
+	ShowApp(Env(), App, true);
+}
+
 void FStudioApp::TakeAway_Implementation(int64_t App, std::string_view Called)
 {
-	Studio::RequireSettings(Env());                                       // first: nobody else makes them wait who arrange the app
-	Cast<FStudioVersion>(Env()["studio.app.version"]).KeepToOneself(App); // an entry published meanwhile would be left on the home screen
-	const FRecordset Going = AppToArrange(Env(), App);
-	if (!Going.Get("is_own").AsBool())
-	{
-		RefuseApp();
-	}
+	const FRecordset Going = OwnAppToChange(Env(), App);
 	if (ShownAbout(Going, Env().Uid()).Name != Called)
 	{
 		throw FError(LOCTEXT("OtherName", "The app is called something else. Nothing was taken away."));
@@ -225,6 +266,11 @@ std::string FStudioAppVersion::StartingContent_Implementation(int64_t App)
 		Out["about"] = {{"name", Studio::TextIn(Found, "name")}, {"picture", Studio::TextIn(Found, "picture")}, {"roles", Studio::FDocument::array()}};
 	}
 	return Out.dump();
+}
+
+bool FStudioAppVersion::Ships_Implementation(int64_t App)
+{
+	return !Env().Sudo()["studio.app"].Browse({App}).Get("is_own").AsBool();
 }
 
 std::string FStudioAppVersion::Fitting_Implementation(int64_t App, std::string_view Content)

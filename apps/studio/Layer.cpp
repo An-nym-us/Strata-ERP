@@ -1,6 +1,9 @@
 // Studio's layer on a screen, and what comes after it (Layer.h).
 #include "Documents.h"
 #include "Layer.h"
+#include "Windows.h"
+
+#define LOCTEXT_NAMESPACE "Studio"
 
 using namespace Strata;
 
@@ -214,6 +217,35 @@ FRecordset Studio::PublishedOn(const FRecordset& View, uint32_t Most)
 	return Base::Search(View.Env()["studio.screen"], FDomain{{.Field = "view_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(View.Id())}, {.Field = "state", .OperatorCode = ST_NE, .Value = "draft"}}.OrderBy("number desc").Limit(Most));
 }
 
+int Studio::StepsBelow(FRecordset View)
+{
+	int Out = 0;
+	for (View = View.Related("inherit_id"); Out < MostInherited && !View.IsEmpty(); View = View.Related("inherit_id"))
+	{
+		++Out;
+	}
+	return Out;
+}
+
+std::string Studio::BuiltOn(const FRecordset& Views)
+{
+	std::string Named;
+	for (const FRecordset&& View : WithAllBelow(Views, "inherit_id") - Views)
+	{
+		Named += (Named.empty() ? "'" : ", '") + TextIn(View, "name") + "' (" + std::to_string(View.Id()) + ")";
+	}
+	return Named;
+}
+
+// The database keeps a view another one is built on.
+void Studio::RequireNoneBuiltOn(const FRecordset& Views)
+{
+	if (const std::string Named = BuiltOn(Views); !Named.empty())
+	{
+		throw FError(FLocText::Format(LOCTEXT("ViewsBuiltOn", "Other views inherit from what was made in Studio: {0}. Delete them or let them inherit from another view first."), Named));
+	}
+}
+
 FRecordset Studio::NamedBy(const FRecordset& Record)
 {
 	return Base::Search(Record.Env()["ir.model.data"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Record.Model()}, {.Field = "res_id", .OperatorCode = ST_EQ, .Value = Record.Id()}}.Limit(1));
@@ -228,3 +260,5 @@ std::string Studio::AppOf(const FRecordset& View)
 	const FRecordset Named = NamedBy(View);
 	return Named.IsEmpty() ? std::string() : std::string(Named.Get("module").AsStr());
 }
+
+#undef LOCTEXT_NAMESPACE
