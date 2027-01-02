@@ -379,6 +379,11 @@ msgctxt "Server,NoticeAcmeFailed"
 msgid "No certificate could be had from {0}: {1}. Strata asks again later, after a longer wait each time."
 msgstr ""
 
+#: AsRead.cpp
+msgctxt "Server,OutOfDate"
+msgid "This record was changed since it was read. Nothing was done."
+msgstr ""
+
 #: DeprecatedUse.cpp
 msgctxt "Server,NoticeDeprecated"
 msgid "A program that uses this server asks for something a later version no longer has: {0}."

@@ -5,7 +5,6 @@
 #include <stock/StockMoves.h>
 
 #include <atomic>
-#include <initializer_list>
 
 namespace Sale
 {
@@ -23,7 +22,13 @@ namespace Sale
 	inline constexpr Strata::TField<int64_t> CustomerLead{"customer_lead"};  // of the line, in days
 	inline constexpr Strata::TField<std::string_view> DeliveryStatus{"delivery_status"};
 	// What a line's stock figures are worked out from: the line, its order, and the lines before it, which take their part.
-	inline constexpr std::initializer_list<std::string_view> StockFiguresFrom{"product_id", "product_uom_id", "customer_lead", "order_id.warehouse_id", "order_id.commitment_date", "order_id.state", "order_id.line_ids.product_id", "order_id.line_ids.product_uom_id", "order_id.line_ids.product_uom_qty", "order_id.line_ids.customer_lead", "order_id.line_ids.route_ids", "route_ids"};
+	// Written out where it is given: kept as a constexpr std::initializer_list its names were empty where Visual Studio 2022
+	// built it for debugging (820).
+	template <typename TDeclared>
+	TDeclared& ReadsStockFigures(TDeclared& Field)
+	{
+		return Field.Depends({"product_id", "product_uom_id", "customer_lead", "order_id.warehouse_id", "order_id.commitment_date", "order_id.state", "order_id.line_ids.product_id", "order_id.line_ids.product_uom_id", "order_id.line_ids.product_uom_qty", "order_id.line_ids.customer_lead", "order_id.line_ids.route_ids", "route_ids"}).DependsContext({"company_id", "warehouse_id", "commitment_date"});
+	}
 	inline constexpr Strata::TMethod<bool()> Confirm{"confirm"};
 	inline constexpr Strata::TMethod<bool()> Cancel{"action_cancel"};
 	inline constexpr Strata::TMethod<bool()> SetToDraft{"action_draft"};
@@ -117,8 +122,8 @@ struct FSaleOrderLine : Strata::TModel<FSaleOrderLine>
 	Strata::FSelection QtyDeliveredMethod = Selection("qty_delivered_method", {{"manual", "Typed"}, {"stock_move", "Stock Moves"}}).String("How Delivered Is Known").Compute("_compute_qty_delivered_method").Depends({"product_id"});
 	Strata::FBoolean ProductUpdatable = Boolean("product_updatable").String("Can Become Another Product").Compute("_compute_product_updatable").Depends({"product_id", "qty_delivered", "order_id.state"}).DependsOnModels({"stock.move"}); // since 19
 	// Empty where there is nothing to say: words alone, a service, a warehouse the reader may not see.
-	Strata::FFloat QtyOnHand = Float("qty_available_today").String("On Hand").Digits(Stock::QuantityDigits).Compute("_compute_stock_figures").Depends(Sale::StockFiguresFrom).DependsContext({"company_id", "warehouse_id", "commitment_date"}).Help("What is in the order's warehouse now, in the line's unit.");
-	Strata::FFloat QtyForecast = Float("virtual_available_at_date").String("Forecasted").Digits(Stock::QuantityDigits).Compute("_compute_stock_figures").Depends(Sale::StockFiguresFrom).DependsContext({"company_id", "warehouse_id", "commitment_date"}).Help("What there will be in the order's warehouse when the goods are to leave, less what the lines before this one take, in the line's unit.");
+	Strata::FFloat QtyOnHand = Sale::ReadsStockFigures(Float("qty_available_today").String("On Hand").Digits(Stock::QuantityDigits).Compute("_compute_stock_figures")).Help("What is in the order's warehouse now, in the line's unit.");
+	Strata::FFloat QtyForecast = Sale::ReadsStockFigures(Float("virtual_available_at_date").String("Forecasted").Digits(Stock::QuantityDigits).Compute("_compute_stock_figures")).Help("What there will be in the order's warehouse when the goods are to leave, less what the lines before this one take, in the line's unit.");
 
 	Strata::FConstraint LeadTimeNotNegative = Check("customer_lead_not_negative", Strata::FDomain{{.Field = "customer_lead", .OperatorCode = ST_GE, .Value = 0}}, "A customer cannot get the goods before the order.");
 

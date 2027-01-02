@@ -119,6 +119,16 @@ test('a new record starts with what the model makes of its first values, never a
   assert.deepEqual((await startingValues('m', fields, names, {})).values, { name: 'First', color: 7, code: null, tag_ids: [], line_ids: [] })
 })
 
+test('links that only the model works out are taken over from its answer, for a domain that asks for them; lists a person fills are not', async () => {
+  const offered = { ...fields, offered_ids: { name: 'offered_ids', type: 'many2many', readonly: true }, seen_ids: { name: 'seen_ids', type: 'one2many', readonly: true } }
+  const all = [...names, 'offered_ids', 'seen_ids']
+  api.model = async (model, action) => (action === 'default_get' ? { values: { name: 'First' } } : { value: { offered_ids: [4, 5], seen_ids: [6], tag_ids: [7], line_ids: [8] } })
+  const { values } = await startingValues('m', offered, all, {})
+  assert.deepEqual([values.offered_ids, values.seen_ids, values.tag_ids, values.line_ids], [[4, 5], [], [], []])
+  assert.deepEqual((await reactions('m', 0, { ...values, offered_ids: [1] }, offered, all, 'name')).values, { offered_ids: [4, 5] })
+  assert.deepEqual(changedValues({ ...values, offered_ids: [4] }, values, offered, all, new Set(['offered_ids'])), {}, 'and are never saved')
+})
+
 test('a new row left as it opened is dropped, whatever it started with', async () => {
   const { editing, asked } = list()
   await editing.add()

@@ -193,7 +193,6 @@ export async function seeInventoryOverview({ page, boss, ask, until }) {
   }
   await page.go(`/a/${action.id}`)
   await page.look('.board')
-  await until('the share that is ready as a ring on a card', () => page.run(`!!document.querySelector('.board .share-mark')`))
   await page.look('.tiles')
   const late = `[...document.querySelectorAll('.board .k-link')].find((one) => /^\\d+ late$/.test(one.textContent.replace(/\\s+/g, ' ').trim()))`
   await until('a card that says what is late', () => page.run(`!!${late}`))

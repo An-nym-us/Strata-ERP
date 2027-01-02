@@ -4,10 +4,10 @@ import { valueInCode } from '../lib.mjs'
 import { keepWhatIsPrinted } from './print-journeys.mjs'
 import { pressing } from './stock-package-journeys.mjs'
 
-// Opens the window from the page's own menu.
+// Opens the window from the page's own menu: the gear, not the Print menu beside it, which looks the same.
 async function askForLabels({ page, until }) {
-  await until('the actions of the form', () => page.count('.gear .btn'))
-  await page.click('.gear .btn')
+  await until('the actions of the form', () => page.count('.gear:not(.print-record) .btn'))
+  await page.click('.gear:not(.print-record) .btn')
   await pressing(page, until)('Print Labels', '.gear .sp-item')
   await until('the window', () => page.count('.dialog .form-body'))
 }

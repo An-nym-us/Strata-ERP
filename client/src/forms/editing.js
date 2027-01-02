@@ -89,13 +89,17 @@ export function proposedBy(said, fields, names, arch, start) {
 // it is a line of, as `parent`.
 export const namesIn = (form) => (form.parent ? { ...form.values, parent: form.parent.values } : form.values)
 
+// Whether an answer of the model says what a field holds: every one but a list that is kept here while the form is open. A list of links
+// that only the model works out is not kept here, and a domain may ask for it ("[('product_id', 'in', priced_product_ids)]").
+const isTakenOver = (field) => !isMany(field) || (field.type === 'many2many' && Boolean(field.readonly))
+
 // What the model makes of a form that holds `values`, of which `sent` are told to it: the values it sets, and the warning it gave, if any.
 async function answerOf(model, id, values, fields, sent, changed, beside) {
   const told = sent.filter((key) => Object.hasOwn(fields, key) && !fields[key].readonly && !isMany(fields[key])).map((key) => [key, toServer(values[key], fields[key])])
   const body = { ...(id ? { id } : {}), values: { ...Object.fromEntries(told), ...beside.values }, ...changed, ...(beside.context ? { context: beside.context } : {}) }
   try {
     const got = await untilAnswered(() => askInTime(model, 'onchange', body), () => false)
-    return { values: Object.fromEntries(Object.entries(got.value || {}).filter(([key]) => Object.hasOwn(fields, key) && !isMany(fields[key]))), warning: got.warning || null }
+    return { values: Object.fromEntries(Object.entries(got.value || {}).filter(([key]) => Object.hasOwn(fields, key) && isTakenOver(fields[key]))), warning: got.warning || null }
   } catch (problem) {
     return { values: {}, warning: null, ...(problem.unanswered ? { unanswered: problem } : {}) } // a model that cannot react yet (a value still missing) says so when saving
   }
