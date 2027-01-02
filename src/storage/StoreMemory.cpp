@@ -102,6 +102,7 @@ namespace Strata::Core
 			std::map<std::string, std::string, std::less<>> Secrets{}; // KeptSecret's
 			std::vector<FFieldNote> FieldNotes{};                      // KeepFieldNotes'
 			int64_t ClassesNumber = AnyClassesNumber();
+			std::string ClassesDigest{}; // NewClassesNumber's
 			const std::string Fingerprint = "memory " + Crypto::Hex(Crypto::RandomBytes(16));
 		};
 
@@ -188,14 +189,17 @@ namespace Strata::Core
 			{
 				return NumberTold;
 			}
-			int64_t ClassesNumberNow() override
+			using IStore::ClassesNumberNow;
+			int64_t ClassesNumberNow(std::string& Digest) override
 			{
 				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				Digest = Shared->ClassesDigest;
 				return Shared->ClassesNumber;
 			}
-			int64_t NewClassesNumber() override
+			int64_t NewClassesNumber(const std::string& Digest) override
 			{
 				NumberToSave = AnyClassesNumber();
+				DigestToSave = Digest;
 				return NumberToSave;
 			}
 			bool KnowsUnicodeCapitals() noexcept override
@@ -356,6 +360,7 @@ namespace Strata::Core
 				if (NumberToSave != 0)
 				{
 					Shared->ClassesNumber = NumberToSave;
+					Shared->ClassesDigest = DigestToSave;
 				}
 				EndTransaction();
 			}
@@ -656,10 +661,11 @@ namespace Strata::Core
 				return NamesOfOneColumn(Shared->Tables.NotesOf(Table), Column);
 			}
 
-			std::vector<FStoreConstraint> EnsureConstraints(const std::string& Table, const std::vector<FStoreConstraint>& Rules) override
+			using IStore::EnsureConstraints;
+			std::vector<FStoreConstraint> EnsureConstraints(const std::string& Table, const std::vector<FStoreConstraint>& Rules, bool bNamesOnly) override
 			{
 				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
-				return Shared->Rules.Set(Table, Rules);
+				return bNamesOnly ? Shared->Rules.NamedAsKept(Table, Rules) : Shared->Rules.Set(Table, Rules);
 			}
 
 			void EnsureRelation(const FRelSpec& RelationTable) override
@@ -1305,6 +1311,7 @@ namespace Strata::Core
 			std::unordered_set<int64_t> OwnStamps{};                         // of the rows this transaction made or changed
 			std::set<std::string> Written{};                                 // the tables and relation tables it wrote rows or pairs of
 			int64_t NumberTold = 0, NumberToSave = 0;                        // of the classes: what Begin found, and what NewClassesNumber gave, 0 for none
+			std::string DigestToSave{};                                      // what goes beside that
 			std::vector<std::pair<std::string, std::string>> BuildsBefore{}; // KeepAppBuild's in this transaction: each app's build before
 		};
 

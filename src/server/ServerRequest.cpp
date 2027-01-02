@@ -227,7 +227,7 @@ namespace Strata::Server
 		}
 		catch (const FError& Exception)
 		{
-			if (Core::IsNoConnection(Exception))
+			if (Core::IsNoConnection(Exception) || Core::IsOtherClasses(Exception.what()))
 			{ // no refusal either: the same may be asked again
 				throw;
 			}

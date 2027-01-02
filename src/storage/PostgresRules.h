@@ -31,6 +31,8 @@ namespace Strata::Core
 
 		// Makes these the rules of the table, named as they are kept in it, and gives them back with those names.
 		std::vector<FStoreConstraint> Ensure(const std::string& Table, const std::vector<FStoreConstraint>& Rules);
+		// Gives them back with the names they are kept by in the table, and changes nothing.
+		std::vector<FStoreConstraint> NamedAsKept(const std::string& Table, const std::vector<FStoreConstraint>& Rules);
 
 	private:
 		// A rule or an index the table has, and what the comment beside it says.

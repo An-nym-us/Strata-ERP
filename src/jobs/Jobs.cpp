@@ -16,7 +16,9 @@
 
 #include "Strata/Host.h"
 #include "jobs/RunningJobs.h"
+#include "records/CurrentClasses.h"
 #include "records/EnvParts.h"
+#include "records/SavedWork.h"
 #include "storage/Clashes.h"
 #include <base/models/ir_job.h>
 
@@ -128,7 +130,7 @@ namespace Strata::Core::Jobs
 		// keeps its row all the while it stays as it is: nobody says any more that it lives, so it is taken again as a lost one.
 		void WriteFailure(const FTaken& Taken, const std::string& Problem, bool bNoUse)
 		{
-			const FSystemEnv System;
+			const FSystemEnv System(FSystemEnv::EClasses::Any);
 			if (KeepWhileOurs(System.Env["ir.job"], Taken) != EKept::Mine)
 			{
 				return;
@@ -259,7 +261,7 @@ namespace Strata::Core::Jobs
 			}
 			if (Here.HasGivenUp())
 			{
-				const FSystemEnv System;
+				const FSystemEnv System(FSystemEnv::EClasses::Any);
 				if (KeepWhileOurs(System.Env["ir.job"], Taken) == EKept::Mine)
 				{
 					WriteEnd(System.Job(Taken.Id), System.Env.Vals({{"state", Here.IsToStop() ? "stopped" : "waiting"}}));
@@ -342,15 +344,17 @@ namespace Strata::Core::Jobs
 			if (bGivenUp)
 			{
 				ShowWhatWasNotDeleted(Job);
-			}
-			System.Env.Commit();
-			if (bGivenUp)
-			{
+				const FBesideWork Ended; // it is not taken again, whoever looks for the next one once more
+				System.Env.Commit();
+				System.GoOnWithAnyClasses(); // that it failed is saved, and nobody would say it later
 				Cast<FIrJob>(Job).TellFailed();
 				System.Env.Commit();
 				return std::nullopt;
 			}
-			return FTaken{.Id = Id, .User = Job.Related("user_id").Id(), .Cron = Job.Related("cron_id").Id(), .Takes = Takes, .bAsSystem = Job.Get("as_system").AsBool(), .Name = TextOf(Job, "name"), .Model = TextOf(Job, "model_name"), .Method = TextOf(Job, "method_name"), .Lang = TextOf(Job, "lang"), .Given = TextOf(Job, "given"), .Records = Records.value_or(std::vector<st_id>()), .Companies = Companies.value_or(std::vector<st_id>())};
+			// All read before it is saved that the job runs: another transaction could be refused, and nobody would run it until it is taken for lost.
+			FTaken Taken{.Id = Id, .User = Job.Related("user_id").Id(), .Cron = Job.Related("cron_id").Id(), .Takes = Takes, .bAsSystem = Job.Get("as_system").AsBool(), .Name = TextOf(Job, "name"), .Model = TextOf(Job, "model_name"), .Method = TextOf(Job, "method_name"), .Lang = TextOf(Job, "lang"), .Given = TextOf(Job, "given"), .Records = Records.value_or(std::vector<st_id>()), .Companies = Companies.value_or(std::vector<st_id>())};
+			System.Env.Commit();
+			return Taken;
 		}
 
 		// The next job of this person, or of the server's own (0).
@@ -487,6 +491,7 @@ namespace Strata::Core::Jobs
 		std::optional<FReason> Why;
 		bool bNoUse = false;
 		std::optional<FProcessorLimit> Limit(std::in_place, WorkLimit());
+		std::optional<FWholeWork> Whole(std::in_place);
 		try
 		{
 			const FRunningJob::FTurn Turn(Here);
@@ -514,6 +519,14 @@ namespace Strata::Core::Jobs
 		Crypto::ForgetLastDigest();
 		bNoUse = bNoUse || Limit->WasReached();
 		Limit.reset(); // what is written down of its end is not the job's own work
+		// review: a job that saves as it goes ends badly here, also where it would find what it had done if it were run again
+		if (Why && Whole->HasOtherClasses())
+		{
+			Here->EndForOtherClasses(Whole->HasSaved());
+			bNoUse = Here->IsOfNoUse();
+			Why.emplace(FError(Whole->HasSaved() ? SavedInPart : std::string(OtherClassesWords())));
+		}
+		Whole.reset(); // nor is it a part of its whole
 		if (Why)
 		{
 			EndBadly(Taken, *Here, *Why, bNoUse, Problems);
@@ -525,14 +538,28 @@ namespace Strata::Core::Jobs
 namespace Strata::Host
 {
 
+	// Each step is a whole of its own: what one action or job saved does not keep the next from being tried once more.
 	int RunDueJobs(std::string& ErrorText)
 	{
 		int Ran = 0;
 		try
 		{
-			Core::Jobs::PlanDueActions(ErrorText);
-			while (const std::optional<Core::Jobs::FTaken> Job = Core::Jobs::TakeNext())
+			std::string Problems;
+			Core::AskWithCurrentClasses([&Problems]
 			{
+				Problems.clear(); // of a try that is done again
+				Core::Jobs::PlanDueActions(Problems);
+			});
+			ErrorText += Problems;
+			while (true)
+			{
+				std::optional<Core::Jobs::FTaken> Job;
+				Core::AskWithCurrentClasses([&Job]
+				{ Job = Core::Jobs::TakeNext(); });
+				if (!Job)
+				{
+					break;
+				}
 				Core::Jobs::RunTaken(*Job, ErrorText);
 				++Ran;
 			}

@@ -61,8 +61,8 @@ namespace
 				Skip("the address sanitizer ends the program when there is no memory", "a build without the address sanitizer");
 				return;
 			}
-			Core::FTransaction Lender(nullptr);
-			Core::FTransaction Borrower(nullptr); // neither opens a connection
+			Core::FTransaction Lender(nullptr, nullptr);
+			Core::FTransaction Borrower(nullptr, nullptr); // neither opens a connection
 			Lender.NoteBytesGroup(3);
 			Lender.LendTo(Borrower);
 			Borrower.NoteBytesGroup(7);

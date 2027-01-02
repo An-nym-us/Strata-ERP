@@ -132,7 +132,9 @@ namespace Strata::Core
 		// The calling environment's turn: at once while fewer than GMostConnections hold one, or while this thread holds
 		// one already; else when one comes free, in the order they were asked for, or throws NoTurnCame after GTurnPatienceMs.
 		// For one to a database that is only read from nobody waits longer than a moment, in a hurry or not: the main one can be asked.
-		FConnectionTurn TakeTurn();
+		// `bBeyondLimit`: at once, whoever holds the others, for work that those who hold them wait for: a server that takes up other
+		// classes. Every environment its thread opens while it is held takes one without waiting as well.
+		FConnectionTurn TakeTurn(bool bBeyondLimit = false);
 		// How many turns are held now, and how many are waited for.
 		int TurnsHeld();
 		int WaitingForTurn();

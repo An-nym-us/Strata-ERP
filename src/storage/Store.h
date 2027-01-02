@@ -321,6 +321,17 @@ namespace Strata::Core
 	{
 		return Words == RefusalWords("40001");
 	}
+	// What work is refused with whose classes are not those the database is worked with any more (IStore::ClassesNumber): this
+	// server takes the new ones up, and the work is done again from its start. Words of their own: a clash is done again at once.
+	constexpr std::string_view OtherClassesWords() noexcept
+	{
+		return "Another server changed what the database is worked with: this one takes that up first, try again in a moment";
+	}
+	// Whether these are those words. Told by the words, as a clash is.
+	constexpr bool IsOtherClasses(std::string_view Words) noexcept
+	{
+		return Words == OtherClassesWords();
+	}
 	// Whether these are the words of a refusal that another try may not meet: somebody else was at the same records, or
 	// it took too long, or the work of all together had no room.
 	constexpr bool MayPassNextTime(std::string_view Words) noexcept
@@ -599,7 +610,12 @@ namespace Strata::Core
 		// one makes the change fail with a message that has the rule's name in double quotes.
 		// One that is no longer among them, or says something else now, goes. Gives them back
 		// with the names they are kept under: Odoo's, or the tagged one a clash with another takes.
-		virtual std::vector<FStoreConstraint> EnsureConstraints(const std::string& /*unused*/, const std::vector<FStoreConstraint>& Rules)
+		std::vector<FStoreConstraint> EnsureConstraints(const std::string& Table, const std::vector<FStoreConstraint>& Rules)
+		{
+			return EnsureConstraints(Table, Rules, false);
+		}
+		// `bNamesOnly`: nothing of the table is changed or made sure of; only the names are read.
+		virtual std::vector<FStoreConstraint> EnsureConstraints(const std::string& /*Table*/, const std::vector<FStoreConstraint>& Rules, bool /*bNamesOnly*/)
 		{
 			// untested: both stores keep constraints themselves; a store without them would only need the names unchanged
 			return Rules;
@@ -718,10 +734,16 @@ namespace Strata::Core
 		// Which classes the database was worked with when the transaction began: another number after every change of its apps,
 		// or of what they declare in records, whichever server made it. Any number but 0, and no order in them.
 		virtual int64_t ClassesNumber() = 0;
-		// The same as it is now, asked of the store.
-		virtual int64_t ClassesNumberNow() = 0;
-		// Gives the classes another number, in the transaction that is open and changes them; the answer is that number.
-		virtual int64_t NewClassesNumber() = 0;
+		// The same as it is now, asked of the store; `Digest` gets what stands beside it ("" where nobody noted any).
+		virtual int64_t ClassesNumberNow(std::string& Digest) = 0;
+		int64_t ClassesNumberNow()
+		{
+			std::string Digest;
+			return ClassesNumberNow(Digest);
+		}
+		// Gives the classes another number, in the transaction that is open and changes them; the answer is that number. `Digest`
+		// stands beside it: of what apps declare in those classes, for a server that follows to compare with its own ("": not known).
+		virtual int64_t NewClassesNumber(const std::string& Digest) = 0;
 		// What tells this database apart from every other, a copy of it too: PostgreSQL's own number for the server, the
 		// database's and the schema's; a store in memory makes one of its own.
 		virtual std::string Fingerprint() = 0;

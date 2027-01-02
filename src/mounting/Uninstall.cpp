@@ -10,12 +10,14 @@
 #include "mounting/AppsTurn.h"
 #include "mounting/DataThatGoes.h"
 #include "mounting/DeclareHooks.h"
+#include "mounting/DeclaredDigest.h"
 #include "mounting/FirstInstall.h"
 #include "mounting/KeptData.h"
 #include "mounting/LeftOutOfViews.h"
 #include "mounting/MountedApps.h"
 #include "mounting/PartsThatGo.h"
 #include "mounting/Runtime.h"
+#include "records/CurrentClasses.h"
 #include "records/Environment.h"
 #include "storage/Store.h"
 
@@ -180,12 +182,11 @@ namespace Strata::Host
 				Database.RenewFieldNotes(Without.Store());
 			});
 		}
-	} // namespace
 
-	bool WhatUninstallDeletes(const std::string& App, std::vector<FDeletedRecords>& Deleted, std::string& ErrorText)
-	{
-		try
+		// What WhatUninstallDeletes gives, by the classes this server has.
+		std::vector<FDeletedRecords> CountWhatGoes(const std::string& App)
 		{
+			std::vector<FDeletedRecords> Deleted;
 			FRuntime& Runtime = TheRuntime();
 			const std::unique_lock<std::shared_mutex> Lock(Runtime.Mutex);
 			FDatabase& Database = Runtime.OwningDatabase();
@@ -209,6 +210,16 @@ namespace Strata::Host
 			{
 				Deleted.push_back({.Model = Left.Model + (Left.Field.empty() ? "" : "." + Left.Field), .Description = Left.Description, .Count = Left.Count});
 			}
+			return Deleted;
+		}
+	} // namespace
+
+	bool WhatUninstallDeletes(const std::string& App, std::vector<FDeletedRecords>& Deleted, std::string& ErrorText)
+	{
+		try
+		{
+			AskWithCurrentClasses([&]
+			{ Deleted = CountWhatGoes(App); });
 			return true;
 		}
 		catch (const std::exception& Exception)
@@ -244,10 +255,8 @@ namespace Strata::Host
 					WithApp.Store().LiftTimeLimits();  // untested: for an app without a hook whose records alone take longer to delete than a limit allows
 					RunHooks(WithApp, *Runtime.Apps.Find(App), ST_HOOK_UNINSTALL);
 					ClearWhatItHad(WithApp, Database, *Full, *Runtime.Apps.Find(App));
-					const int64_t Number = WithApp.Store().NewClassesNumber();
-					Turn.RequireHeld();
-					WithApp.Commit();
-					Database.ModelRegistry->NoteNumberInDatabase(Number);
+					const int64_t Number = WithApp.Store().NewClassesNumber(FingerprintOf(Database.Given));
+					SaveChangeOfApps(Turn, WithApp, *Database.ModelRegistry, Number);
 				}
 				catch (...)
 				{

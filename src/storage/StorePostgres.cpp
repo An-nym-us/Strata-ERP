@@ -11,6 +11,7 @@
 #include "basics/Crypto.h"
 #include "basics/Text.h"
 
+#include "storage/PostgresAnswerBytes.h"
 #include "storage/PostgresColumnTypes.h"
 #include "storage/PostgresConnection.h"
 #include "storage/PostgresDatabases.h"
@@ -51,43 +52,6 @@ namespace Strata::Core
 			const FSql Place = "array_position(" + List + ", " + One + ")";
 			return "coalesce(" + List + "[:" + Place + " - 1] || " + List + "[" + Place + " + 1:], " + List + ")";
 		}
-
-		// What the answer to a page takes in memory while it is read, told to the page (FStorePage::Held) before a piece is copied.
-		class FAnswerBytes
-		{
-		public:
-			explicit FAnswerBytes(const FStorePage& InPage) noexcept
-				: Page(InPage)
-			{
-			}
-			// A piece has come: it and the copy of it are both there for a while.
-			void Expect(const PGresult* Piece)
-			{
-				const size_t Coming = Bytes + (2 * PQresultMemorySize(Piece));
-				if (Page.get().Held && Coming > Told + Step)
-				{
-					Page.get().Held(Coming);
-					Told = Coming;
-				}
-			}
-			void Add(const std::vector<FVal>& Line) noexcept
-			{
-				Bytes += BytesOf(Line);
-			}
-			void TellAll() const
-			{
-				if (Page.get().Held && (Bytes != 0U)) // nothing found: nothing to ask about
-				{
-					Page.get().Held(Bytes);
-				}
-			}
-
-		private:
-			// Rows that come one by one are told of together: who is told looks through all that an environment holds.
-			static constexpr size_t Step = size_t{64} << 10U;
-			std::reference_wrapper<const FStorePage> Page;
-			size_t Bytes = 0, Told = 0;
-		};
 
 		std::atomic<int>& ServersIdleAtMost() noexcept
 		{
@@ -200,17 +164,21 @@ namespace Strata::Core
 			{
 				return Connection.ClassesNumber();
 			}
-			int64_t ClassesNumberNow() override
+			using IStore::ClassesNumberNow;
+			int64_t ClassesNumberNow(std::string& Digest) override
 			{
-				const FQueryResult Result = Statements.RunPrepared("SELECT number FROM strata_classes", FParams{}, "asking which classes the database is worked with");
-				return PQntuples(Result.get()) == 1 ? WholeNumber(PQgetvalue(Result.get(), 0, 0)).value_or(0) : 0;
+				const FQueryResult Result = Statements.RunPrepared("SELECT number, digest FROM strata_classes", FParams{}, "asking which classes the database is worked with");
+				const bool bThere = PQntuples(Result.get()) == 1;
+				Digest = bThere ? PQgetvalue(Result.get(), 0, 1) : "";
+				return bThere ? WholeNumber(PQgetvalue(Result.get(), 0, 0)).value_or(0) : 0;
 			}
-			int64_t NewClassesNumber() override
+			int64_t NewClassesNumber(const std::string& Digest) override
 			{
 				const int64_t Number = AnyClassesNumber();
 				FParams Params;
 				Params.Add(FVal::OfInt(Number));
-				Statements.RunPrepared("UPDATE strata_classes SET number = $1", Params, "noting that the classes are others");
+				Params.Add(FVal::OfStr(Digest));
+				Statements.RunPrepared("UPDATE strata_classes SET number = $1, digest = $2", Params, "noting that the classes are others");
 				return Number;
 			}
 			void BeginBatch() noexcept override
@@ -278,9 +246,10 @@ namespace Strata::Core
 			{
 				Schema.EnsureWatched(Tables);
 			}
-			std::vector<FStoreConstraint> EnsureConstraints(const std::string& Table, const std::vector<FStoreConstraint>& List) override
+			using IStore::EnsureConstraints;
+			std::vector<FStoreConstraint> EnsureConstraints(const std::string& Table, const std::vector<FStoreConstraint>& List, bool bNamesOnly) override
 			{
-				return Rules.Ensure(Table, List);
+				return bNamesOnly ? Rules.NamedAsKept(Table, List) : Rules.Ensure(Table, List);
 			}
 
 			// ---- changing records ----

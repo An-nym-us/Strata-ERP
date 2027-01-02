@@ -58,6 +58,10 @@ namespace Strata::Server
 		}
 		catch (const FProblem& Problem)
 		{
+			if (Core::IsOtherClasses(Problem.what()))
+			{ // no call's error: the whole request is done again with the classes there are now (AnswerOrProblem)
+				throw;
+			}
 			ErrorText = {.Code = CodeOfStatus(Problem.Status()), .Message = Problem.what()};
 		}
 		catch (const FFault& Exception)
@@ -66,6 +70,10 @@ namespace Strata::Server
 		}
 		catch (const FError& Exception)
 		{ // a model refused
+			if (Core::IsOtherClasses(Exception.what()))
+			{ // as above
+				throw;
+			}
 			ErrorText = {.Code = -32000, .Message = Exception.what()};
 		}
 		catch (const FJson::exception&)

@@ -9,6 +9,7 @@
 #include "records/Cache.h"
 #include "records/Database.h"
 #include "records/Environment.h"
+#include "records/SavedWork.h"
 #include "storage/Store.h"
 
 #include "models/ParentPaths.h"
@@ -42,7 +43,7 @@ namespace Strata::Core
 	}
 
 	FEnv::FEnv(FDatabase* Database, std::shared_ptr<FRegistry> Classes)
-		: OwningDatabase(Database), ModelRegistry(std::move(Classes)), Caches(ModelRegistry->AllModels().size()), Transaction(Database)
+		: OwningDatabase(Database), ModelRegistry(std::move(Classes)), Caches(ModelRegistry->AllModels().size()), Transaction(Database, ModelRegistry.get())
 	{
 		OwningDatabase->NoteEnvironmentOpened();
 		std::vector<st_cache*>& Faces = Caches.ForApps();
@@ -194,6 +195,7 @@ namespace Strata::Core
 	void FEnv::KeepForGood()
 	{
 		const bool bHasChanges = Changed != ChangedBefore;
+		const bool bKeepsSomething = bHasChanges || std::ranges::any_of(AskedOn, &FAskedOn::bSettles);
 		for (const FAskedOn& One : AskedOn)
 		{
 			if (bHasChanges || One.bSettles) // else nothing was done that should not be done again
@@ -201,7 +203,26 @@ namespace Strata::Core
 				Store().RenewStamps(One.Model->Table, One.Ids, One.Stamps);
 			}
 		}
-		Transaction.End(true);
+		try
+		{
+			Transaction.End(true);
+		}
+		catch (const FStoreRefusal&)
+		{ // the database says that nothing is kept
+			throw;
+		}
+		catch (...)
+		{ // untested: the connection broke between the commit and its answer, so that it may have been kept: it is not done again
+			if (bKeepsSomething)
+			{
+				FWholeWork::NoteSaved();
+			}
+			throw;
+		}
+		if (bKeepsSomething)
+		{
+			FWholeWork::NoteSaved();
+		}
 		std::erase_if(AskedOn, [&](const FAskedOn& One)
 		{ return bHasChanges || One.bSettles; });
 		if (bHasChanges)
@@ -221,6 +242,10 @@ namespace Strata::Core
 		if (bDraft)
 		{ // a record that is not a real one, made for the time of an answer, would stay in the table
 			throw FError("a form being filled in saves nothing: its onchange methods cannot commit");
+		}
+		if (HasOtherClasses() || (FWholeWork::IsWithOtherClasses() && !Transaction.GoesOnWithAnyClasses()))
+		{ // an app caught that, here or in another environment of the same work, and went on
+			throw FError(std::string(OtherClassesWords()));
 		}
 		Transaction.RequireUnshared();
 		Flush(this); // if a value cannot be worked out, nothing is committed and the transaction stays open
@@ -454,6 +479,7 @@ namespace Strata::Core
 		{
 			bClashed = true; // and stays, whatever error comes after
 		}
+		bOtherClasses = bOtherClasses || IsOtherClasses(MessageText); // as above
 		// To an app it was memory that ran out, a fault; it is told why, as of any refusal.
 		const bool bRefusal = IsMemoryRefusal(MessageText);
 		Abi.error = !bRefusal && KindLetter >= ST_ERROR_REFUSAL && KindLetter <= ST_ERROR_MISSING ? KindLetter : uint32_t{ST_ERROR_REFUSAL}; // untested (always so): a kind this host does not know, from an app built for a later one, is thrown as a refusal all the same

@@ -10,6 +10,7 @@
 #include "login/AuthParts.h"
 #include "login/SessionRows.h"
 #include "login/TwoFactor.h"
+#include "records/SavedWork.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -181,6 +182,7 @@ namespace Strata::Core::Auth
 		if (bOver || !User.Get("active").AsBool())
 		{
 			Base::Unlink(Session);
+			const FBesideWork Beside; // no work of whoever asks: done again, the request finds the session gone
 			SystemLogin.Env.Commit();
 			return Who;
 		}
@@ -195,6 +197,7 @@ namespace Strata::Core::Auth
 		{
 			Who.bNoted = true;
 			ChangeKeyRows(Session, SystemLogin.Env.Vals({{"last_seen", FValue(FDatetimeValue{At})}, {"expires", FValue(FDatetimeValue{At + (Life * Second)})}}));
+			const FBesideWork Beside; // as above: the request is only noted as used
 			SystemLogin.Env.Commit();
 		}
 		return Who;

@@ -9,6 +9,7 @@
 #include "basics/Values.h"
 #include "login/SessionRows.h"
 #include "records/Environment.h"
+#include "records/SavedWork.h"
 
 #include "basics/Crypto.h"
 #include "login/AuthParts.h"
@@ -150,6 +151,7 @@ namespace Strata::Core::Auth
 				{
 					FSessionRows(Last.Env).CountWrongCode(Browser.Id);
 				}
+				const FBesideWork Beside;
 				Last.Env.Commit(); // what the checks counted
 				return Out.Result == EResult::CodeWrong ? EOutcome::Wrong : EOutcome::Half;
 			}

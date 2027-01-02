@@ -16,6 +16,7 @@ Since 2026-12-22:
 - Memory is limited unless said otherwise (`limit_memory_mb`).
 - What a request may hold counts its answer too, and all requests of a server together have a limit of their own (`limit_memory_all_mb`, half of the computer's memory unless said).
 - A server that cannot take up another server's change of apps answers `503` until it can, and does no background job meanwhile.
+- Work that was saved in part when another server changed the apps is not done again.
 - A record rule that forbids, and that no installed app declares, forbids every record of its model to the roles it is on.
 - A record named several times in `"ids"` is answered once, where it first stood.
 - A background job may use an hour of the processor's time (`limit_time_cpu_cron`) and is stopped for good past it.

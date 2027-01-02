@@ -88,6 +88,13 @@ namespace Strata::Core::Jobs
 		return Opened;
 	}
 
+	// review: what is written so is fields of ir.job, ir.cron and their messages, as they were named in the classes before; an
+	// upgrade of the base app that renames one makes the writing fail, and the job is taken for lost as it was before
+	void FSystemEnv::GoOnWithAnyClasses() const
+	{
+		Owner(Handle.get())->Transaction.GoOnWithAnyClasses();
+	}
+
 	FDatetimeValue FSystemEnv::DatabaseNow() const
 	{
 		return Core::DatabaseNow(Env);
@@ -150,7 +157,7 @@ namespace Strata::Core::Jobs
 	// and what is remembered of it is what was saved
 	void FRunningJob::Beat(FClock::time_point Moment)
 	{
-		const FSystemEnv System;
+		const FSystemEnv System(FSystemEnv::EClasses::Any);
 		const FDomain Mine{{.Field = "id", .OperatorCode = ST_EQ, .Value = Id}, {.Field = "takes", .OperatorCode = ST_EQ, .Value = Takes}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "running"}};
 		const FRecordset Jobs = System.Env["ir.job"];
 		const FRecordset Job = Base::Search(Jobs, Mine);

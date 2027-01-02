@@ -1,8 +1,10 @@
 // The transaction of an environment: its start, its savepoints, its end, and lending it to another environment.
 #include "records/Transaction.h"
 #include "Strata/Sdk.h"
+#include "models/Registry.h"
 #include "records/Connections.h"
 #include "records/Database.h"
+#include "records/SavedWork.h"
 #include "storage/Store.h"
 
 #include <algorithm>
@@ -35,6 +37,7 @@ namespace Strata::Core
 		FConnectionTurn Mine = Connections.TakeTurn();
 		std::unique_ptr<IStore> Taken = Connections.Take(TablesThen);
 		Connections.Begin(Taken, TablesThen);
+		RefuseOtherClasses(Connections, Taken);
 		if (TimeLimit > 0)
 		{
 			Taken->LimitTime(TimeLimit);
@@ -44,6 +47,27 @@ namespace Strata::Core
 		bOpen = true;
 		Noted = Connection->ChangesNoted();
 		Began = FDatetimeValue::Now().Micros;
+	}
+
+	// The number came with the answer to BEGIN, so nothing more is asked. Classes with no number of their own were only made to be
+	// looked at, or to ask apps what they declare. One that is only read from may be behind: the main one is asked then.
+	// review: the order in which all work waits: the gate, a turn at the connections, this share of the classes, the tables. The
+	// share lasts until the transaction ends, so once is enough: that holds as far as whoever changes the classes waits for it
+	void FTransaction::RefuseOtherClasses(FConnections& Connections, std::unique_ptr<IStore>& Taken)
+	{
+		const int64_t Mine = Classes->NumberInDatabase();
+		if (bAnyClasses || Mine == 0 || Taken->ClassesNumber() == Mine)
+		{
+			return;
+		}
+		Taken->Rollback();
+		Connections.GiveBack(std::move(Taken), TablesThen);
+		bOtherClasses = true;
+		if (!bOnlyReads)
+		{
+			FWholeWork::NoteOtherClasses();
+		}
+		throw FError(std::string(OtherClassesWords()));
 	}
 
 	void FTransaction::AskChangesAgain()

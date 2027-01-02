@@ -11,7 +11,9 @@
 #include "mounting/DeclareHooks.h"
 #include "mounting/Runtime.h"
 #include "mounting/StoredApps.h"
+#include "records/CurrentClasses.h"
 #include "records/Environment.h"
+#include "records/SavedWork.h"
 #include "storage/PostgresReach.h"
 #include <base/models/ir_notice.h>
 
@@ -289,8 +291,10 @@ namespace Strata::Host
 	{
 		try
 		{
-			const FWorkMeasure Own; // not a part of the work it tells of, which may have used up all it may
+			const FWorkMeasure Own;   // not a part of the work it tells of, which may have used up all it may
+			const FBesideWork Beside; // nor of what is done again, or is not, as a part of it was saved
 			FEnvPtr const Handle = NewEnv();
+			Owner(Handle.get())->Transaction.GoOnWithAnyClasses(); // a notice is kept whoever changed the apps: it may be about that
 			const Strata::FEnv Env(Handle.get());
 			Base::NoteForOperator(Env, Kind, Key, Text);
 			Env.Commit();
@@ -301,29 +305,40 @@ namespace Strata::Host
 		}
 	}
 
+	namespace
+	{
+		int64_t DeleteForgotten(int64_t OlderThanSeconds)
+		{
+			FEnvPtr const Handle = NewEnv();
+			const Strata::FEnv Env(Handle.get());
+			std::vector<std::string> Names;
+			for (const auto& Model : Owner(Handle.get())->ModelRegistry->AllModels())
+			{
+				if (Model->bTransient && !Model->bAbstract && Model->CreateDateSlot >= 0)
+				{
+					Names.push_back(Model->NameText);
+				}
+			}
+			int64_t Gone = 0;
+			const FDatetimeValue Before = Now().AddSeconds(-static_cast<double>(OlderThanSeconds));
+			for (const std::string& Name : Names)
+			{
+				Env[Name].ForEachBatch(FDomain{{.Field = "create_date", .OperatorCode = ST_LT, .Value = FValue(Before)}}.WithArchived(), 1000, [&Gone](const FRecordset& Old)
+				{
+					Gone += Old.Num();
+					Base::Unlink(Old);
+				});
+			}
+			Env.Commit();
+			return Gone;
+		}
+	} // namespace
+
 	int64_t Vacuum(int64_t OlderThanSeconds)
 	{
-		FEnvPtr const Handle = NewEnv();
-		const Strata::FEnv Env(Handle.get());
-		std::vector<std::string> Names;
-		for (const auto& Model : Owner(Handle.get())->ModelRegistry->AllModels())
-		{
-			if (Model->bTransient && !Model->bAbstract && Model->CreateDateSlot >= 0)
-			{
-				Names.push_back(Model->NameText);
-			}
-		}
 		int64_t Gone = 0;
-		const FDatetimeValue Before = Now().AddSeconds(-static_cast<double>(OlderThanSeconds));
-		for (const std::string& Name : Names)
-		{
-			Env[Name].ForEachBatch(FDomain{{.Field = "create_date", .OperatorCode = ST_LT, .Value = FValue(Before)}}.WithArchived(), 1000, [&Gone](const FRecordset& Old)
-			{
-				Gone += Old.Num();
-				Base::Unlink(Old);
-			});
-		}
-		Env.Commit();
+		AskWithCurrentClasses([&]
+		{ Gone = DeleteForgotten(OlderThanSeconds); });
 		return Gone;
 	}
 

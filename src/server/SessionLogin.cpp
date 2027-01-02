@@ -15,10 +15,12 @@
 #include "login/Sessions.h"
 #include "records/Connections.h"
 #include "records/Environment.h"
+#include "records/SavedWork.h"
 #include "server/HttpEdge.h"
 #include "server/SessionHeaders.h"
 #include "server/SessionParts.h"
 #include "storage/Clashes.h"
+#include "storage/Store.h"
 
 #include <Strata/BaseModels.h>
 
@@ -123,6 +125,7 @@ namespace Strata::Server::Session
 			{ // its administrator is any visitor, who names the server as they like
 				return;
 			}
+			const Core::FBesideWork Beside; // whatever becomes of this, the login is answered
 			const Host::FEnvPtr Handle = Host::NewEnvAs(Uid);
 			const FEnv Env(Handle.get());
 			const auto Parameters = Cast<FIrConfigParameter>(Env.Sudo()["ir.config_parameter"]); // access: written only when an administrator logs in
@@ -187,12 +190,17 @@ namespace Strata::Server::Session
 
 	void NoteBeside(const char* What, const std::function<void()>& Note)
 	{
+		const Core::FBesideWork Beside;
 		try
 		{
 			Core::DoAgainOnClash(Note);
 		}
 		catch (const std::exception& Problem)
 		{
+			if (Core::IsOtherClasses(Problem.what()))
+			{
+				return; // nothing is wrong: it is noted with the next request
+			}
 			std::cerr << "strata server: " << What << " could not be noted: " << Core::ForLog(Problem) << "\n";
 			Host::NoteForOperator("server", What, std::string(What) + " could not be noted: " + Core::PlainText(Problem.what(), Core::EReader::Page));
 		}

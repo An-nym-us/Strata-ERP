@@ -199,11 +199,7 @@ namespace Strata::Core
 		RunStatement("CREATE TABLE IF NOT EXISTS strata_field_note (table_name text, column_name text, app text NOT NULL, model text NOT NULL, field text NOT NULL, label text NOT NULL, "
 		             "kind text NOT NULL, detail text NOT NULL, gone boolean NOT NULL, rule text NOT NULL DEFAULT '', PRIMARY KEY (table_name, column_name))",
 		             "preparing the database");
-		// A database of before 1.6 has no such column. It is asked first: adding it waits for everybody who reads the table.
-		if (PQntuples(RunPrepared("SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = to_regclass('strata_field_note') AND attname = 'rule'", FParams(), "preparing the database").get()) == 0)
-		{
-			RunStatement("ALTER TABLE strata_field_note ADD COLUMN rule text NOT NULL DEFAULT ''", "preparing the database");
-		}
+		AddColumnOfLater("strata_field_note", "rule");
 		// The servers that work with the database, in the order they came (IStore::JoinServers): no model reaches it.
 		RunStatement("CREATE TABLE IF NOT EXISTS strata_server (number bigint PRIMARY KEY, mark text NOT NULL UNIQUE, last_beat timestamptz NOT NULL)", "preparing the database");
 		// The wrong passwords of the last quarter of an hour (IStore::CountWrongPasswords), and the attempts under way: no model reaches them. Not logged: no
@@ -214,9 +210,23 @@ namespace Strata::Core
 		// Where the triggers of a watched table write (FPostgresSchema::EnsureWatched).
 		RunStatement("CREATE TABLE IF NOT EXISTS strata_change (transaction bigint PRIMARY KEY)", "preparing the database");
 		// One row: which classes the database is worked with (IStore::ClassesNumber). Without an index, for it is read at the
-		// start of every transaction, and each index is one lock more.
-		RunStatement("CREATE TABLE IF NOT EXISTS strata_classes (number bigint NOT NULL)", "preparing the database");
-		RunStatement("INSERT INTO strata_classes SELECT " + FSql::Number(AnyClassesNumber()) + " WHERE NOT EXISTS (SELECT 1 FROM strata_classes)", "preparing the database");
+		// start of every transaction, and each index is one lock more. Its digest is of what apps declare in them (NewClassesNumber).
+		RunStatement("CREATE TABLE IF NOT EXISTS strata_classes (number bigint NOT NULL, digest text NOT NULL DEFAULT '')", "preparing the database");
+		AddColumnOfLater("strata_classes", "digest");
+		RunStatement("INSERT INTO strata_classes (number) SELECT " + FSql::Number(AnyClassesNumber()) + " WHERE NOT EXISTS (SELECT 1 FROM strata_classes)", "preparing the database");
+	}
+
+	// A text column that one of these tables got in a later version: a database of before has none. It is asked first, as adding
+	// one waits for everybody who reads the table.
+	void FPostgresConnection::AddColumnOfLater(const std::string& Table, const std::string& Column)
+	{
+		FParams Params;
+		Params.Add(FVal::OfStr(Table));
+		Params.Add(FVal::OfStr(Column));
+		if (PQntuples(RunPrepared("SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = to_regclass($1::text) AND attname = $2::text", Params, "preparing the database").get()) == 0)
+		{
+			RunStatement("ALTER TABLE " + QuotedName(Table) + " ADD COLUMN " + QuotedName(Column) + " text NOT NULL DEFAULT ''", "preparing the database");
+		}
 	}
 
 	// Statements name tables and functions without a schema, and PostgreSQL looks for them along the search path: where

@@ -2,15 +2,19 @@
 #include "mounting/AppsTurn.h"
 #include "Strata/Sdk.h"
 #include "basics/WithoutThrowing.h"
+#include "models/Registry.h"
 #include "mounting/AppBuilds.h"
 #include "mounting/AppVersions.h"
 #include "mounting/Runtime.h"
 #include "mounting/StoredApps.h"
 #include "records/Connections.h"
 #include "records/Database.h"
+#include "records/Environment.h"
+#include "records/SavedWork.h"
 #include "storage/Store.h"
 
 #include <chrono>
+#include <cstdint>
 #include <iostream>
 #include <set>
 #include <string>
@@ -145,6 +149,26 @@ namespace Strata::Core
 		if (!Other.empty())
 		{
 			throw FError(OtherBuildsHere(Other) + " than another server set the database up with: start this server again first, which brings it to this build");
+		}
+	}
+
+	void SaveChangeOfApps(const FAppsTurn& Turn, FEnv& Env, FRegistry& Classes, int64_t Number)
+	{
+		Turn.RequireHeld();
+		const int64_t Before = Classes.NumberInDatabase();
+		Classes.NoteNumberInDatabase(Number);
+		try
+		{
+			Env.Commit();
+		}
+		catch (...)
+		{
+			Classes.NoteNumberInDatabase(Before);
+			throw;
+		}
+		if (Number != Before)
+		{
+			FWholeWork::NoteSaved(); // also where not one record says it
 		}
 	}
 

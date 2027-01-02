@@ -70,8 +70,13 @@ namespace Strata::Server
 	// is begun (531). Why is a problem said once, until it is another; each look tries again. True when the next look is
 	// better soon: a server is changing the apps now, or requests were still at work.
 	bool FollowOtherServers(std::string& Problems);
+	// The same for work that met classes that are not the database's any more, and holds nothing now: takes them up, or waits
+	// for whoever does, so that the work can be done again (Core::DoWithCurrentClasses). Throws "come again" (503) where that
+	// is not possible: nobody is answered with the older ones.
+	void TakeUpClasses();
 
-	// Runs one thing the server does by itself, and tells what went wrong with it.
+	// Runs one thing the server does by itself, and tells what went wrong with it. Done once more where it met other classes
+	// and had saved nothing.
 	void TryJob(const std::function<void(std::string&)>& Job);
 	// The same for work with the database's records, which goes on beside the requests (FInside), and is left for later while
 	// this server runs other apps than the database has (Core::IsLeftBehind).

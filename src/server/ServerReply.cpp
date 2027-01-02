@@ -8,7 +8,10 @@
 #include "basics/OutsideText.h"
 #include "basics/WorkMeasure.h"
 #include "records/Connections.h"
+#include "records/CurrentClasses.h"
+#include "records/SavedWork.h"
 #include "server/LongAnswer.h"
+#include "server/ServerJobs.h"
 #include "storage/Clashes.h"
 #include "storage/PostgresConnection.h"
 #include "storage/Store.h"
@@ -207,9 +210,13 @@ namespace Strata::Server
 		FReply Refused(const FError& Exception)
 		{
 			const std::string_view Words = Exception.what();
-			if (Words == Core::NoTurnCame || Words == Core::NoMemoryNow)
+			if (Words == Core::NoTurnCame || Words == Core::NoMemoryNow || Core::IsOtherClasses(Words)) // nothing of it was done
 			{
 				return ComeAgain(Exception.what());
+			}
+			if (Words == Core::SavedInPart)
+			{ // without Retry-After: nobody is to send it again as it is
+				return Problem(409, Core::SavedInPart, "SavedInPart");
 			}
 			if (Core::IsNoConnection(Exception))
 			{ // it restarts, or another computer takes over. No notice: there is nowhere to write it, and the log has said why
@@ -227,9 +234,11 @@ namespace Strata::Server
 	{
 		try
 		{
+			constexpr int TriesWithClasses = 3; // each after another change of the apps
 			FReply Out;
-			DoAgainOnClash([&]
-			{ Out = Body(); });
+			Core::DoWithCurrentClasses([&]
+			{ DoAgainOnClash([&]
+			  { Out = Body(); }); }, TakeUpClasses, TriesWithClasses);
 			return Out;
 		}
 		catch (const FProblem& Refusal)

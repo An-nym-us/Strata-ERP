@@ -348,8 +348,8 @@ namespace Strata::Core
 				}
 				catch (const std::exception& Problem)
 				{
-					// A clash is no step's: the whole request is done again.
-					bAnew = Together.IsToBeMadeAnew(true) && !IsClash(Problem.what());
+					// A clash is no step's, nor are other classes: the whole request is done again.
+					bAnew = Together.IsToBeMadeAnew(true) && !IsClash(Problem.what()) && !IsOtherClasses(Problem.what());
 					if (!bAnew)
 					{
 						Env.SavepointEnd(Mark, false);

@@ -252,6 +252,10 @@ namespace Strata::Server
 			NeverKeepTwice(*Core::Owner(RawEnv), [&]
 			{
 				Route.FunctionPointer(RawEnv, &Request, &Reply);
+				if (Core::Owner(RawEnv)->HasOtherClasses())
+				{ // as below, and first: with these classes no try ends better
+					throw FError(std::string(Core::OtherClassesWords()));
+				}
 				if (Core::Owner(RawEnv)->HasClashed())
 				{ // whatever the app made of it, even a 500 of its own: the work is done again from the start (DoAgainOnClash)
 					throw FError(std::string(Core::RefusalWords("40001")));
@@ -301,7 +305,7 @@ namespace Strata::Server
 		}
 
 		// A public route's changes kept. What the database refuses at the end is told to the stranger without its words,
-		// which go to the log; a clash stays one (its words are the same for everyone), so that the work is done again, a
+		// which go to the log; a clash stays one (its words are the same for everyone), so that the work is done again, as do other classes, a
 		// fault goes on to be answered as one, with its notice for the operator, and a database that is away as what to ask again.
 		void KeepStrangersChanges(Core::FEnv* Env)
 		{
@@ -315,7 +319,7 @@ namespace Strata::Server
 			}
 			catch (const FError& Exception)
 			{
-				if (Core::IsClash(Exception.what()) || Core::IsNoConnection(Exception))
+				if (Core::IsClash(Exception.what()) || Core::IsOtherClasses(Exception.what()) || Core::IsNoConnection(Exception))
 				{
 					throw;
 				}

@@ -4,12 +4,14 @@
 #include "Strata/Base.h"
 #include "Strata/Host.h"
 #include "Strata/Model.h"
+#include "mounting/DeclaredDigest.h"
 #include "mounting/Runtime.h"
 #include "mounting/ServersAtStart.h"
 #include "records/Database.h"
 #include "storage/Store.h"
 #include "worlds/HeardLog.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/OtherServer.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -835,6 +837,40 @@ namespace
 			CHECK(::Has(Log.Text(), "stay as they were read before"));
 			CHECK(FDeclaresWorld::Has("res.partner", "x_note") && FDeclaresWorld::Has("res.partner", "x_shop") && FDeclaresWorld::Has("x_trip", "x_name"));
 			GHook = EHook::Says;
+		});
+
+		Run("declared by an app: a server that follows another and cannot say what is declared stays behind with the classes it has, and nothing of the database is touched", []
+		{
+			const FDeclaresWorld World("declaresfollow");
+			const std::string Noted = Core::FingerprintOf(Core::TheRuntime().OwningDatabase().Given);
+			const int64_t First = ClassesNumberHere();
+			const int64_t Second = ChangeClassesElsewhere(Noted);
+			std::string Why;
+			GHook = EHook::Throws;
+			{
+				const FHeardLog Log;
+				CHECK(!Host::FollowStoredApps(Why));
+				CHECK(::Has(Why, "app 'tdeclares'") && ::Has(Why, "could not be read here"));
+				CHECK(::Has(Log.Text(), "it lost its place"));
+			}
+			CHECK(ClassesNumberHere() == First && FDeclaresWorld::Has("res.partner", "x_note") && FDeclaresWorld::Has("x_trip", "x_name"));
+			GHook = EHook::Says;
+			CHECK(Host::FollowStoredApps(Why = {}));
+			CHECK_EQ(Why, "");
+			CHECK_EQ(ClassesNumberHere(), Second);
+			CHECK_EQ(World.Held(), AllHeld);
+			CHECK(!FDeclaresWorld::IsNotedGone("res_partner", "x_note") && !FDeclaresWorld::IsNotedGone("x_trip", "x_name"));
+
+			// One row more than the other server had read: what it noted is not what is declared now.
+			AsSystem([](FEnv& Env)
+			{
+				Base::Create(Env["t.declared"], Env.Vals({{"model", "res.partner"}, {"name", "x_later"}}));
+				Env.Commit();
+			});
+			ChangeClassesElsewhere(Noted);
+			CHECK(!Host::FollowStoredApps(Why));
+			CHECK(::Has(Why, "are others here"));
+			CHECK(ClassesNumberHere() == Second && !FDeclaresWorld::Has("res.partner", "x_later"));
 		});
 
 		Run("declared by an app: a link that waits holds what it leads to; one whose row is gone lets go of it, and its values come back with the row", []

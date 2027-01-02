@@ -13,10 +13,15 @@
 #include "mounting/AppsFolder.h"
 #include "mounting/MountedApps.h"
 #include "storage/PostgresQuery.h"
+#include "worlds/HeardLog.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/OtherServer.h"
 
+#include "models/ModelClass.h"
+#include "models/Registry.h"
 #include "mounting/AppBuilds.h"
 #include "mounting/AppsTurn.h"
+#include "mounting/DeclaredDigest.h"
 #include "mounting/OpenDefinition.h"
 #include "mounting/Runtime.h"
 #include "records/Connections.h"
@@ -24,6 +29,7 @@
 #include "server/Gate.h"
 #include "server/ServerAppRoutes.h"
 #include "server/ServerJobs.h"
+#include "server/ServerReply.h"
 #include "storage/PostgresConnection.h"
 #include "storage/Store.h"
 #include <models/Definitions.h>
@@ -384,6 +390,8 @@ namespace
 			OtherServerLeaves(true, "1.1", "ghost"); // and one of the two is still not here: the newer library waits
 			CHECK(Has(Follow(), "app 'ghost'") && VersionOf("grown") == "1.0 < 1.1" && !Runs());
 			OtherServerLeaves(true, "1.1");
+			// Its upgrade made the columns: whoever follows makes none.
+			Core::TheRuntime().OwningDatabase().Connections.LiveSchema().EnsureTable("grown_thing", {Core::FColumnSpec{.Name = "pieces", .Type = ST_F_INT, .bRequired = false, .Digits = -1, .Formerly = {}}, Core::FColumnSpec{.Name = "mood", .Type = ST_F_CHAR, .bRequired = false, .Digits = -1, .Formerly = {}}});
 			CHECK(!Runs()); // until it has looked again
 			CHECK(Follow().empty());
 			CHECK_EQ(VersionOf("grown"), std::string("1.1"));
@@ -431,7 +439,7 @@ namespace
 			// Another server changed what an app declares: the apps are the same, and so are their versions and builds.
 			Core::IStore& Other = Database().Connections.LiveSchema();
 			Other.Begin();
-			const int64_t Second = Other.NewClassesNumber();
+			const int64_t Second = Other.NewClassesNumber("");
 			Other.Commit();
 			CHECK(Core::LookAtStoredApps().bOther);
 			const uint64_t Before = Database().ModelRegistry->SerialNumber();
@@ -1874,9 +1882,174 @@ namespace
 		});
 	}
 
+	// The status an answer has, and how long whoever asked is told to wait: "503 1", "200 ".
+	std::string StatusAndWait(const Server::FReply& Reply)
+	{
+		std::string Wait;
+		for (const auto& [Name, Value] : Reply.Headers)
+		{
+			Wait = (Name == "Retry-After") ? Value : Wait;
+		}
+		return std::to_string(Reply.Status) + " " + Wait;
+	}
+	// Reads a partner in an environment of its own, as any work of a request does.
+	void ReadOnce()
+	{
+		const Host::FEnvPtr Handle = Host::NewEnv();
+		const FEnv Env(Handle.get());
+		static_cast<void>(Base::Search(Env["res.partner"], FDomain().Limit(1)));
+	}
+
+	void OtherClassesTests()
+	{
+		Run("other classes: a request that meets those another server made follows, and is answered with them; where that is not possible it is to come again", []
+		{
+			const FFolder Folder;
+			Folder.Put("grown-1.0");
+			Look();
+			Begin({"grown"});
+			const Server::FHeaders Who = AdminHeaders();
+			const auto Ask = [&Who]
+			{ return Server::Handle("POST", "/api/models/grown.thing/search", "{}", Who); };
+			const auto Serial = []
+			{ return Core::TheRuntime().OwningDatabase().ModelRegistry->SerialNumber(); };
+			CHECK_EQ(StatusAndWait(Ask()), "200 ");
+			const int64_t Second = ChangeClassesElsewhere();
+			CHECK_EQ(StatusAndWait(Ask()), "200 ");
+			CHECK_EQ(ClassesNumberHere(), Second);
+
+			// Many at once: each is answered, and one of them alone followed.
+			const uint64_t Before = Serial();
+			const int64_t Third = ChangeClassesElsewhere();
+			std::array<Server::FReply, 4> Replies;
+			{
+				std::vector<std::jthread> Askers;
+				Askers.reserve(Replies.size());
+				for (Server::FReply& Reply : Replies)
+				{
+					Askers.emplace_back([&Ask, &Reply]
+					{ Reply = Ask(); });
+				}
+			}
+			CHECK(std::ranges::all_of(Replies, [](const Server::FReply& Reply) noexcept
+			{ return Reply.Status == 200; }));
+			CHECK_EQ(ClassesNumberHere(), Third);
+			CHECK_EQ(Serial(), Before + 1);
+
+			// What is declared there is not what is declared here: nobody is answered with either, and the operator alone is told why.
+			const std::string Own = Core::FingerprintOf(Core::TheRuntime().OwningDatabase().Given);
+			ChangeClassesElsewhere("of something else");
+			{
+				const FHeardLog Log;
+				for (int Times = 0; Times < 2; ++Times)
+				{
+					const Server::FReply Reply = Ask();
+					CHECK(StatusAndWait(Reply).size() > std::string("503 ").size() && StatusAndWait(Reply).starts_with("503 "));
+					CHECK(!Has(Reply.Body, "declared") && !Has(Reply.Body, "are others here"));
+				}
+				CHECK(Has(Log.Text(), "the models and fields made in this database are others here"));
+			}
+			CHECK(Core::IsLeftBehind() && ClassesNumberHere() == Third);
+			const int64_t Last = ChangeClassesElsewhere(Own);
+			std::string Problems;
+			Server::FollowOtherServers(Problems);
+			CHECK_EQ(Problems, "");
+			CHECK_EQ(StatusAndWait(Ask()), "200 ");
+			CHECK_EQ(ClassesNumberHere(), Last);
+		});
+
+		Run("other classes: work that met them is done once more when nothing of it was saved, and never when something was", []
+		{
+			Begin({});
+			const auto Made = []
+			{
+				uint32_t Out = 0;
+				AsSystem([&Out](FEnv& Env)
+				{ Out = Base::Search(Env["res.partner"], FDomain{{"name", ST_EQ, "Made once"}}).Num(); });
+				return Out;
+			};
+			int Times = 0;
+			const auto Answer = [&Times](bool bSaves)
+			{
+				Times = 0;
+				return Server::AnswerOrProblem("the work", [&Times, bSaves]
+				{
+					if (++Times == 1)
+					{
+						if (bSaves)
+						{
+							AsSystem([](FEnv& Env)
+							{
+								Base::Create(Env["res.partner"], Env.Vals({{"name", "Made once"}}));
+								Env.Commit();
+							});
+						}
+						ChangeClassesElsewhere();
+					}
+					ReadOnce();
+					return Server::Reply(FJsonDoc{{"times", Times}});
+				});
+			};
+			CHECK_EQ(StatusAndWait(Answer(false)), "200 ");
+			CHECK_EQ(Times, 2);
+			const Server::FReply Half = Answer(true);
+			CHECK_EQ(StatusAndWait(Half), "409 ");
+			CHECK_EQ(JsonOf(Half)["error"]["name"].get<std::string>(), "SavedInPart");
+			CHECK_EQ(Times, 1);
+			Server::TakeUpClasses();
+			CHECK_EQ(Made(), 1U);
+		});
+
+		Run("other classes: a server follows while every connection is taken, and a broken rule has the same name after it", []
+		{
+			Begin({"trclash"});
+			const auto RuleNames = []
+			{
+				FStrings Out;
+				for (const char* Model : {"trclash.order", "trclash.order.line"})
+				{
+					const Core::FModelClass* const Class = Core::TheRuntime().OwningDatabase().ModelRegistry->Get(Core::FindPermanentName(Model));
+					for (const Core::FModelClass::FRule& Rule : Class->Rules)
+					{
+						Out.push_back(Rule.Store.Name);
+					}
+				}
+				return Out;
+			};
+			const FStrings Named = RuleNames();
+			CHECK(Named.size() == 2 && Named.at(0) != Named.at(1));
+			const int64_t Second = ChangeClassesElsewhere();
+			{
+				const int Patience = Core::GTurnPatienceMs;
+				Core::GMostConnections = 1;
+				Core::GTurnPatienceMs = 20; // whoever waits for one is refused at once: nothing frees the one held here
+				const Core::FConnectionTurn Held = Core::TheRuntime().OwningDatabase().Connections.TakeTurn();
+				std::string Problem;
+				std::jthread([&Problem]
+				{
+					try
+					{
+						Server::TakeUpClasses();
+					}
+					catch (const std::exception& Exception)
+					{
+						Problem = Exception.what();
+					}
+				})
+					.join();
+				Core::GMostConnections = 64;
+				Core::GTurnPatienceMs = Patience;
+				CHECK_EQ(Problem, "");
+			}
+			CHECK_EQ(ClassesNumberHere(), Second);
+			CHECK_EQ(RuleNames(), Named);
+		});
+	}
+
 	void MountingLiveAppTestsEach()
 	{
 		UpgradeTests();
+		OtherClassesTests();
 		InstallTests();
 	}
 } // namespace

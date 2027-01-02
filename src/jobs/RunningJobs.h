@@ -18,7 +18,21 @@ namespace Strata::Core::Jobs
 	// takes longer than a minute: a thread that runs jobs waits for nobody's row for good (521).
 	struct FSystemEnv
 	{
-		FSystemEnv() = default;
+		// With which classes it works: those the database is worked with now, or any. What is said of a job that runs (that it
+		// lives, that it ended badly) goes on with any: kept back, the job would be taken for lost and done a second time.
+		enum class EClasses : uint8_t
+		{
+			Current,
+			Any
+		};
+
+		explicit FSystemEnv(EClasses With = EClasses::Current)
+		{
+			if (With == EClasses::Any)
+			{
+				GoOnWithAnyClasses();
+			}
+		}
 		FSystemEnv(const FSystemEnv&) = delete;
 		FSystemEnv& operator=(const FSystemEnv&) = delete;
 		FSystemEnv(FSystemEnv&&) = delete;
@@ -29,6 +43,8 @@ namespace Strata::Core::Jobs
 
 		Host::FEnvPtr Handle = Open();
 		Strata::FEnv Env{Handle.get()};
+		// From its next transaction on (EClasses::Any).
+		void GoOnWithAnyClasses() const;
 		// The time by the database's clock: whether a job is lost is judged by one clock for every server (problem 299).
 		[[nodiscard]] FDatetimeValue DatabaseNow() const;
 		[[nodiscard]] FRecordset Job(st_id Id) const
@@ -84,6 +100,13 @@ namespace Strata::Core::Jobs
 		bool HasGivenUp() const noexcept
 		{
 			return bGaveUp;
+		}
+		// It met classes that are not the database's any more: with nothing of it saved it waits again, and no failure is
+		// counted; else it has failed, and is not tried again.
+		void EndForOtherClasses(bool bSaved) noexcept
+		{
+			bGaveUp = !bSaved;
+			bNoUse = bSaved;
 		}
 		// Whether another server runs it now.
 		bool IsLost() const noexcept

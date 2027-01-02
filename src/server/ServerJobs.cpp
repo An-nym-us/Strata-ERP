@@ -8,6 +8,7 @@
 #include "basics/JobBell.h"
 #include "basics/KeptToTheEnd.h"
 #include "basics/MemoryLimits.h"
+#include "basics/OutsideText.h"
 #include "basics/WithoutThrowing.h"
 #include "basics/WorkMeasure.h"
 #include "jobs/Jobs.h"
@@ -16,6 +17,7 @@
 #include "login/PasswordLinks.h"
 #include "mounting/AppsTurn.h"
 #include "records/Connections.h"
+#include "records/CurrentClasses.h"
 #include "records/Environment.h"
 #include "records/Files.h"
 #include "server/Gate.h"
@@ -24,6 +26,7 @@
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
 #include "server/ServerSheets.h"
+#include "storage/Store.h"
 #include <base/models/ir_job.h>
 
 #include <algorithm>
@@ -50,13 +53,17 @@ namespace Strata::Server
 		std::string Problems;
 		try
 		{
-			Job(Problems);
+			Core::DoWithCurrentClasses([&]
+			{
+				Problems.clear(); // of a try before this one
+				Job(Problems);
+			}, TakeUpClasses, 2);
 		}
 		catch (const std::exception& Exception)
 		{
 			Problems = Exception.what();
 		}
-		if (!Problems.empty())
+		if (!Problems.empty() && !Core::IsOtherClasses(Problems)) // why they could not be taken up is said there, once (FollowInTurn)
 		{
 			std::cerr << "[strata error] " << Problems << "\n";
 		}
@@ -92,34 +99,81 @@ namespace Strata::Server
 			}
 			return Why;
 		}
+
+		// One thread follows at a time; the others wait, and then find that the change is taken up.
+		std::timed_mutex& Following()
+		{
+			static Core::TKeptToTheEnd<std::timed_mutex> const One;
+			return *One;
+		}
+
+		struct FFollowed
+		{
+			bool bOther = false;     // the database still is worked with other classes than this server has
+			bool bSoonAgain = false; // the next look is better soon
+		};
+		// One look and what it leads to, by whoever holds Following(). `bWaits`: a change that is about to end is waited for, as
+		// nobody can be answered before it is taken up (FollowStoredApps waits for the turn, and not for long).
+		// review: from when it is known that the change cannot be taken up nobody is let in, also while another server goes on changing
+		// the apps; until somebody looks, each transaction finds out by itself (FTransaction), and comes here through TakeUpClasses
+		FFollowed FollowInTurn(std::string& Problems, bool bWaits)
+		{
+			static Core::TKeptToTheEnd<std::string> const LastSaid;
+			std::string& Said = *LastSaid; // what the last look met: words
+			const Core::FAppsLook Look = Core::LookAtStoredApps();
+			std::string Why = Look.WhyNot;
+			FFollowed Out{.bOther = Look.bOther, .bSoonAgain = Look.bTurnHeld};
+			if (Look.CanFollow() || (bWaits && Look.bOther && Look.WhyNot.empty()))
+			{
+				Why = FollowAlone(Out.bSoonAgain);
+				Out.bOther = !Why.empty() || Core::LookAtStoredApps().bOther; // it may have been another server's turn: nothing is known then
+			}
+			if (!Why.empty() || !Out.bOther)
+			{
+				Core::NoteLeftBehind(Out.bOther);
+			}
+			if (!Why.empty() && Why != Said)
+			{
+				Problems = "nobody is answered from the database until this server can take up the change of apps that another server made: " + Why;
+			}
+			Said = std::move(Why);
+			return Out;
+		}
 	} // namespace
 
-	// review: from when it is known that the change cannot be taken up nobody is let in, also while another server goes on changing
-	// the apps; between the change and this look (half a minute, less with Redis) requests are still answered with the older
-	// classes, and so they are while a change that can be taken up waits for that server's turn to end
 	bool FollowOtherServers(std::string& Problems)
 	{
-		static Core::TKeptToTheEnd<std::string> const LastSaid;
-		std::string& Said = *LastSaid; // what the last look met, by the planner's thread alone: words
-		const Core::FAppsLook Look = Core::LookAtStoredApps();
-		std::string Why = Look.WhyNot;
-		bool bSoonAgain = Look.bTurnHeld;
-		bool bOther = Look.bOther;
-		if (Look.CanFollow())
+		const std::scoped_lock<std::timed_mutex> Lock(Following());
+		return FollowInTurn(Problems, false).bSoonAgain;
+	}
+
+	// review: many at once. Each asks the database once when it is its turn here, one after the other, on a connection beyond
+	// those that requests share; none of them holds anything of its own request meanwhile
+	void TakeUpClasses()
+	{
+		const std::unique_lock<std::timed_mutex> Lock(Following(), std::chrono::milliseconds(GatePatience));
+		bool bOther = true;
+		if (Lock.owns_lock())
 		{
-			Why = FollowAlone(bSoonAgain);
-			bOther = !Why.empty() || Core::LookAtStoredApps().bOther; // it may have been another server's turn: nothing is known then
+			std::string Problems;
+			try
+			{
+				bOther = FollowInTurn(Problems, true).bOther;
+			}
+			catch (const std::exception& Exception)
+			{
+				Problems = "the classes another server made could not be taken up: " + Core::ForLog(Exception);
+			}
+			if (!Problems.empty())
+			{
+				std::cerr << "[strata error] " << Problems << "\n";
+			}
 		}
-		if (!Why.empty() || !bOther)
+		if (bOther)
 		{
-			Core::NoteLeftBehind(bOther);
+			Core::AppsChanged::HeardFromAnother(); // the planner looks again at its next second
+			throw FProblem(503, std::string(Core::OtherClassesWords()), "busy");
 		}
-		if (!Why.empty() && Why != Said)
-		{
-			Problems = "nobody is answered from the database until this server can take up the change of apps that another server made: " + Why;
-		}
-		Said = std::move(Why);
-		return bSoonAgain;
 	}
 
 	namespace
@@ -146,7 +200,8 @@ namespace Strata::Server
 		// Does the work in a transaction of the system's own, and commits it (FSwarm::FInTransaction).
 		void InSystemTransaction(const std::function<void(Core::IStore&)>& Work)
 		{
-			const Core::Jobs::FSystemEnv System; // access: the list of servers alone, which no model reaches; nobody asked for it
+			// access: the list of servers alone, which no model reaches; nobody asked for it. So no classes say anything of it
+			const Core::Jobs::FSystemEnv System(Core::Jobs::FSystemEnv::EClasses::Any);
 			Work(Core::Owner(System.Env.Raw())->Store());
 			System.Env.Commit();
 		}
@@ -250,6 +305,7 @@ namespace Strata::Server
 	FJobThreads::FJobThreads(int EverySeconds, int Workers, std::function<void()> Hourly)
 	{
 		Core::Jobs::SetRequestRunner(RunKeptRequest);
+		Core::SetClassesFollower(TakeUpClasses); // whatever else this program does: requests are answered in it now
 		Core::Jobs::LimitEach(std::max(2, Workers) - 1);
 		Planner = Begin("planning the jobs", bStop, [this, EverySeconds, EachHour = std::move(Hourly)]
 		{ Plan(EverySeconds, EachHour); });
@@ -308,6 +364,7 @@ namespace Strata::Server
 		{
 			Core::Jobs::Interrupt(false);
 			Core::Jobs::LimitEach(Core::FTurnRules::NoBound);
+			Core::SetClassesFollower({});
 		});
 	}
 

@@ -7,6 +7,7 @@
 #include "jobs/Jobs.h"
 #include "jobs/RunningJobs.h"
 #include "models/Registry.h"
+#include "records/SavedWork.h"
 #include "swarm/Swarm.h"
 #include <base/models/ir_cron.h>
 #include <base/models/ir_notice.h>
@@ -123,6 +124,7 @@ namespace Strata::Core::Jobs
 			{
 				Base::Write(Action, System.Env.Vals({{"nextcall", NextTime(Action)}}));
 			}
+			const FBesideWork Planned; // the next look finds the action's job and its next turn together: nothing is planned twice
 			System.Env.Commit();
 			return true;
 		}

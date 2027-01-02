@@ -162,14 +162,14 @@ namespace Strata::Core
 		return {.Most = Most > 0 ? Most : FTurnRules::NoBound};
 	}
 
-	FConnectionTurn FConnections::TakeTurn()
+	FConnectionTurn FConnections::TakeTurn(bool bBeyondLimit)
 	{
 		constexpr std::chrono::milliseconds AMoment{100};
 		const std::chrono::milliseconds Patience = bWithoutHurry ? std::chrono::hours(24) : std::chrono::milliseconds(GTurnPatienceMs.load());
 		FCountedHere Here{ThisThread()};
 		const int Now = HeldByThread().Add(Here.Thread) + 1;
 		Here.bCounted = true;
-		if (Now > 1)
+		if (Now > 1 || bBeyondLimit)
 		{
 			Turns.TakeAnyway(TheServer);
 		}

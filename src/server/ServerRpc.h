@@ -15,7 +15,8 @@ namespace Strata::Server
 		std::string Message;
 	};
 
-	// Runs `Body`, turning whatever stops it into a JSON-RPC error. False if it was stopped.
+	// Runs `Body`, turning whatever stops it into a JSON-RPC error. False if it was stopped. That the classes are not the
+	// database's any more goes on as it is: the whole request is done again then.
 	bool RpcGuard(const std::function<void()>& Body, FRpcError& ErrorText);
 
 	FJson RpcReply(const FJson& Id, FJson Result, const FRpcError* ErrorText);

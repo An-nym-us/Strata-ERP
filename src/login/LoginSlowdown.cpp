@@ -7,6 +7,7 @@
 #include "basics/WorkMeasure.h"
 #include "login/AuthParts.h"
 #include "records/Environment.h"
+#include "records/SavedWork.h"
 #include "storage/Store.h"
 
 #include <algorithm>
@@ -43,6 +44,7 @@ namespace Strata::Core::Auth
 		{
 			const FWorkMeasure Own; // not a part of the request, which may have used up its time by now: a wrong password counts all the same
 			const FSystem System;
+			Owner(System.Env.Raw())->Transaction.GoOnWithAnyClasses(); // no class has any of it, and it counts whatever another server changed
 			Work(Owner(System.Env.Raw())->Store());
 			System.Env.Commit();
 		}
@@ -165,6 +167,7 @@ namespace Strata::Core::Auth
 	{
 		const FWorkMeasure Own; // as in WithCounted
 		const FSystem System;
+		Owner(System.Env.Raw())->Transaction.GoOnWithAnyClasses(); // as there
 		IStore& Store = Owner(System.Env.Raw())->Store();
 		FWrongKey& Login = Who.Keys.front();
 		Store.HoldWrongPasswords(Login.Key);
@@ -279,8 +282,10 @@ namespace Strata::Core::Auth
 		}
 		catch (...) // the hash could not run, or the database failed under it: that is what is told
 		{
+			// review: where the classes are others the same attempt is made once more as a whole, and counts then; nobody was told anything of this one
+			const EOutcome Counted = FWholeWork::IsWithOtherClasses() ? EOutcome::Half : EOutcome::Wrong;
 			WithoutThrowing("a password that could not be checked was not counted", [&]
-			{ CountAttempt(EOutcome::Wrong, Who); }); // as one that was wrong
+			{ CountAttempt(Counted, Who); }); // as one that was wrong
 			throw;
 		}
 		CountAttempt(Outcome, Who);
